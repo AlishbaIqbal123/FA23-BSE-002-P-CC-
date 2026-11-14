@@ -123,11 +123,11 @@ Write-Host ("Assigned {0}/{1} to {2}" -f $localIP, $PrefixLength, $adapter.Name)
 # the first connection attempt.
 if ($Role -eq 'Server' -and -not $Gateway) {
     Write-Host ''
-    Write-Host 'Opening TCP 7575 on the server firewall profile...' -ForegroundColor Cyan
+    Write-Host 'Opening TCP 7676 on the server firewall profile...' -ForegroundColor Cyan
     try {
         if (-not (Get-NetFirewallRule -DisplayName 'RDO Daemon Inbound' -ErrorAction SilentlyContinue)) {
             New-NetFirewallRule -DisplayName 'RDO Daemon Inbound' `
-                -Direction Inbound -Action Allow -Protocol TCP -LocalPort 7575 `
+                -Direction Inbound -Action Allow -Protocol TCP -LocalPort 7676 `
                 -Profile Private,Domain | Out-Null
             Write-Host 'Firewall rule created.' -ForegroundColor Green
         }
@@ -150,7 +150,7 @@ if ($ping) {
 else {
     Write-Host ("  {0} did not answer. Check the cable, the other adapter, and that" -f $remoteIP) -ForegroundColor Yellow
     Write-Host '  Windows Firewall on both machines, then try:'
-    Write-Host ("    Test-NetConnection {0} -Port 7575" -f $remoteIP) -ForegroundColor Yellow
+    Write-Host ("    Test-NetConnection {0} -Port 7676" -f $remoteIP) -ForegroundColor Yellow
 }
 
 Show-Status -Adapter $adapter

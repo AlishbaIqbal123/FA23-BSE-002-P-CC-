@@ -13,7 +13,8 @@ from pathlib import Path
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
 
-VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts"})
+from common.messages import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
+
 IGNORED_PATTERNS = (".part", ".crdownload", ".tmp", ".download")
 
 
@@ -62,8 +63,35 @@ class FolderWatcher(QObject):
                         self._file_snapshots[item.resolve()] = (st.st_size, st.st_mtime)
                     except OSError:
                         pass
+                elif item.is_dir() and not item.name.startswith((".", "~")):
+                    snap = self._dir_snapshot(item)
+                    if snap is not None:
+                        self._file_snapshots[item.resolve()] = snap
         except OSError:
             pass
+
+    @staticmethod
+    def _dir_snapshot(folder: Path) -> tuple[int, float] | None:
+        """Return (total_media_bytes, max_mtime) for a subdirectory, or None if empty."""
+        total = 0
+        max_mtime = 0.0
+        count = 0
+        try:
+            for child in folder.iterdir():
+                if not child.is_file():
+                    continue
+                lower = child.name.lower()
+                if any(lower.endswith(ext) for ext in IGNORED_PATTERNS):
+                    continue
+                if child.suffix.lower() in VIDEO_EXTENSIONS or child.suffix.lower() in IMAGE_EXTENSIONS:
+                    st = child.stat()
+                    total += st.st_size
+                    if st.st_mtime > max_mtime:
+                        max_mtime = st.st_mtime
+                    count += 1
+        except OSError:
+            return None
+        return (total, max_mtime) if count > 0 and total > 0 else None
 
     def start(self) -> None:
         self._enabled = True
@@ -146,22 +174,23 @@ class FolderWatcher(QObject):
         current_candidates: dict[Path, tuple[int, float]] = {}
         try:
             for item in self.watch_dir.iterdir():
-                if not item.is_file():
-                    continue
                 lower_name = item.name.lower()
-                # Ignore temporary / partial download files
                 if (
                     any(lower_name.endswith(ext) for ext in IGNORED_PATTERNS)
                     or lower_name.startswith("~")
                     or lower_name.startswith(".")
                 ):
                     continue
-                if item.suffix.lower() in VIDEO_EXTENSIONS:
+                if item.is_file() and item.suffix.lower() in VIDEO_EXTENSIONS:
                     try:
                         st = item.stat()
                         current_candidates[item.resolve()] = (st.st_size, st.st_mtime)
                     except OSError:
                         continue
+                elif item.is_dir():
+                    snap = self._dir_snapshot(item)
+                    if snap is not None:
+                        current_candidates[item.resolve()] = snap
         except OSError:
             return
 
@@ -181,12 +210,13 @@ class FolderWatcher(QObject):
                 self._pending_files[cand] = (current_size, now)
             else:
                 last_size, first_seen = self._pending_files[cand]
-                # Check if file size has stabilized for at least 0.8s
+                # Check if file/folder size has stabilized for at least 0.8s
                 if current_size > 0 and current_size == last_size and (now - first_seen >= 0.8):
-                    # File write is complete! Test if we can open it for reading
+                    # File write is complete! If file, test if we can open it for reading
                     try:
-                        with open(cand, "rb") as test_f:
-                            test_f.read(4096)
+                        if cand.is_file():
+                            with open(cand, "rb") as test_f:
+                                test_f.read(4096)
                         # Fully written and unlocked by editor/browser!
                         self._file_snapshots[cand] = (current_size, current_mtime)
                         del self._pending_files[cand]

@@ -428,7 +428,7 @@ class ServerWindow(QMainWindow):
         self.port_spin = QSpinBox()
         self.port_spin.setRange(1024, 65535)
         self.port_spin.setValue(DEFAULT_PORT)
-        self.port_spin.setToolTip("TCP port for offloading connections (default: 7575).")
+        self.port_spin.setToolTip("TCP port for offloading connections (default: 7676).")
         cfg_form.addRow("TCP Port", self.port_spin)
 
         self.workers_spin = QSpinBox()
@@ -484,7 +484,7 @@ class ServerWindow(QMainWindow):
         btn_row.addWidget(self.copy_ip_btn)
 
         self.firewall_btn = QPushButton("🛡️ Firewall Rule")
-        self.firewall_btn.setToolTip("Add Windows Firewall rule to permit TCP 7575 & UDP 7576.")
+        self.firewall_btn.setToolTip("Add Windows Firewall rule to permit TCP 7676 & UDP 7677.")
         self.firewall_btn.clicked.connect(self._on_add_firewall_rule)
         btn_row.addWidget(self.firewall_btn)
         net_box.addLayout(btn_row)
@@ -649,10 +649,10 @@ class ServerWindow(QMainWindow):
         QTimer.singleShot(1800, lambda: self.copy_ip_btn.setText("📋 Copy IP"))
 
     def _on_add_firewall_rule(self) -> None:
-        """Add Windows Firewall rules to permit TCP 7575 and UDP 7576."""
+        """Add Windows Firewall rules to permit TCP 7676 and UDP 7677."""
         port = self.port_spin.value()
         cmd_tcp = f'netsh advfirewall firewall add rule name="RDO Server TCP {port}" dir=in action=allow protocol=TCP localport={port}'
-        cmd_udp = 'netsh advfirewall firewall add rule name="RDO Discovery UDP 7576" dir=in action=allow protocol=UDP localport=7576'
+        cmd_udp = 'netsh advfirewall firewall add rule name="RDO Discovery UDP 7677" dir=in action=allow protocol=UDP localport=7677'
         try:
             r1 = subprocess.run(cmd_tcp, shell=True, capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
             r2 = subprocess.run(cmd_udp, shell=True, capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
@@ -660,9 +660,9 @@ class ServerWindow(QMainWindow):
                 QMessageBox.information(
                     self,
                     "Firewall Configured",
-                    f"Windows Firewall rules added successfully!\nIncoming TCP port {port} and UDP port 7576 are now permitted on LAN.",
+                    f"Windows Firewall rules added successfully!\nIncoming TCP port {port} and UDP port 7677 are now permitted on LAN.",
                 )
-                self._log("ok", f"Windows Firewall rules created for port {port} and UDP 7576")
+                self._log("ok", f"Windows Firewall rules created for port {port} and UDP 7677")
             else:
                 QMessageBox.warning(
                     self,

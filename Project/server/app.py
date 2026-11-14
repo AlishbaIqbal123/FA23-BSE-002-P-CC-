@@ -26,7 +26,7 @@ APP_NAME = "Remote GPU Server Node"
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="server/app.py", description=f"{APP_NAME}")
-    parser.add_argument("--port", type=int, default=7575, help="default port to listen on")
+    parser.add_argument("--port", type=int, default=7676, help="default port to listen on")
     parser.add_argument("--auto-start", action="store_true", help="start listening immediately on launch")
     parser.add_argument("--no-dark", action="store_true", help="skip the qdarktheme base stylesheet")
     return parser

@@ -1,6 +1,6 @@
 """Remote GPU worker daemon - entry point.
 
-    python server/daemon.py --host 0.0.0.0 --port 7575 --workers 2
+    python server/daemon.py --host 0.0.0.0 --port 7676 --workers 2
 
 Start this on the machine that owns the GPU. It runs headless: no window, no
 console interaction, just a listening socket and a job pool.

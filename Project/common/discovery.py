@@ -17,11 +17,10 @@ import threading
 import time
 from typing import Any, Callable
 
-from common.paths import CREATE_NO_WINDOW
+from common.paths import CREATE_NO_WINDOW, DEFAULT_DISCOVERY_PORT, DEFAULT_PORT
 
 LOG = logging.getLogger("rdo.discovery")
 
-DEFAULT_DISCOVERY_PORT = 7576
 MAGIC_PING = b"RDO_DISCOVERY_PING_V1"
 MAGIC_PONG_PREFIX = b"RDO_DISCOVERY_PONG_V1:"
 
@@ -323,7 +322,7 @@ def discover_servers(
             try:
                 payload = json.loads(raw_json.decode("utf-8"))
                 responding_ip = addr[0]
-                port = payload.get("tcp_port", 7575)
+                port = payload.get("tcp_port", DEFAULT_PORT)
                 hostname = payload.get("hostname", responding_ip)
                 lan_ip = payload.get("lan_ip", responding_ip)
                 key = f"{hostname}:{port}"

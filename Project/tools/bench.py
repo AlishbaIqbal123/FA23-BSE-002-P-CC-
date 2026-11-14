@@ -201,7 +201,7 @@ def markdown_table(rows: list[dict]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Local versus remote offload benchmark")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=7575)
+    parser.add_argument("--port", type=int, default=7676)
     parser.add_argument("--preset", default="720p", choices=sorted(PRESETS))
     parser.add_argument("--all", action="store_true",
                         help="benchmark every clip found in benchmarks/media")

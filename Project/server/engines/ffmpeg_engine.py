@@ -14,6 +14,7 @@ the daemon work on a 4 GB NVIDIA workstation and on a GPU-less CI box.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import subprocess
@@ -24,8 +25,10 @@ from pathlib import Path
 
 from common.messages import (
     GPU_ENCODER_FALLBACK,
+    IMAGE_EXTENSIONS,
     NVENC_PRESETS,
     RESOLUTIONS,
+    VIDEO_EXTENSIONS,
     X264_PRESETS,
 )
 from common.paths import CREATE_NO_WINDOW
@@ -131,13 +134,17 @@ def _scale_filter(target: tuple[int, int] | None,
 
 def build_command(ffmpeg: str, spec, input_path: Path, output_path: Path,
                   source: tuple[int, int] | None = None,
-                  audio_codec: str | None = None) -> list[str]:
+                  audio_codec: str | None = None,
+                  concat_input: bool = False) -> list[str]:
     # No -hide_banner here on purpose. It only exists from FFmpeg 2.x onwards, and
     # putting it in the command means a single old binary rejects *every* candidate
     # encoder, so the fallback chain below can never rescue the job. The banner is
     # harmless noise: this project parses -progress output and keeps its own logs,
     # and stderr is captured rather than printed verbatim.
-    cmd: list[str] = [ffmpeg, "-nostdin", "-y", "-i", str(input_path)]
+    if concat_input:
+        cmd: list[str] = [ffmpeg, "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", str(input_path)]
+    else:
+        cmd = [ffmpeg, "-nostdin", "-y", "-i", str(input_path)]
 
     cmd += _scale_filter(RESOLUTIONS.get(spec.resolution), source)
 
@@ -177,6 +184,62 @@ def build_command(ffmpeg: str, spec, input_path: Path, output_path: Path,
 def _looks_like_encoder_failure(stderr_tail: str) -> bool:
     text = stderr_tail.lower()
     return any(marker in text for marker in _NO_NVENC_MARKERS)
+
+
+def prepare_folder_input(ffmpeg: str, ffprobe: str | None, input_dir: Path,
+                         frame_rate: float = 30.0) -> tuple[Path, float, tuple[int, int] | None, bool]:
+    """Build an FFmpeg concat manifest for a directory of frames or clips.
+
+    Returns ``(manifest_path, total_duration_s, source_dimensions, is_image_sequence)``.
+    """
+    manifest_file = input_dir / "rdo_manifest.json"
+    ordered_names: list[str] = []
+    if manifest_file.exists():
+        try:
+            data = json.loads(manifest_file.read_text(encoding="utf-8"))
+            ordered_names = [str(n) for n in data.get("files", [])]
+        except (OSError, ValueError):
+            ordered_names = []
+
+    if ordered_names:
+        candidates = [input_dir / Path(n).name for n in ordered_names if (input_dir / Path(n).name).is_file()]
+    else:
+        candidates = sorted(
+            (p for p in input_dir.iterdir() if p.is_file()),
+            key=lambda p: p.name.lower(),
+        )
+
+    images = [p for p in candidates if p.suffix.lower() in IMAGE_EXTENSIONS]
+    videos = [p for p in candidates if p.suffix.lower() in VIDEO_EXTENSIONS]
+
+    concat_path = input_dir / "rdo_concat.txt"
+    if images:
+        fps = max(1.0, float(frame_rate or 30.0))
+        frame_dur = 1.0 / fps
+        lines = ["ffconcat version 1.0"]
+        for img in images:
+            safe = img.resolve().as_posix().replace("'", "'\\''")
+            lines.append(f"file '{safe}'")
+            lines.append(f"duration {frame_dur:.6f}")
+        # Repeat last frame without duration so FFmpeg holds it for its full step
+        last_safe = images[-1].resolve().as_posix().replace("'", "'\\''")
+        lines.append(f"file '{last_safe}'")
+        concat_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        dims = video_dimensions(ffprobe, images[0]) if ffprobe else None
+        return concat_path, len(images) / fps, dims, True
+
+    if videos:
+        lines = ["ffconcat version 1.0"]
+        total_dur = 0.0
+        for vid in videos:
+            safe = vid.resolve().as_posix().replace("'", "'\\''")
+            lines.append(f"file '{safe}'")
+            total_dur += probe_duration(ffmpeg, vid)
+        concat_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        dims = video_dimensions(ffprobe, videos[0]) if ffprobe else None
+        return concat_path, total_dur, dims, False
+
+    raise ValueError(f"folder {input_dir} contains no supported image frames or video clips")
 
 
 class FFmpegEngine(Engine):
@@ -239,7 +302,26 @@ class FFmpegEngine(Engine):
             result.status, result.error = "error", "ffmpeg executable not found"
             return result
 
-        duration = probe_duration(self.ffmpeg, ctx.input_path)
+        effective_input = ctx.input_path
+        concat_input = False
+        is_image_seq = False
+        source_dims: tuple[int, int] | None = None
+
+        if ctx.input_path.is_dir():
+            try:
+                effective_input, duration, source_dims, is_image_seq = prepare_folder_input(
+                    self.ffmpeg, self.ffprobe, ctx.input_path, ctx.spec.frame_rate
+                )
+                concat_input = True
+                kind = "image sequence" if is_image_seq else "video clips"
+                ctx.log("info", f"prepared folder {kind} manifest ({duration:.2f}s)")
+            except Exception as exc:
+                result.status, result.error = "error", str(exc)
+                return result
+        else:
+            duration = probe_duration(self.ffmpeg, ctx.input_path)
+            source_dims = self._source_size(ctx.input_path)
+
         ctx.report(2.0, "probing", f"duration {duration:.2f}s" if duration else "duration unknown")
 
         last_error = ""
@@ -247,7 +329,13 @@ class FFmpegEngine(Engine):
             if ctx.cancelled:
                 result.status, result.error = "cancelled", "cancelled before start"
                 return result
-            outcome = self._run_once(ctx, encoder, duration, index > 0)
+            outcome = self._run_once(
+                ctx, encoder, duration, index > 0,
+                effective_input=effective_input,
+                source_dims=source_dims,
+                concat_input=concat_input,
+                no_audio=is_image_seq,
+            )
             if outcome is None:
                 result.status = "ok"
                 result.encoder = encoder
@@ -261,7 +349,9 @@ class FFmpegEngine(Engine):
         return result
 
     def _run_once(self, ctx: JobContext, encoder: str, duration: float,
-                  is_fallback: bool) -> str | None:
+                  is_fallback: bool, effective_input: Path | None = None,
+                  source_dims: tuple[int, int] | None = None,
+                  concat_input: bool = False, no_audio: bool = False) -> str | None:
         """Returns ``None`` on success, or an error string on failure."""
         spec = ctx.spec
         if spec.video_codec.endswith("_nvenc") and encoder != spec.video_codec:
@@ -271,13 +361,16 @@ class FFmpegEngine(Engine):
         spec.video_codec = encoder
 
         ctx.output_path.parent.mkdir(parents=True, exist_ok=True)
-        audio = self.audio_candidate(spec.audio_codec)
-        if audio != spec.audio_codec:
+        audio = "none" if no_audio else self.audio_candidate(spec.audio_codec)
+        if not no_audio and audio != spec.audio_codec:
             ctx.log("warn", f"audio codec {spec.audio_codec} is not in this build of "
                              f"ffmpeg, using {audio}")
-        cmd = build_command(self.ffmpeg, spec, ctx.input_path, ctx.output_path,
-                            source=self._source_size(ctx.input_path),
-                            audio_codec=audio)
+        inp = effective_input or ctx.input_path
+        dims = source_dims if source_dims is not None else self._source_size(inp)
+        cmd = build_command(self.ffmpeg, spec, inp, ctx.output_path,
+                            source=dims,
+                            audio_codec=audio,
+                            concat_input=concat_input)
         ctx.log("info", ("retry with " if is_fallback else "") + "ffmpeg: " + " ".join(cmd[:14]) + " ...")
 
         started = time.perf_counter()
@@ -360,4 +453,4 @@ class FFmpegEngine(Engine):
         return None
 
 
-__all__ = ["FFmpegEngine", "parse_progress_line", "probe_duration", "build_command"]
+__all__ = ["FFmpegEngine", "parse_progress_line", "probe_duration", "build_command", "prepare_folder_input"]

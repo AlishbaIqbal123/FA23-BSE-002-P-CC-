@@ -448,7 +448,12 @@ class Session:
         job_id = storage.new_job_id()
         engine = self.engines[spec.job_type]
         output = storage.output_path(job_id, _default_output_name(spec))
-        input_path = storage.commit_upload_to_job(record, job_id) if record else output.parent
+        if record and spec.input_type == "folder":
+            input_path = storage.unpack_folder_upload(record, job_id)
+        elif record:
+            input_path = storage.commit_upload_to_job(record, job_id)
+        else:
+            input_path = output.parent
 
         ctx = JobContext(
             job_id=job_id,

@@ -30,7 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="app.py", description=f"{APP_NAME} client")
     parser.add_argument("--host", default=os.environ.get("RDO_WORKER", ""),
                         help="pre-fill the worker IP address")
-    parser.add_argument("--port", type=int, default=7575, help="pre-fill the worker port")
+    parser.add_argument("--port", type=int, default=7676, help="pre-fill the worker port")
     parser.add_argument("--no-dark", action="store_true",
                         help="skip the qdarktheme base stylesheet")
     return parser

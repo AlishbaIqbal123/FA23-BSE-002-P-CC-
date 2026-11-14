@@ -15,6 +15,9 @@ from typing import Any
 from .paths import PROTOCOL_VERSION
 
 JOB_TYPES = ("transcode", "compute")
+INPUT_TYPES = ("file", "folder")
+IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tiff"})
+VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts"})
 
 RESOLUTIONS: dict[str, tuple[int, int] | None] = {
     "source": None,
@@ -61,6 +64,9 @@ def safe_filename(name: str, fallback: str = "asset.bin") -> str:
 @dataclass
 class JobSpec:
     job_type: str = "transcode"
+    input_type: str = "file"
+    frame_rate: float = 30.0
+    sequence_pattern: str = ""
     asset_name: str = "asset.bin"
     asset_size: int = 0
     asset_sha256: str = ""
@@ -83,6 +89,15 @@ class JobSpec:
         errors: list[str] = []
         if self.job_type not in JOB_TYPES:
             errors.append(f"job_type must be one of {JOB_TYPES}, got {self.job_type!r}")
+        if self.input_type not in INPUT_TYPES:
+            errors.append(f"input_type must be one of {INPUT_TYPES}, got {self.input_type!r}")
+        if self.frame_rate <= 0 or self.frame_rate > 240:
+            errors.append(f"frame_rate must be between 0 and 240, got {self.frame_rate}")
+        if self.sequence_pattern:
+            if len(self.sequence_pattern) > 120:
+                errors.append("sequence_pattern is too long (max 120 chars)")
+            if any(bad in self.sequence_pattern for bad in ("..", "/", "\\")):
+                errors.append("sequence_pattern cannot contain path separators")
         if self.job_type == "transcode":
             if self.resolution not in RESOLUTIONS:
                 errors.append(f"unknown resolution {self.resolution!r}")
@@ -200,8 +215,8 @@ class PingSample:
 
 
 __all__ = [
-    "PROTOCOL_VERSION", "JOB_TYPES", "RESOLUTIONS", "GPU_ENCODERS",
-    "GPU_ENCODER_FALLBACK", "NVENC_PRESETS", "X264_PRESETS", "AUDIO_CODECS",
-    "COMPUTE_OPS", "JobSpec", "Progress", "JobResult", "Capabilities",
+    "PROTOCOL_VERSION", "JOB_TYPES", "INPUT_TYPES", "IMAGE_EXTENSIONS", "VIDEO_EXTENSIONS",
+    "RESOLUTIONS", "GPU_ENCODERS", "GPU_ENCODER_FALLBACK", "NVENC_PRESETS", "X264_PRESETS",
+    "AUDIO_CODECS", "COMPUTE_OPS", "JobSpec", "Progress", "JobResult", "Capabilities",
     "PingSample", "safe_filename",
 ]

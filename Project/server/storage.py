@@ -18,6 +18,7 @@ import re
 import shutil
 import time
 import uuid
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -112,6 +113,31 @@ def commit_upload_to_job(upload: StagedUpload, job_id: str) -> Path:
     if parent.name.startswith("upload-") and not any(parent.iterdir()):
         shutil.rmtree(parent, ignore_errors=True)
     return target
+
+
+def unpack_folder_upload(upload: StagedUpload, job_id: str) -> Path:
+    """Safely extract an uploaded project folder ZIP into ``jobs/<job_id>/input/``."""
+    destination = job_dir(job_id) / "input"
+    destination.mkdir(parents=True, exist_ok=True)
+    archive_path = upload.path
+    parent = archive_path.parent
+    try:
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            for member in zf.infolist():
+                if member.is_dir():
+                    continue
+                clean_name = safe_filename(Path(member.filename).name, "")
+                if not clean_name:
+                    continue
+                target = destination / clean_name
+                with zf.open(member, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+    finally:
+        archive_path.unlink(missing_ok=True)
+        if parent.name.startswith("upload-") and not any(parent.iterdir()):
+            shutil.rmtree(parent, ignore_errors=True)
+    upload.path = destination
+    return destination
 
 
 def discard_upload(upload: StagedUpload | None) -> None:

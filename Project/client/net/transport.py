@@ -10,14 +10,22 @@ from __future__ import annotations
 import json
 import logging
 import socket
+import tempfile
 import time
 import uuid
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator
 
 from common.checksum import sha256_file
-from common.messages import Capabilities, JobSpec, safe_filename
+from common.messages import (
+    IMAGE_EXTENSIONS,
+    VIDEO_EXTENSIONS,
+    Capabilities,
+    JobSpec,
+    safe_filename,
+)
 from common.paths import (
     PROTOCOL_VERSION,
     SOCKET_CONNECT_TIMEOUT,
@@ -453,4 +461,71 @@ class Transport:
         return iter(frames)
 
 
-__all__ = ["Transport", "RttStats", "UploadResult", "DownloadResult"]
+def inspect_folder(folder_path: Path) -> dict:
+    """Inspect a folder for image sequence frames or raw video clips."""
+    folder = Path(folder_path)
+    if not folder.is_dir():
+        return {"mode": "empty", "count": 0, "total_bytes": 0, "ext": "", "files": []}
+
+    images: list[Path] = []
+    videos: list[Path] = []
+    for item in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
+        if not item.is_file():
+            continue
+        suffix = item.suffix.lower()
+        if suffix in IMAGE_EXTENSIONS:
+            images.append(item)
+        elif suffix in VIDEO_EXTENSIONS:
+            videos.append(item)
+
+    if images:
+        total = sum(p.stat().st_size for p in images)
+        return {
+            "mode": "sequence",
+            "count": len(images),
+            "total_bytes": total,
+            "ext": images[0].suffix.lower(),
+            "files": images,
+        }
+    if videos:
+        total = sum(p.stat().st_size for p in videos)
+        return {
+            "mode": "clips",
+            "count": len(videos),
+            "total_bytes": total,
+            "ext": videos[0].suffix.lower(),
+            "files": videos,
+        }
+    return {"mode": "empty", "count": 0, "total_bytes": 0, "ext": "", "files": []}
+
+
+def package_folder_bundle(folder_path: Path) -> Path:
+    """Bundle a project folder's frames or clips into a ZIP archive for upload."""
+    folder = Path(folder_path)
+    info = inspect_folder(folder)
+    files: list[Path] = info["files"]
+    if not files:
+        raise ValueError(f"Folder {folder} contains no supported image frames or video clips")
+
+    bundle_name = f"{safe_filename(folder.name, 'project')}_{uuid.uuid4().hex[:8]}.zip"
+    bundle_path = Path(tempfile.gettempdir()) / bundle_name
+    manifest = {
+        "mode": info["mode"],
+        "count": info["count"],
+        "files": [f.name for f in files],
+    }
+    with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("rdo_manifest.json", json.dumps(manifest, indent=2))
+        for file_path in files:
+            zf.write(file_path, arcname=file_path.name)
+    return bundle_path
+
+
+__all__ = [
+    "Transport",
+    "RttStats",
+    "UploadResult",
+    "DownloadResult",
+    "inspect_folder",
+    "package_folder_bundle",
+]

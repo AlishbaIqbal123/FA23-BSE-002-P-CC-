@@ -317,7 +317,7 @@ class DesktopHub(QMainWindow):
 
     def _open_firewall_helper(self) -> None:
         cmd_tcp = f'netsh advfirewall firewall add rule name="RDO Server TCP {DEFAULT_PORT}" dir=in action=allow protocol=TCP localport={DEFAULT_PORT}'
-        cmd_udp = 'netsh advfirewall firewall add rule name="RDO Discovery UDP 7576" dir=in action=allow protocol=UDP localport=7576'
+        cmd_udp = 'netsh advfirewall firewall add rule name="RDO Discovery UDP 7677" dir=in action=allow protocol=UDP localport=7677'
         try:
             r1 = subprocess.run(cmd_tcp, shell=True, capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
             r2 = subprocess.run(cmd_udp, shell=True, capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
@@ -326,7 +326,7 @@ class DesktopHub(QMainWindow):
                     self,
                     "Firewall Configured",
                     "✅ Windows Firewall has been configured!\n\n"
-                    f"Incoming TCP port {DEFAULT_PORT} and UDP discovery port 7576 are now allowed for LAN connections.",
+                    f"Incoming TCP port {DEFAULT_PORT} and UDP discovery port 7677 are now allowed for LAN connections.",
                 )
             else:
                 QMessageBox.warning(

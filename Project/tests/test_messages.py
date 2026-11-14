@@ -133,3 +133,29 @@ class TestSafeFilename:
 
     def test_name_is_length_capped(self):
         assert len(safe_filename("x" * 500 + ".mp4")) <= 180
+
+
+def test_folder_job_spec_is_valid():
+    spec = JobSpec(
+        input_type="folder",
+        frame_rate=60.0,
+        sequence_pattern="frame_%04d.png",
+        asset_name="bundle.zip",
+    )
+    assert spec.validate() == []
+    assert JobSpec.from_dict(spec.to_dict()) == spec
+
+
+def test_unknown_input_type_is_rejected():
+    assert JobSpec(input_type="stream").validate()
+
+
+def test_invalid_frame_rate_is_rejected():
+    assert JobSpec(frame_rate=0).validate()
+    assert JobSpec(frame_rate=-10).validate()
+    assert JobSpec(frame_rate=300).validate()
+
+
+def test_sequence_pattern_rejects_traversal():
+    assert JobSpec(sequence_pattern="../frame_%04d.png").validate()
+    assert JobSpec(sequence_pattern="sub/frame_%04d.png").validate()

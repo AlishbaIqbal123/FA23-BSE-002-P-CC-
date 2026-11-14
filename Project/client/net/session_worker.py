@@ -19,7 +19,7 @@ from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 
 from common.messages import JobSpec, safe_filename
 from common.protocol import FrameType, ProtocolError
-from client.net.transport import Transport
+from client.net.transport import Transport, package_folder_bundle
 
 LEVEL_STYLE = {
     "debug": "trace",
@@ -168,12 +168,20 @@ class SessionWorker(QObject):
         asset_id = ""
         upload_seconds = 0.0
         upload_bytes = 0
+        temp_bundle: Path | None = None
         try:
             if spec.job_type == "transcode":
-                self.state("uploading", path.name)
-                self.log("info", f"hashing {path.name} ({path.stat().st_size} bytes)")
+                upload_target = path
+                if path.is_dir() or spec.input_type == "folder":
+                    spec.input_type = "folder"
+                    self.state("packaging", path.name)
+                    self.log("info", f"packaging project folder {path.name}...")
+                    temp_bundle = package_folder_bundle(path)
+                    upload_target = temp_bundle
+                self.state("uploading", upload_target.name)
+                self.log("info", f"hashing {upload_target.name} ({upload_target.stat().st_size} bytes)")
                 upload = self.transport.upload(
-                    path,
+                    upload_target,
                     on_progress=lambda done, total, elapsed: self.transfer_progress.emit(
                         "upload", done, total),
                 )
@@ -262,6 +270,11 @@ class SessionWorker(QObject):
             self.state("error", str(exc))
         finally:
             self.active_job_id = ""
+            if temp_bundle is not None:
+                try:
+                    temp_bundle.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def _destination_for(self, source: Path, spec: JobSpec) -> Path:
         from common.paths import CLIENT_DATA

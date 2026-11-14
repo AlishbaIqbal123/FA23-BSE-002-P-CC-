@@ -32,6 +32,7 @@ from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -66,6 +67,7 @@ from common.messages import (
 )
 from common.paths import CLIENT_DATA, CREATE_NO_WINDOW, DEFAULT_PORT
 from client.net.session_worker import SessionWorker
+from client.net.transport import inspect_folder
 from client.ui.log_terminal import LogTerminal
 from client.ui.theme import build_stylesheet
 from client.watcher import FolderWatcher
@@ -247,7 +249,7 @@ class MainWindow(QMainWindow):
         self.port_edit = QSpinBox()
         self.port_edit.setRange(1, 65535)
         self.port_edit.setValue(DEFAULT_PORT)
-        self.port_edit.setToolTip("TCP port the worker listens on (default: 7575).")
+        self.port_edit.setToolTip("TCP port the worker listens on (default: 7676).")
 
         form = QFormLayout()
         form.setSpacing(7)
@@ -318,15 +320,21 @@ class MainWindow(QMainWindow):
 
         self.file_edit = QLineEdit()
         self.file_edit.setReadOnly(True)
-        self.file_edit.setPlaceholderText("Drag and drop a video file here, or click Browse...")
-        browse = QPushButton("📂 Browse...")
+        self.file_edit.setPlaceholderText("Drag & drop a video file or project folder here, or select...")
+        browse = QPushButton("📹 Video File...")
         browse.setMinimumHeight(32)
         browse.setMinimumWidth(110)
         browse.clicked.connect(self._on_browse)
+        browse_folder = QPushButton("📁 Project Folder...")
+        browse_folder.setMinimumHeight(32)
+        browse_folder.setMinimumWidth(125)
+        browse_folder.setToolTip("Select a folder containing image sequence frames or raw video clips to render.")
+        browse_folder.clicked.connect(self._on_browse_folder)
         row = QHBoxLayout()
         row.setSpacing(7)
         row.addWidget(self.file_edit, 1)
         row.addWidget(browse)
+        row.addWidget(browse_folder)
         layout.addLayout(row)
 
         self.file_info = QLabel("No video selected. Choose an input video above.")
@@ -438,7 +446,14 @@ class MainWindow(QMainWindow):
         self.audio_kbps.setSuffix(" kbit/s")
         self.audio_kbps.setToolTip("Audio stream bitrate in kbit/s.")
 
-        # 2 columns x 4 rows grid - spacious, responsive, never overflows
+        self.fps_box = QDoubleSpinBox()
+        self.fps_box.setRange(1.0, 240.0)
+        self.fps_box.setValue(30.0)
+        self.fps_box.setDecimals(1)
+        self.fps_box.setSuffix(" fps")
+        self.fps_box.setToolTip("Frame rate used when rendering an image sequence folder.")
+
+        # 2 columns x 5 rows grid - spacious, responsive, never overflows
         pairs = [
             # Row 0: Video Engine & Preset
             ("Video encoder", self.encoder_box, 0, 0),
@@ -452,6 +467,8 @@ class MainWindow(QMainWindow):
             # Row 3: Audio Settings
             ("Audio codec", self.audio_box, 3, 0),
             ("Audio bitrate", self.audio_kbps, 3, 1),
+            # Row 4: Sequence FPS
+            ("Sequence Frame Rate (Folder)", self.fps_box, 4, 0),
         ]
 
         for caption_item, widget, row, col in pairs:
@@ -752,7 +769,7 @@ class MainWindow(QMainWindow):
         self.servers_combo.addItem(f"Found {len(servers)} server(s)...")
         for s in servers:
             ip = s.get("ip", "")
-            port = s.get("port", 7575)
+            port = s.get("port", 7676)
             host = s.get("hostname", ip)
             gpu = s.get("gpu", "")
             label = f"🖥️ {host} ({ip}:{port})" + (f" - {gpu}" if gpu and gpu != "Unknown" else "")
@@ -800,7 +817,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 "Connection Test Failed",
-                f"❌ Could not reach server:\n\n{msg}\n\nTroubleshooting suggestions:\n1. Make sure the Server application is running on that machine.\n2. Ensure port 7575 is allowed in Windows Firewall on the server.\n3. Verify both machines are on the same Wi-Fi or Ethernet network.",
+                f"❌ Could not reach server:\n\n{msg}\n\nTroubleshooting suggestions:\n1. Make sure the Server application is running on that machine.\n2. Ensure port 7676 is allowed in Windows Firewall on the server.\n3. Verify both machines are on the same Wi-Fi or Ethernet network.",
             )
 
     def _on_browse(self) -> None:
@@ -818,6 +835,36 @@ class MainWindow(QMainWindow):
             f"📹  {path.name}  •  {size / (1024 * 1024):.2f} MiB  •  {path.suffix.upper() or 'UNKNOWN'}"
         )
         self._log("info", f"input selected: {path.name} ({size / (1024 * 1024):.2f} MiB)")
+
+    def _on_browse_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(
+            self, "Select Project Folder (Frames or Video Clips)", str(Path.home())
+        )
+        if folder:
+            self._set_folder(Path(folder))
+
+    def _set_folder(self, folder: Path) -> None:
+        info = inspect_folder(folder)
+        if info["mode"] == "empty":
+            self._log("warn", f"folder '{folder.name}' contains no supported image frames or video clips")
+            QMessageBox.warning(
+                self,
+                "Empty Project Folder",
+                f"The selected folder:\n{folder}\n\ncontains no supported image frames (.png, .jpg) or video clips (.mp4, .mov).",
+            )
+            return
+
+        self.file_edit.setText(str(folder))
+        stem = safe_stem(folder)
+        self.out_edit.setText(f"{stem}-remote.mp4")
+        size_mb = info["total_bytes"] / (1024 * 1024)
+        kind_lbl = (
+            f"{info['count']} image frames ({info['ext'].upper()})"
+            if info["mode"] == "sequence"
+            else f"{info['count']} video clips"
+        )
+        self.file_info.setText(f"📁  {folder.name}  •  {kind_lbl}  •  {size_mb:.2f} MiB")
+        self._log("info", f"project folder selected: {folder.name} ({kind_lbl}, {size_mb:.2f} MiB)")
 
     # -- watcher slots -----------------------------------------------------
     def _on_change_watch_folder(self) -> None:
@@ -901,7 +948,10 @@ class MainWindow(QMainWindow):
         self._log("ok", f"🎬 New video detected from editor: {path.name} ({size_mb:.2f} MiB)")
         if hasattr(self, "detected_history"):
             self.detected_history.appendPlainText(f"[{timestamp}] {path.name} ({size_mb:.2f} MiB)")
-        self._set_file(path)
+        if path.is_dir():
+            self._set_folder(path)
+        else:
+            self._set_file(path)
 
         if hasattr(self, "auto_submit_check") and self.auto_submit_check.isChecked():
             if self.worker and self.worker.transport.is_open and not self.job_busy:
@@ -920,6 +970,9 @@ class MainWindow(QMainWindow):
     def dropEvent(self, event) -> None:  # noqa: N802 - Qt naming
         for url in event.mimeData().urls():
             local = Path(url.toLocalFile())
+            if local.is_dir():
+                self._set_folder(local)
+                break
             if local.is_file():
                 self._set_file(local)
                 break
@@ -928,8 +981,12 @@ class MainWindow(QMainWindow):
     # -- submit ------------------------------------------------------------
     def _current_spec(self) -> JobSpec:
         job_type = "compute" if self.tabs.currentIndex() == 1 else "transcode"
+        path_text = self.file_edit.text().strip()
+        is_folder = bool(path_text and Path(path_text).is_dir())
         spec = JobSpec(
             job_type=job_type,
+            input_type="folder" if is_folder else "file",
+            frame_rate=self.fps_box.value() if hasattr(self, "fps_box") else 30.0,
             output_name=self.out_edit.text().strip() or "output.mp4",
             audio_codec=self.audio_box.currentData(),
             audio_bitrate_kbps=self.audio_kbps.value(),
@@ -955,9 +1012,10 @@ class MainWindow(QMainWindow):
         if spec.job_type == "transcode":
             path_text = self.file_edit.text().strip()
             if not path_text:
-                self._log("error", "choose an input file first")
+                self._log("error", "choose an input file or project folder first")
                 return
-            if not Path(path_text).is_file():
+            p = Path(path_text)
+            if not (p.is_file() or p.is_dir()):
                 self._log("error", f"{path_text} does not exist")
                 return
 
