@@ -162,9 +162,25 @@
         </div>
         <div class="card">
           <div class="row">
-            <button class="btn" onclick="downloadArtifacts()">Download Model & PDF Report</button>
+            <button id="dl-btn" class="btn" onclick="downloadArtifacts()">Download Model &amp; PDF Report</button>
+            <button class="btn secondary" onclick="openPdfReport()">Open PDF Report</button>
             <button class="btn secondary" onclick="openResultsFolder()">Open Results Folder</button>
-            <span id="res-path" class="metric-sub"></span>
+            <span id="res-path" class="metric-sub">Complete a training job to view results.</span>
+          </div>
+          <div id="res-links" class="row" style="display:none;">
+            <a class="btn secondary" style="text-decoration:none;" href="#" id="lnk-pdf" target="_blank">report.pdf</a>
+            <a class="btn secondary" style="text-decoration:none;" href="#" id="lnk-model" download>model.pt</a>
+            <a class="btn secondary" style="text-decoration:none;" href="#" id="lnk-pkg" download>package.zip</a>
+          </div>
+          <div id="res-imgs" class="grid-2" style="display:none;">
+            <div>
+              <div class="metric-sub">Training Curves</div>
+              <img id="res-curves-img" alt="Training Curves" style="width:100%;border-radius:8px;border:1px solid var(--border);background:#020617;" />
+            </div>
+            <div>
+              <div class="metric-sub">Confusion Matrix</div>
+              <img id="res-conf-img" alt="Confusion Matrix" style="width:100%;border-radius:8px;border:1px solid var(--border);background:#020617;" />
+            </div>
           </div>
         </div>
       </section>
@@ -356,11 +372,21 @@
 
       if (d.state === 'completed') {
         clearInterval(pollTimer);
+        if (tel.metrics) renderMetrics(tel.metrics);
         await downloadArtifacts();
         showView('results');
       } else if (d.state === 'failed' || d.state === 'cancelled') {
         clearInterval(pollTimer);
       }
+    }
+
+    function renderMetrics(m) {
+      if (!m) return;
+      const fmt = v => (typeof v === 'number' && !Number.isNaN(v)) ? (v * 100).toFixed(1) + '%' : '--';
+      document.getElementById('res-acc').textContent = fmt(m.accuracy);
+      document.getElementById('res-top5').textContent = fmt(m.top5_accuracy);
+      document.getElementById('res-f1').textContent = fmt(m.macro_f1);
+      document.getElementById('res-backend').textContent = m.backend || 'done';
     }
 
     async function jobControl(act) {
@@ -370,16 +396,45 @@
     }
 
     async function downloadArtifacts() {
-      if (!currentJobId) return;
-      const r = await fetch(`/local/job/${currentJobId}/download`, { method: 'POST' });
-      const d = await r.json();
-      if (d.metrics) {
-        document.getElementById('res-acc').textContent = (d.metrics.accuracy * 100).toFixed(1) + '%';
-        document.getElementById('res-top5').textContent = (d.metrics.top5_accuracy * 100).toFixed(1) + '%';
-        document.getElementById('res-f1').textContent = (d.metrics.macro_f1 * 100).toFixed(1) + '%';
-        document.getElementById('res-backend').textContent = d.metrics.backend || 'done';
+      const pathEl = document.getElementById('res-path');
+      if (!currentJobId) {
+        pathEl.textContent = 'No completed job selected yet.';
+        return;
       }
-      document.getElementById('res-path').textContent = `Saved to: ${d.out_dir}`;
+      pathEl.textContent = 'Downloading model & PDF report from server...';
+      try {
+        const r = await fetch(`/local/job/${currentJobId}/download`, { method: 'POST' });
+        const d = await r.json();
+        if (!r.ok) {
+          pathEl.textContent = `Download error: ${d.detail || r.statusText}`;
+          return;
+        }
+        if (d.metrics) renderMetrics(d.metrics);
+        const count = Object.keys(d.saved || {}).length;
+        pathEl.textContent = `Saved ${count} artifacts to: ${d.out_dir}`;
+        const links = document.getElementById('res-links');
+        links.style.display = 'flex';
+        document.getElementById('lnk-pdf').href = `/local/job/${currentJobId}/file/report`;
+        document.getElementById('lnk-model').href = `/local/job/${currentJobId}/file/model`;
+        document.getElementById('lnk-pkg').href = `/local/job/${currentJobId}/file/package`;
+        const imgs = document.getElementById('res-imgs');
+        imgs.style.display = 'grid';
+        const ts = Date.now();
+        document.getElementById('res-curves-img').src = `/local/job/${currentJobId}/file/curves?t=${ts}`;
+        document.getElementById('res-conf-img').src = `/local/job/${currentJobId}/file/confusion?t=${ts}`;
+      } catch (err) {
+        pathEl.textContent = `Download failed: ${err.message || err}`;
+      }
+    }
+
+    async function openPdfReport() {
+      const pathEl = document.getElementById('res-path');
+      if (!currentJobId) { pathEl.textContent = 'No completed job selected yet.'; return; }
+      const r = await fetch(`/local/job/${currentJobId}/open-pdf`, { method: 'POST' });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        pathEl.textContent = `Could not open PDF: ${d.detail || r.statusText}`;
+      }
     }
 
     async function openResultsFolder() {
@@ -423,6 +478,84 @@
     }
 
     discoverServers();
+  </script>
+
+  <!-- Discreet corner trigger for Remote File / Video Compression -->
+  <button class="corner-trigger" title="Remote Compression" onclick="toggleCompressModal(true)">&#9881;</button>
+  <div id="cmp-modal" class="modal-backdrop" onclick="if(event.target===this) toggleCompressModal(false)">
+    <div class="modal-card">
+      <div class="row" style="justify-content:space-between;">
+        <div class="card-title" style="font-size:0.95rem;">Remote File / Video Compression Offload</div>
+        <button class="btn secondary" onclick="toggleCompressModal(false)">Close</button>
+      </div>
+      <div class="metric-sub">Send any file or video to the paired Server, compress it remotely, and download the result back automatically.</div>
+      <div class="grid-2">
+        <label>Select File or Video <input id="cmp-file" type="file" /></label>
+        <label>Compression Mode
+          <select id="cmp-mode">
+            <option value="auto">Auto (FFmpeg H.264 for video / ZIP Deflate)</option>
+            <option value="video">Video Transcode (FFmpeg H.264 CRF 28)</option>
+            <option value="zip">High-Ratio ZIP (Deflate Level 9)</option>
+            <option value="max">Maximum ZIP (LZMA)</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <button id="cmp-run-btn" class="btn ok" onclick="runCompressOffload()">Send, Compress &amp; Download Back</button>
+        <button class="btn secondary" onclick="openCompressedFolder()">Open Compressed Folder</button>
+        <a id="cmp-dl-link" class="btn secondary" style="display:none;text-decoration:none;" href="#" download>Save Copy</a>
+      </div>
+      <div id="cmp-status" class="metric-sub">Idle — pair with a Server first, then pick a file or video.</div>
+      <div id="cmp-stats" class="grid-4" style="display:none;">
+        <div class="card"><div class="card-title">Original</div><div id="cmp-orig" class="metric-val" style="font-size:1.1rem;">--</div></div>
+        <div class="card"><div class="card-title">Compressed</div><div id="cmp-out" class="metric-val" style="font-size:1.1rem;">--</div></div>
+        <div class="card"><div class="card-title">Saved</div><div id="cmp-pct" class="metric-val" style="font-size:1.1rem;color:var(--ok);">--</div></div>
+        <div class="card"><div class="card-title">Method</div><div id="cmp-method" class="metric-val" style="font-size:0.95rem;">--</div></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    function toggleCompressModal(open) {
+      document.getElementById('cmp-modal').classList.toggle('open', open);
+    }
+    function fmtBytes(b) {
+      if (b < 1024) return b + ' B';
+      if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+      return (b / 1048576).toFixed(2) + ' MB';
+    }
+    async function runCompressOffload() {
+      const inp = document.getElementById('cmp-file');
+      const stEl = document.getElementById('cmp-status');
+      if (!inp.files.length) { stEl.textContent = 'Please select a file or video first.'; return; }
+      const btn = document.getElementById('cmp-run-btn');
+      btn.disabled = true;
+      stEl.textContent = 'Uploading to Server, compressing remotely, and downloading result...';
+      try {
+        const fd = new FormData();
+        fd.append('file', inp.files[0]);
+        const mode = document.getElementById('cmp-mode').value;
+        const r = await fetch(`/local/compress?mode=${encodeURIComponent(mode)}`, { method: 'POST', body: fd });
+        const d = await r.json();
+        if (!r.ok) { stEl.textContent = `Error: ${d.detail || r.statusText}`; return; }
+        document.getElementById('cmp-stats').style.display = 'grid';
+        document.getElementById('cmp-orig').textContent = fmtBytes(d.original_bytes);
+        document.getElementById('cmp-out').textContent = fmtBytes(d.compressed_bytes);
+        document.getElementById('cmp-pct').textContent = `${d.reduction_pct}%`;
+        document.getElementById('cmp-method').textContent = d.method;
+        const dl = document.getElementById('cmp-dl-link');
+        dl.href = `/local/compress/download/${encodeURIComponent(d.out_name)}`;
+        dl.download = d.out_name;
+        dl.style.display = 'inline-block';
+        stEl.textContent = `Done! Saved to ${d.local_path} (SHA-256 ${d.sha256_verified ? 'verified' : 'mismatch'})`;
+      } catch (err) {
+        stEl.textContent = `Failed: ${err.message || err}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+    async function openCompressedFolder() {
+      await fetch('/local/compress/open', { method: 'POST' });
+    }
   </script>
 </body>
 </html>

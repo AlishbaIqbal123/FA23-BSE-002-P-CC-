@@ -183,20 +183,16 @@ def create_client_ui_app(state: ClientState | None = None) -> FastAPI:
         r = st.http.get(f"/v1/jobs/{job_id}", headers=st.headers())
         return r.json()
 
-    @ui.post("/local/job/{job_id}/{action}")
-    def job_ctrl(job_id: str, action: str):
-        if not st.http or action not in ("pause", "resume", "cancel"):
-            raise HTTPException(status_code=400, detail="Invalid request")
-        r = st.http.post(f"/v1/jobs/{job_id}/{action}", headers=st.headers())
-        return r.json()
-
     @ui.post("/local/job/{job_id}/download")
     def download(job_id: str):
         if not st.http:
             raise HTTPException(status_code=400, detail="Not paired")
         out_dir = st.results_root / job_id
         out_dir.mkdir(parents=True, exist_ok=True)
-        arts = st.http.get(f"/v1/jobs/{job_id}/artifacts", headers=st.headers()).json()
+        arts_resp = st.http.get(f"/v1/jobs/{job_id}/artifacts", headers=st.headers())
+        if arts_resp.status_code != 200:
+            raise HTTPException(status_code=arts_resp.status_code, detail=arts_resp.text)
+        arts = arts_resp.json()
         saved: dict[str, str] = {}
         metrics = None
         for a in arts:
@@ -206,8 +202,58 @@ def create_client_ui_app(state: ClientState | None = None) -> FastAPI:
                 p.write_bytes(resp.content)
                 saved[a["kind"]] = str(p)
                 if a["kind"] == "metrics":
-                    metrics = json.loads(resp.content.decode("utf-8"))
-        return {"out_dir": str(out_dir), "saved": saved, "metrics": metrics}
+                    try:
+                        metrics = json.loads(resp.content.decode("utf-8"))
+                    except Exception:
+                        pass
+        if metrics is None:
+            jr = st.http.get(f"/v1/jobs/{job_id}", headers=st.headers())
+            if jr.status_code == 200:
+                metrics = (jr.json().get("telemetry") or {}).get("metrics")
+        return {
+            "out_dir": str(out_dir),
+            "saved": saved,
+            "files": {k: Path(v).name for k, v in saved.items()},
+            "metrics": metrics,
+        }
+
+    @ui.get("/local/job/{job_id}/file/{kind}")
+    def get_local_artifact_file(job_id: str, kind: str):
+        kind_map = {
+            "report": "report.pdf",
+            "curves": "curves.png",
+            "confusion": "confusion.png",
+            "model": "model.pt",
+            "package": "package.zip",
+            "metrics": "metrics.json",
+        }
+        if kind not in kind_map:
+            raise HTTPException(status_code=404, detail="Unknown artifact kind")
+        out_dir = st.results_root / job_id
+        target = out_dir / kind_map[kind]
+        if not target.is_file() and st.http:
+            resp = st.http.get(f"/v1/jobs/{job_id}/artifacts/{kind}", headers=st.headers())
+            if resp.status_code == 200:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(resp.content)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="Artifact not downloaded yet")
+        return FileResponse(target, filename=target.name)
+
+    @ui.post("/local/job/{job_id}/open-pdf")
+    def open_pdf_report(job_id: str):
+        out_dir = st.results_root / job_id
+        pdf = out_dir / "report.pdf"
+        if not pdf.is_file() and st.http:
+            resp = st.http.get(f"/v1/jobs/{job_id}/artifacts/report", headers=st.headers())
+            if resp.status_code == 200:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                pdf.write_bytes(resp.content)
+        if not pdf.is_file():
+            raise HTTPException(status_code=404, detail="PDF report not found")
+        if os.name == "nt":
+            os.startfile(str(pdf))
+        return {"ok": True, "path": str(pdf)}
 
     @ui.post("/local/job/{job_id}/open")
     def open_results(job_id: str):
@@ -215,6 +261,13 @@ def create_client_ui_app(state: ClientState | None = None) -> FastAPI:
         if os.name == "nt" and out_dir.exists():
             os.startfile(str(out_dir))
         return {"ok": True}
+
+    @ui.post("/local/job/{job_id}/{action}")
+    def job_ctrl(job_id: str, action: str):
+        if not st.http or action not in ("pause", "resume", "cancel"):
+            raise HTTPException(status_code=400, detail="Invalid request")
+        r = st.http.post(f"/v1/jobs/{job_id}/{action}", headers=st.headers())
+        return r.json()
 
     @ui.post("/local/match")
     async def match_query(job_id: str, file: UploadFile, tau: float = 0.80):
@@ -249,6 +302,55 @@ def create_client_ui_app(state: ClientState | None = None) -> FastAPI:
         if r.status_code != 200:
             raise HTTPException(status_code=r.status_code, detail=r.json().get("detail", r.text))
         return r.json()
+
+    @ui.post("/local/compress")
+    async def compress_offload(file: UploadFile, mode: str = "auto"):
+        if not st.http:
+            raise HTTPException(status_code=400, detail="Not paired")
+        import hashlib
+        raw = await file.read()
+        fname = Path(file.filename or "upload.bin").name
+        r = st.http.post(
+            "/v1/compress/run",
+            params={"mode": mode},
+            files={"file": (fname, raw, "application/octet-stream")},
+            headers=st.headers(),
+            timeout=600.0,
+        )
+        if r.status_code != 200:
+            raise HTTPException(status_code=r.status_code, detail=r.text)
+        meta = r.json()
+        task_id = meta["task_id"]
+        dl = st.http.get(f"/v1/compress/{task_id}/download", headers=st.headers(), timeout=600.0)
+        if dl.status_code != 200:
+            raise HTTPException(status_code=dl.status_code, detail="Failed to download compressed file")
+        comp_dir = st.results_root / "compressed"
+        comp_dir.mkdir(parents=True, exist_ok=True)
+        out_name = Path(meta["out_name"]).name
+        out_path = comp_dir / out_name
+        out_path.write_bytes(dl.content)
+        local_sha = hashlib.sha256(dl.content).hexdigest()
+        return {
+            **meta,
+            "local_path": str(out_path),
+            "sha256_verified": local_sha == meta.get("sha256"),
+        }
+
+    @ui.get("/local/compress/download/{filename}")
+    def compress_local_download(filename: str):
+        comp_dir = (st.results_root / "compressed").resolve()
+        target = (comp_dir / Path(filename).name).resolve()
+        if not str(target).startswith(str(comp_dir)) or not target.is_file():
+            raise HTTPException(status_code=404, detail="Compressed file not found")
+        return FileResponse(target, filename=target.name)
+
+    @ui.post("/local/compress/open")
+    def open_compressed_folder():
+        comp_dir = st.results_root / "compressed"
+        comp_dir.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            os.startfile(str(comp_dir))
+        return {"ok": True}
 
     return ui
 

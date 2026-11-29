@@ -67,18 +67,22 @@ BAT = {
     "Undo-Network-Change.bat": 'GPUshare-NetSetup.exe revert\r\npause\r\n',
 }
 
-README = """GPUshare - Portable Windows Build (Full GUI + Training + Image Matching)
+README = """GPUshare - Portable Windows Build (Full GUI + Training + Image Matching + LANShare)
 
 Copy this whole folder to BOTH computers (no Python needed on either machine).
 
-1. Connect the Ethernet cable between the two PCs.
+1. Connect the Ethernet cable between the two PCs (or connect both to the same Wi-Fi).
 2. GPU PC : double-click  1-Setup-Network-SERVER.bat   (accept the Administrator prompt)
    Laptop : double-click  1-Setup-Network-CLIENT.bat
-   (sets 192.168.50.1 / 192.168.50.2, opens TCP 8443 + UDP 37020 for LocalSubnet, tests the link;
+   (sets 192.168.50.1 / 192.168.50.2, opens TCP 7575 + UDP 37020 for LocalSubnet, tests the link;
     Wi-Fi/internet keeps working)
 3. GPU PC : double-click  2-Start-Server.bat    (opens Server Dashboard, shows 6-digit Pairing Code)
 4. Laptop : double-click  3-Start-Client.bat    (auto-discovers Server, pair with code, upload images/ folder,
-                                                 train CNN, view live graphs, match query images, run benchmarks)
+                                                 train CNN on Server, view live graphs, download PDF report
+                                                 & model, match query images, run benchmarks)
+5. Optional: double-click 4-LANShare-File-Transfer.bat for direct peer-to-peer file/folder transfer.
+6. Discreet Corner Tool: click the subtle gear icon in the bottom-right corner of Client or Server UI
+   for Remote File / Video Compression Offload (FFmpeg H.264 / ZIP + SHA-256 verification).
 
 Other: Analyze-Network.bat shows adapters; Undo-Network-Change.bat restores old settings.
 Custom IPs: GPUshare-NetSetup.exe set --adapter "Ethernet" --ip 10.9.0.5 --prefix 24

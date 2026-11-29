@@ -198,6 +198,7 @@ benchmarks/     measured results (RESULTS.md) and raw JSON metrics
 
 | Document | Description |
 |---|---|
+| [`gpushare/README.md`](gpushare/README.md) | **GPUshare** LAN CNN Training, Image Matching, Results & PDF Report, LANShare, and Discreet Remote Compression Offload |
 | [`DESKTOP_USER_GUIDE.md`](DESKTOP_USER_GUIDE.md) | Beginner-friendly desktop setup guide matching the live screen recordings |
 | [`REPORT.md`](REPORT.md) | Comprehensive engineering report, design decisions, and empirical evaluation |
 | [`docs/PRD.md`](docs/PRD.md) | Product Requirements Document: functional/non-functional requirements |

@@ -167,6 +167,11 @@ def create_server_ui_app(host_ctrl: ServerHost) -> FastAPI:
                 except Exception:  # noqa: BLE001
                     pass
         upload_state = host_ctrl._api_app.state.upload_state if host_ctrl._api_app else {}
+        from .compress import has_ffmpeg
+        comp_tasks = [
+            {k: v for k, v in t.items() if k != "out_path"}
+            for t in (getattr(host_ctrl._api_app.state, "compress_tasks", []) if host_ctrl._api_app else [])
+        ]
         return {
             "running": host_ctrl.running,
             "ip": host_ctrl.ip,
@@ -186,6 +191,8 @@ def create_server_ui_app(host_ctrl: ServerHost) -> FastAPI:
             "active_telemetry": active_telemetry,
             "active_epochs": active_epochs,
             "active_log": active_log,
+            "ffmpeg_available": has_ffmpeg(),
+            "compress_tasks": comp_tasks,
         }
 
     @ui.post("/local/toggle")
@@ -206,6 +213,14 @@ def create_server_ui_app(host_ctrl: ServerHost) -> FastAPI:
     def open_data():
         if os.name == "nt":
             os.startfile(str(host_ctrl.data_dir))
+        return {"ok": True}
+
+    @ui.post("/local/open-compress")
+    def open_compress():
+        cdir = host_ctrl.data_dir / "compress"
+        cdir.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            os.startfile(str(cdir))
         return {"ok": True}
 
     return ui

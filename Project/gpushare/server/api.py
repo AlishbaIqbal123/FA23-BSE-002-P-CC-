@@ -79,6 +79,7 @@ def create_app(
         "total_bytes": 0, "remaining_bytes": 0, "percent": 0.0, "mbps": 0.0,
         "stage": "idle", "started_at": 0.0,
     }
+    app.state.compress_tasks = []
 
     def _emit_event(msg: str) -> None:
         cb = app.state.on_event
@@ -399,5 +400,53 @@ def create_app(
     @app.get("/v1/experiments")
     def list_experiments(_client: str = Depends(require_auth)):
         return db.list_experiments()
+
+    # -- Remote File / Video Compression Offload ---------------------------
+    @app.post("/v1/compress/run")
+    async def compress_run(
+        file: UploadFile,
+        mode: str = "auto",
+        _client: str = Depends(require_auth),
+    ):
+        import uuid
+        from .compress import compress_file
+
+        task_id = f"cmp-{uuid.uuid4().hex[:8]}"
+        comp_root = store.root / "compress" / task_id
+        comp_root.mkdir(parents=True, exist_ok=True)
+        safe_name = Path(file.filename or "upload.bin").name
+        src_path = comp_root / safe_name
+        raw = await file.read()
+        src_path.write_bytes(raw)
+        _emit_event(f"Compression task {task_id}: received {safe_name} ({len(raw)} bytes, mode={mode})")
+        res = compress_file(src_path, comp_root / "out", mode=mode)
+        record = {
+            "task_id": task_id,
+            "filename": safe_name,
+            "out_name": res["out_name"],
+            "out_path": str(res["out_path"]),
+            "original_bytes": res["original_bytes"],
+            "compressed_bytes": res["compressed_bytes"],
+            "reduction_pct": res["reduction_pct"],
+            "sha256": res["sha256"],
+            "method": res["method"],
+            "created_at": time.time(),
+        }
+        app.state.compress_tasks.append(record)
+        _emit_event(
+            f"Compression task {task_id} done ({res['method']}): "
+            f"{res['original_bytes']} -> {res['compressed_bytes']} bytes ({res['reduction_pct']}% saved)"
+        )
+        return {k: v for k, v in record.items() if k != "out_path"}
+
+    @app.get("/v1/compress/{task_id}/download")
+    def compress_download(task_id: str, _client: str = Depends(require_auth)):
+        tid = safe_id(task_id)
+        for t in app.state.compress_tasks:
+            if t["task_id"] == tid:
+                p = Path(t["out_path"])
+                if p.is_file():
+                    return FileResponse(p, filename=p.name)
+        raise HTTPException(status_code=404, detail="Compressed artifact not found")
 
     return app

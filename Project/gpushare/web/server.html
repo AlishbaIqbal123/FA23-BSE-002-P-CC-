@@ -321,11 +321,54 @@
           `).join('');
           document.getElementById('mon-log').textContent = d.active_log || '';
         }
+        const ffEl = document.getElementById('srv-cmp-ff');
+        if (ffEl) {
+          ffEl.textContent = `Engine: ${d.ffmpeg_available ? 'FFmpeg H.264 + ZIP' : 'ZIP Deflate / LZMA (FFmpeg not installed)'} | Tasks: ${(d.compress_tasks || []).length}`;
+        }
+        const cb = document.getElementById('srv-cmp-body');
+        if (cb) {
+          const fmtB = b => b < 1024 ? b + ' B' : (b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(2) + ' MB');
+          cb.innerHTML = (d.compress_tasks || []).slice().reverse().map(t => `
+            <tr>
+              <td>${t.task_id}</td>
+              <td>${t.filename}</td>
+              <td>${t.method}</td>
+              <td>${fmtB(t.original_bytes)}</td>
+              <td>${fmtB(t.compressed_bytes)}</td>
+              <td style="color:var(--ok);font-weight:700;">${t.reduction_pct}%</td>
+            </tr>`).join('');
+        }
       } catch (e) {}
     }
 
     setInterval(refresh, 1000);
     refresh();
+  </script>
+
+  <!-- Discreet corner trigger for Remote Compression Monitor -->
+  <button class="corner-trigger" title="Compression Monitor" onclick="toggleSrvCompressModal(true)">&#9881;</button>
+  <div id="srv-cmp-modal" class="modal-backdrop" onclick="if(event.target===this) toggleSrvCompressModal(false)">
+    <div class="modal-card">
+      <div class="row" style="justify-content:space-between;">
+        <div class="card-title" style="font-size:0.95rem;">Server Compression &amp; Offload Monitor</div>
+        <button class="btn secondary" onclick="toggleSrvCompressModal(false)">Close</button>
+      </div>
+      <div id="srv-cmp-ff" class="metric-sub">Engine: checking...</div>
+      <div class="row">
+        <button class="btn secondary" onclick="fetch('/local/open-compress', {method:'POST'})">Open Compressed Storage Folder</button>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Task</th><th>File</th><th>Method</th><th>Original</th><th>Compressed</th><th>Saved</th></tr>
+        </thead>
+        <tbody id="srv-cmp-body"></tbody>
+      </table>
+    </div>
+  </div>
+  <script>
+    function toggleSrvCompressModal(open) {
+      document.getElementById('srv-cmp-modal').classList.toggle('open', open);
+    }
   </script>
 </body>
 </html>
