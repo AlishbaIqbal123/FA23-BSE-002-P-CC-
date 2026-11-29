@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +76,16 @@ def create_lanshare_ui_app(
             pass
 
     tx_state: dict[str, Any] = {"active": False, "sent_bytes": 0, "total_bytes": 0, "mbps": 0.0, "file": "", "done_msg": "", "ok": True}
+    ip_cache: dict[str, Any] = {"ip": "127.0.0.1", "ts": 0.0}
+
+    def _refresh_ip() -> None:
+        try:
+            ip_cache["ip"] = primary_lan_ip()
+            ip_cache["ts"] = time.monotonic()
+        except Exception:
+            pass
+
+    threading.Thread(target=_refresh_ip, daemon=True).start()
 
     app = FastAPI(title="LANShare UI")
     wdir = web_dir()
@@ -147,9 +158,12 @@ def create_lanshare_ui_app(
 
     @app.get("/local/lanshare/status")
     def status():
+        if time.monotonic() - ip_cache["ts"] > 30.0:
+            ip_cache["ts"] = time.monotonic()
+            threading.Thread(target=_refresh_ip, daemon=True).start()
         return {
             "role": role,
-            "ip": primary_lan_ip(),
+            "ip": ip_cache["ip"],
             "tcp_port": rx.tcp_port,
             "udp_port": rx.udp_port,
             "save_dir": str(rx.save_dir),
