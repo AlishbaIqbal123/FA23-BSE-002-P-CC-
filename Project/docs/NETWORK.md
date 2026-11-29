@@ -180,3 +180,20 @@ Set-NetConnectionProfile -InterfaceAlias "Ethernet" -NetworkCategory Private
   start it as a normal user, not as an administrator.
 * Filenames and identifiers coming from the client are sanitised before they
   touch the filesystem, but the allow-list is the real boundary.
+
+---
+
+## GPUshare Direct Ethernet & Wi-Fi Setup (`gpushare/tools/netsetup.py`)
+
+For `gpushare/`, `gpushare/tools/netsetup.py` (or `GPUshare-NetSetup.exe`) automates wired Ethernet configuration while preserving Wi-Fi/internet access:
+
+```powershell
+cd gpushare
+python tools/netsetup.py analyze
+python tools/netsetup.py wizard --role server   # Sets 192.168.50.1/24, opens TCP 7575 + UDP 37020
+python tools/netsetup.py wizard --role client   # Sets 192.168.50.2/24, opens firewall, tests link
+python tools/netsetup.py revert                 # Restores previous IP / DHCP
+```
+
+* **Default Ports**: HTTPS API on TCP `7575`, UDP discovery beacon on `37020`, local Server Web UI on `127.0.0.1:8444`, local Client Web UI on `127.0.0.1:8445`.
+* **Wi-Fi Fallback**: If no Ethernet cable is connected, both machines on the same Wi-Fi / LAN subnet discover each other over UDP `37020` and connect over HTTPS `7575` without static IP changes.

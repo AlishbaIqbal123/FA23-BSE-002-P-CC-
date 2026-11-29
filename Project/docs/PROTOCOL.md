@@ -165,3 +165,22 @@ encode.
   loudly instead of hanging both ends.
 * New optional JSON fields may be added to any payload; readers ignore unknown
   keys.
+
+---
+
+## GPUshare HTTPS / REST Endpoints (`gpushare/server/api.py`, Port `7575`)
+
+In addition to the raw-TCP framing protocol above, `gpushare/` exposes an SPKI-pinned HTTPS + Bearer-authenticated REST/WebSocket API on port `7575` (with UDP discovery on `37020`):
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/v1/health`, `/v1/handshake` | `GET` | Server hardware capabilities, queue depth, SPKI fingerprint |
+| `/v1/pair` | `POST` | Exchange 6-digit pairing code for a Bearer token |
+| `/v1/datasets/*` | `POST`/`GET` | Manifest registration, resumable 4 MB chunked tar upload, dataset prep |
+| `/v1/jobs`, `/v1/jobs/{job_id}` | `POST`/`GET` | Submit CNN training job, inspect state/telemetry/epochs |
+| `/v1/jobs/{job_id}/{pause,resume,cancel}` | `POST` | Job lifecycle control |
+| `/v1/jobs/{job_id}/artifacts`, `.../artifacts/{kind}` | `GET` | List and download `report.pdf`, `curves.png`, `confusion.png`, `model.pt`, `metrics.json`, `package.zip` |
+| `/v1/jobs/{job_id}/events` | `WS` | Real-time training telemetry stream |
+| `/v1/test`, `/v1/experiments` | `POST`/`GET` | Content-based query image matching & CPU-vs-GPU benchmarks |
+| `/v1/compress/run` | `POST` | Upload file/video for remote compression (`auto`, `video`, `zip`, `max`), returns task metadata + SHA-256 |
+| `/v1/compress/{task_id}/download` | `GET` | Download the compressed output artifact |

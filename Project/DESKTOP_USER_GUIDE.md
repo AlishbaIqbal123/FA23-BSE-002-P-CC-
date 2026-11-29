@@ -106,3 +106,15 @@ Both computers must be on the same local network. This can be:
 - **Server Cache**: Staged job files and temporary rendering buffers reside in:
   `server/data/jobs/<job_id>/`
 - You can click **"Open Storage Folder"** or **"Open Output Folder"** in either GUI to open the Windows File Explorer folder directly.
+
+---
+
+## 🖥️ GPUshare Portable Web UI (`gpushare/dist/GPUshare/`)
+
+For CNN image training, content-based image matching, and discreet remote file/video compression over Ethernet or Wi-Fi (no Python required):
+
+1. **Optional Direct-Cable Setup (Admin)**: Run `1-Setup-Network-SERVER.bat` on the GPU PC and `1-Setup-Network-CLIENT.bat` on the Client laptop (configures `192.168.50.1` / `192.168.50.2` and opens TCP `7575` + UDP `37020`, while keeping Wi-Fi active).
+2. **Start Server & Client**: Double-click `2-Start-Server.bat` (opens `http://127.0.0.1:8444` showing the 6-digit Pairing Code) and `3-Start-Client.bat` (opens `http://127.0.0.1:8445`).
+3. **Results & PDF Report (`6. Results & Report`)**: After training completes on the Server, Test Accuracy, Top-5 Accuracy, Macro-F1, and Backend populate automatically; click **Download Model & PDF Report**, **Open PDF Report**, or **Open Results Folder** to access `report.pdf`, `model.pt`, `curves.png`, `confusion.png`, and `package.zip` under `results/<job_id>/`.
+4. **Discreet Corner Compression Offload**: Click the subtle gear icon in the bottom-right corner of **Client** or **Server** UI to open the compression overlay — send any file or video from Client to Server, compress remotely (`FFmpeg` H.264 or `ZIP` Deflate/LZMA), and download it back into `results/compressed/` with SHA-256 verification.
+5. **LANShare**: Double-click `4-LANShare-File-Transfer.bat` for direct peer-to-peer file/folder transfer.

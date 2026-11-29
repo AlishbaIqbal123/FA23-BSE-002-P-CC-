@@ -176,3 +176,14 @@ Rather than requiring manual IP discovery via `ipconfig` or router DHCP leases, 
 * **Probe / Beacon Exchange**: The client emits a lightweight UDP broadcast packet (`RDO_DISCOVERY_PING_V1`) to `255.255.255.255:7576` and local subnet broadcast addresses.
 * **Service Announcement**: Active workers respond with `RDO_DISCOVERY_PONG_V1:<json>` containing their hostname, listening IP, TCP service port (7575), and probed capabilities.
 * **Fallback & Auto-Populate**: If auto-discovery encounters restrictive firewalls or isolated subnets, the GUI displays all local network interfaces and provides direct IP input with live RTT latency probing.
+
+---
+
+## GPUshare Web & HTTPS Architecture (`gpushare/`)
+
+The `gpushare/` subsystem adds an offline-capable FastAPI + browser UI stack alongside the PyQt6 desktop GUIs:
+
+* **Server API (`gpushare/server/api.py`, HTTPS `:7575`)**: Serves pairing, chunked dataset ingestion, job queue/telemetry, query image matching, CPU-vs-GPU benchmarks, and remote file/video compression (`server/compress.py`).
+* **Server Local Web UI (`gpushare/server/web_app.py`, HTTP `127.0.0.1:8444`)**: Serves `web/server.html` for live GPU/VRAM telemetry, incoming dataset transfer progress, job queue, CNN pipeline stage monitor, and the discreet corner Compression & Offload Monitor modal.
+* **Client Local Web UI (`gpushare/client/web_app.py`, HTTP `127.0.0.1:8445`)**: Serves `web/client.html` and proxies local browser actions over SPKI-pinned HTTPS (`httpx`) to `:7575`, including `6. Results & Report` artifact/PDF serving and the discreet corner Remote Compression Offload modal.
+* **LANShare (`gpushare/lanshare/web_app.py`)**: Dedicated local peer-to-peer file and folder transfer UI.
