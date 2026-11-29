@@ -153,6 +153,32 @@ def _save_plots_and_pdf(
     return {"curves": curves_path, "confusion": cm_path, "report": pdf_path}
 
 
+def _make_viz(clf, Xb: np.ndarray, classes: list[str], bins: int = 12, max_cls: int = 8) -> dict[str, Any]:
+    """Real network snapshot for the UI: feature-group activations, weight strengths and class probabilities."""
+    try:
+        W = np.asarray(clf.W)
+        dim, n_cls = W.shape
+        show = list(range(min(n_cls, max_cls)))
+        edges = np.linspace(0, dim, bins + 1).astype(int)
+        acts = np.array([float(np.abs(Xb[:, a:b]).mean()) if b > a else 0.0 for a, b in zip(edges[:-1], edges[1:])])
+        acts = acts / max(1e-9, acts.max())
+        links = np.array([[float(np.abs(W[a:b, c]).mean()) if b > a else 0.0 for c in show]
+                          for a, b in zip(edges[:-1], edges[1:])])
+        links = links / max(1e-9, links.max())
+        probs = clf.predict_proba(Xb).mean(axis=0)[show]
+        return {
+            "mode": "feature_classifier",
+            "feature_acts": [round(float(v), 3) for v in acts],
+            "links": [[round(float(v), 3) for v in row] for row in links],
+            "probs": [round(float(v), 4) for v in probs],
+            "classes": [classes[i] if i < len(classes) else str(i) for i in show],
+            "n_classes": int(n_cls),
+            "weight_norm": round(float(np.linalg.norm(W)), 3),
+        }
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _run_numpy_training(
     db: Database, store: DatasetStore, job_mgr, job_id: str, cfg: JobConfig,
     rows: list[dict[str, Any]], classes: list[str], tw: TelemetryWriter,
@@ -253,6 +279,7 @@ def _run_numpy_training(
                 "images_trained": done_imgs, "total_images": total_images_all_epochs,
                 "percent": pct, "loss": round(loss, 4), "val_loss": 0.0, "val_acc": round(max(0.0, best_acc), 4),
                 "throughput_img_s": round(cur_tput, 1), "eta_s": eta, "backend": "numpy_cpu",
+                "viz": _make_viz(clf, feats[batch_ids], classes),
             }, force=False)
 
         if len(classes) == 1 and hasattr(clf, "_enc"):
@@ -290,7 +317,7 @@ def _run_numpy_training(
             "percent": round(100.0 * epoch / max(1, cfg.epochs), 1),
             "loss": ep_rec["train_loss"], "val_loss": ep_rec["val_loss"], "val_acc": ep_rec["val_acc"],
             "throughput_img_s": ep_rec["throughput"], "eta_s": int(max(0.0, (cfg.epochs - epoch) * secs)),
-            "backend": "numpy_cpu",
+            "backend": "numpy_cpu", "viz": _make_viz(clf, feats[val_idx], classes),
         }
         tw.publish(snap, force=True)
         tw.log("info", f"epoch {epoch}/{cfg.epochs} loss={ep_rec['train_loss']:.4f} val_acc={val_acc:.4f}")
@@ -304,6 +331,7 @@ def _run_numpy_training(
     test_pred = test_probs.argmax(axis=1).tolist()
     metrics = _compute_metrics(y_all[test_idx].tolist(), test_pred, test_probs, classes)
     metrics["backend"] = "numpy_cpu_fallback"
+    tw.sticky["viz"] = _make_viz(clf, feats[test_idx], classes)
     model_out = art_dir / "model.pt"
     np.savez(model_out, W=clf.W, b=clf.b, classes=np.array(classes))
     # Ensure .pt file exists cleanly
@@ -594,13 +622,15 @@ def run_job(
     for kind, p in artifact_map.items():
         db.save_artifact(job_id, kind, str(p), p.stat().st_size, sha256_file(p))
 
-    db.update_job_state(job_id, JobState.COMPLETED.value)
     done_frame = {
         "type": "done", "job_id": job_id, "state": "completed", "percent": 100.0,
         "epoch": cfg.epochs, "epochs": cfg.epochs,
         "images_trained": len(rows) * cfg.epochs, "total_images": len(rows) * cfg.epochs,
         "metrics": metrics,
     }
+    # Publish final metrics BEFORE flipping the DB state so clients never see
+    # "completed" without metrics.
     tw.publish(done_frame, force=True)
+    db.update_job_state(job_id, JobState.COMPLETED.value)
     if emit_cb:
         emit_cb(job_id, done_frame)

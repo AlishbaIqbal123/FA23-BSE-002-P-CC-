@@ -42,6 +42,21 @@ def test_corner_compression_ui_present():
     assert "corner-trigger" in srv_html and "srv-cmp-modal" in srv_html
 
 
+def test_neuron_graph_and_results_ui_present(tmp_path: Path):
+    web = Path(__file__).resolve().parent.parent / "web"
+    js = (web / "netviz.js").read_text(encoding="utf-8")
+    assert "NetViz" in js and "http://" not in js and "https://" not in js
+    cli_html = (web / "client.html").read_text(encoding="utf-8")
+    srv_html = (web / "server.html").read_text(encoding="utf-8")
+    for needle in ("net-canvas", "loadResultsFor", "refreshJobList", "renderTransfer", "netviz.js"):
+        assert needle in cli_html
+    for needle in ("srv-net", "rx-ring", "netviz.js"):
+        assert needle in srv_html
+    host = ServerHost(data_dir=tmp_path / "srv")
+    assert TestClient(create_server_ui_app(host)).get("/static/netviz.js").status_code == 200
+    assert TestClient(create_client_ui_app()).get("/static/netviz.js").status_code == 200
+
+
 def test_results_download_and_remote_compression_flow(tmp_path: Path):
     from client.web_app import ClientState
     from server.api import create_app
@@ -90,6 +105,15 @@ def test_results_download_and_remote_compression_flow(tmp_path: Path):
     pdf_resp = cc.get(f"/local/job/{job_id}/file/report")
     assert pdf_resp.status_code == 200
     assert pdf_resp.content.startswith(b"%PDF-1.4")
+
+    # Model download uses the server's real artifact kind name ("model.pt")
+    (jdir / "model.pt").write_bytes(b"MODELBYTES")
+    db.save_artifact(job_id, "model.pt", str(jdir / "model.pt"), 10, "ghi")
+    model_resp = cc.get(f"/local/job/{job_id}/file/model")
+    assert model_resp.status_code == 200 and model_resp.content == b"MODELBYTES"
+
+    jobs = cc.get("/local/jobs")
+    assert jobs.status_code == 200 and jobs.json()[0]["job_id"] == job_id
 
     # End-to-end compression offload (Client -> Server -> Client)
     sample_bytes = (b"GPUshare compression test payload! " * 200)

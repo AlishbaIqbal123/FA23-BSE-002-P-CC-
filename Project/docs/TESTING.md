@@ -107,9 +107,10 @@ cd gpushare
 python -m pytest tests -v -p no:cacheprovider
 ```
 
-Currently **28 passed** across:
+Currently **29 passed** across:
 - `tests/test_phase1.py`, `tests/test_phase2.py`, `tests/test_phase3_4.py`, `tests/test_phase5_gui.py`: UDP discovery, subnet validation, TLS/pairing lockout, chunked upload resume, CNN training & retrieval, and PySide6 GUI.
 - `tests/test_schemas.py`: State machine transitions & path traversal rejection.
 - `tests/test_netsetup.py`: Ethernet-first / Wi-Fi fallback & firewall dry-run.
 - `tests/test_lanshare.py`: LANShare folder/compressed transfer & offline UI endpoints.
-- `tests/test_web_ui.py`: Offline HTML/CSS asset check (zero external URLs), Server/Client Web UI endpoints, Results & PDF Report download, and end-to-end Remote Compression Offload with SHA-256 verification.
+- `tests/test_web_ui.py`: Offline HTML/CSS asset check (zero external URLs), Server/Client Web UI endpoints, neuron-graph/Results/Transfer UI presence (`netviz.js` served by both UIs), Results & PDF Report download, model download (`model.pt` artifact kind), job list, and end-to-end Remote Compression Offload with SHA-256 verification.
+- `tests/test_phase3_4.py` additionally asserts that a completed job's telemetry contains final metrics and the live `viz` payload used by the neuron graph.

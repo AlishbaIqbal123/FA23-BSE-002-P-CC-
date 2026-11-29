@@ -319,6 +319,15 @@ def create_app(
                     status["telemetry"] = json.loads(snap_p.read_text(encoding="utf-8"))
                 except Exception:  # noqa: BLE001
                     pass
+            if status.get("state") == "completed":
+                tel = status.setdefault("telemetry", {})
+                if not tel.get("metrics"):
+                    mp = store.job_dir(jid) / "artifacts" / "metrics.json"
+                    if mp.exists():
+                        try:
+                            tel["metrics"] = json.loads(mp.read_text(encoding="utf-8"))
+                        except Exception:  # noqa: BLE001
+                            pass
             return status
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Job not found") from exc

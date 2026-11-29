@@ -62,6 +62,7 @@ class TelemetryWriter:
         self.log_path = job_dir / "logs" / "train.log"
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self._last_write = 0.0
+        self.sticky: dict[str, Any] = {}  # fields merged into every published snapshot
 
     def log(self, level: str, line: str) -> None:
         ts = time.strftime("%H:%M:%S")
@@ -73,7 +74,7 @@ class TelemetryWriter:
         if not force and (now - self._last_write) < 0.25:  # <= 4 Hz
             return
         self._last_write = now
-        data = {**payload, "gpu": sample_gpu_stats(), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        data = {**self.sticky, **payload, "gpu": sample_gpu_stats(), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         raw = json.dumps(data)
         tmp = self.snap_path.with_suffix(".tmp")
         tmp.write_text(raw, encoding="utf-8")

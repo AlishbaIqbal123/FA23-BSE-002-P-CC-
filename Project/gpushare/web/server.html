@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GPUshare Server — GPU Processor</title>
   <link rel="stylesheet" href="/static/styles.css" />
+  <script src="/static/netviz.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -55,8 +56,18 @@
         <div class="grid-2">
           <div class="card">
             <div class="card-title">Incoming Dataset Transfer (From Client)</div>
-            <div id="rx-up-pct" class="metric-val">0%</div>
-            <div class="progress-wrap"><div id="rx-up-bar" class="progress-fill"></div></div>
+            <div class="ring-wrap">
+              <div class="ring" id="rx-ring" style="--p:0"><div class="inner"><b id="rx-up-pct">0%</b><span>received</span></div></div>
+              <div style="flex:1;min-width:200px;display:flex;flex-direction:column;gap:12px;">
+                <div class="progress-wrap"><div id="rx-up-bar" class="progress-fill shimmer"></div></div>
+                <div class="stat-tiles">
+                  <div class="stat-tile"><span class="k">Received</span><span class="v accent" id="rx-t-recv">0.0 MB</span></div>
+                  <div class="stat-tile"><span class="k">Remaining</span><span class="v" id="rx-t-rem">0.0 MB</span></div>
+                  <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="rx-t-speed">0 MB/s</span></div>
+                  <div class="stat-tile"><span class="k">Stage</span><span class="v" id="rx-t-stage">idle</span></div>
+                </div>
+              </div>
+            </div>
             <div id="rx-up-sub" class="metric-sub">Idle — waiting for dataset upload</div>
           </div>
           <div class="card">
@@ -110,6 +121,9 @@
           </div>
           <div class="progress-wrap"><div id="mon-bar" class="progress-fill"></div></div>
           <div id="mon-perf" class="metric-sub">Images Trained: 0 / 0 | Speed: 0 img/s | Loss: -- | Val Acc: -- | ETA: --</div>
+          <div class="card-title" style="margin-top:6px;">Neural Network Activity (live from training)</div>
+          <canvas id="srv-net" class="netcanvas"></canvas>
+          <div class="metric-sub">Input &rarr; 12 feature groups (brightness = activation) &rarr; class neurons (size = probability). Line thickness = learned weight strength; moving dots = data flow.</div>
           <div class="grid-2">
             <div>
               <div class="metric-sub">Training &amp; Validation Loss</div>
@@ -245,6 +259,11 @@
         const uPct = us.percent || 0;
         document.getElementById('rx-up-pct').textContent = `${uPct}%`;
         document.getElementById('rx-up-bar').style.width = `${uPct}%`;
+        document.getElementById('rx-ring').style.setProperty('--p', uPct);
+        document.getElementById('rx-t-recv').textContent = `${((us.received_bytes || 0) / 1048576).toFixed(2)} MB`;
+        document.getElementById('rx-t-rem').textContent = `${((us.remaining_bytes || 0) / 1048576).toFixed(2)} MB`;
+        document.getElementById('rx-t-speed').textContent = `${us.mbps || 0} MB/s`;
+        document.getElementById('rx-t-stage').textContent = us.stage || 'idle';
         if (us.total_bytes > 0) {
           const recMB = (us.received_bytes / 1048576).toFixed(2);
           const totMB = (us.total_bytes / 1048576).toFixed(2);
@@ -285,9 +304,10 @@
           </tr>`).join('');
 
         const ab = document.getElementById('art-body');
-        ab.innerHTML = d.jobs.filter(j => j.state === 'completed').map(j => `
-          <tr><td>${j.job_id}</td><td>${j.job_name}</td><td>${j.dataset_id}</td><td>${j.state}</td></tr>
-        `).join('');
+        const doneJobs = d.jobs.filter(j => j.state === 'completed');
+        ab.innerHTML = doneJobs.length ? doneJobs.map(j => `
+          <tr><td>${j.job_id}</td><td>${j.job_name}</td><td>${j.dataset_id}</td><td><span class="pill ok">${j.state}</span></td></tr>
+        `).join('') : '<tr><td colspan="4" class="metric-sub">No completed jobs yet. Models, PDF reports and charts appear here when training finishes.</td></tr>';
 
         if (d.active_job) {
           const tel2 = d.active_telemetry || {};
@@ -319,6 +339,7 @@
             <tr><td>${e.epoch}</td><td>${e.train_loss.toFixed(4)}</td><td>${e.val_loss.toFixed(4)}</td>
             <td>${(e.val_acc * 100).toFixed(1)}%</td><td>${e.throughput.toFixed(1)}</td><td>${e.secs.toFixed(3)}</td></tr>
           `).join('');
+          NetViz.update(document.getElementById('srv-net'), Object.assign({}, tel2, { state: st }));
           document.getElementById('mon-log').textContent = d.active_log || '';
         }
         const ffEl = document.getElementById('srv-cmp-ff');

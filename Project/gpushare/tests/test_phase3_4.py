@@ -52,6 +52,9 @@ def test_e2e_train_artifacts_retrieval_and_benchmark(tmp_path: Path):
         assert len(done["epochs"]) == 3
         assert done.get("telemetry", {}).get("percent") == 100.0
         assert done.get("telemetry", {}).get("images_trained", 0) > 0
+        tel = done["telemetry"]
+        assert tel["metrics"]["accuracy"] is not None and tel["metrics"]["backend"]
+        assert tel["viz"]["feature_acts"] and len(tel["viz"]["probs"]) == len(tel["viz"]["classes"])
 
         kinds = {a["kind"] for a in done["artifacts"]}
         assert {"metrics", "history", "curves", "confusion", "report", "package", "model.pt"}.issubset(kinds)

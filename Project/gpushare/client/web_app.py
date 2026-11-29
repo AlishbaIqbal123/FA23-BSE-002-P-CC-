@@ -232,13 +232,36 @@ def create_client_ui_app(state: ClientState | None = None) -> FastAPI:
         out_dir = st.results_root / job_id
         target = out_dir / kind_map[kind]
         if not target.is_file() and st.http:
-            resp = st.http.get(f"/v1/jobs/{job_id}/artifacts/{kind}", headers=st.headers())
-            if resp.status_code == 200:
-                out_dir.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(resp.content)
+            candidates = ["model.pt", "model.ts"] if kind == "model" else [kind]
+            for sk in candidates:
+                resp = st.http.get(f"/v1/jobs/{job_id}/artifacts/{sk}", headers=st.headers())
+                if resp.status_code == 200:
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    target = out_dir / (sk if kind == "model" else kind_map[kind])
+                    target.write_bytes(resp.content)
+                    break
+        if kind == "model" and not target.is_file() and (out_dir / "model.ts").is_file():
+            target = out_dir / "model.ts"
         if not target.is_file():
-            raise HTTPException(status_code=404, detail="Artifact not downloaded yet")
+            raise HTTPException(status_code=404, detail=f"{kind_map[kind]} is not available for this job")
         return FileResponse(target, filename=target.name)
+
+    @ui.get("/local/jobs")
+    def local_jobs():
+        if not st.http:
+            raise HTTPException(status_code=400, detail="Not paired")
+        r = st.http.get("/v1/jobs", headers=st.headers())
+        if r.status_code != 200:
+            raise HTTPException(status_code=r.status_code, detail=r.text)
+        out = []
+        for j in r.json():
+            cfg = j.get("config") or {}
+            out.append({
+                "job_id": j.get("job_id"), "state": j.get("state"),
+                "job_name": j.get("job_name") or cfg.get("job_name", ""),
+                "model": cfg.get("model", ""), "epochs": cfg.get("epochs", 0),
+            })
+        return list(reversed(out))
 
     @ui.post("/local/job/{job_id}/open-pdf")
     def open_pdf_report(job_id: str):
@@ -258,9 +281,15 @@ def create_client_ui_app(state: ClientState | None = None) -> FastAPI:
     @ui.post("/local/job/{job_id}/open")
     def open_results(job_id: str):
         out_dir = st.results_root / job_id
-        if os.name == "nt" and out_dir.exists():
-            os.startfile(str(out_dir))
-        return {"ok": True}
+        out_dir.mkdir(parents=True, exist_ok=True)
+        opened = False
+        if os.name == "nt":
+            try:
+                os.startfile(str(out_dir))
+                opened = True
+            except OSError as exc:
+                raise HTTPException(status_code=500, detail=f"Could not open folder: {exc}") from exc
+        return {"ok": True, "opened": opened, "path": str(out_dir)}
 
     @ui.post("/local/job/{job_id}/{action}")
     def job_ctrl(job_id: str, action: str):

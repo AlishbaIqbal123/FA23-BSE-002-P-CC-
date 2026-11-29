@@ -31,19 +31,22 @@ client/
   transfer.py    Parallel manifest builder & 4-stream resumable chunked uploader
 lanshare/
   web_app.py     Direct LANShare peer-to-peer file & folder transfer app
-web/             Offline HTML/CSS assets (client.html, server.html, lanshare.html, styles.css)
+web/             Offline HTML/CSS/JS assets (client.html, server.html, lanshare.html, styles.css,
+                 netviz.js = animated neuron graph + chart helpers)
 tools/
   netsetup.py    Analyze, edit, firewall, test, and revert wired Ethernet / Wi-Fi LAN IPs on both machines
   make_fixture.py Synthetic dataset generator (labeled, unlabeled, duplicates, corrupt files)
   build_exe.py   PyInstaller packager for GPUshare-NetSetup.exe, GPUshare-Server.exe,
                  GPUshare-Client.exe, GPUshare-LANShare.exe, and GPUshare-portable.zip
-tests/           Unit, integration, e2e, web UI, and headless PySide6 GUI tests (28/28 passing)
+tests/           Unit, integration, e2e, web UI, and headless PySide6 GUI tests (29/29 passing)
 ```
 
 ## Key Features
 - **Wired Ethernet First + Wi-Fi Fallback:** Works over a direct Ethernet cable (`192.168.50.1/24` ↔ `192.168.50.2/24`, TCP `:7575` + UDP `:37020`) or any shared Wi-Fi / LAN subnet.
 - **Server-Side CNN Training & Live Telemetry:** All training executes on the Server (`0%` Client compute load) with live progress bar, CNN pipeline stage indicators, loss/accuracy SVG charts, and queue visibility on both UIs.
-- **Results & Report (`6. Results & Report`):** Displays Test Accuracy, Top-5 Accuracy, Macro F1, and Backend; downloads `model.pt`, `report.pdf`, `curves.png`, `confusion.png`, `metrics.json`, and `package.zip` to `results/<job_id>/`; provides one-click **Open PDF Report**, **Open Results Folder**, and inline chart previews.
+- **Live Neuron-Graph Monitor (Client page 5 + Server Live Monitor):** an animated canvas shows image input → 12 feature groups (brightness = real activation) → class neurons (size = real probability), with line thickness = learned weight strength and moving dots for data flow. The values come from the server's per-batch telemetry (`viz`). In the NumPy fallback trainer (no PyTorch) the "network" is the real 512-d feature extractor + softmax classifier; per-layer activations of a deep CNN are not available there. When no data has arrived yet the graph is labelled "illustrative". Loss is charted live per batch and accuracy per epoch.
+- **Results & Report (`6. Results & Report`):** Displays Test Accuracy, Top-5 Accuracy, Macro F1, and Backend (with meters); a job selector loads any finished job, even after a page reload; downloads `model.pt`, `report.pdf`, `curves.png`, `confusion.png`, `metrics.json`, and `package.zip` to `results/<job_id>/`; provides **Open PDF Report**, **Open Results Folder**, direct download links, inline chart previews, and clear success/error notices. The server now publishes final metrics before marking a job `completed`, and `/v1/jobs/{id}` falls back to `metrics.json`.
+- **Transfer views:** Client page 4 and the Server "Incoming Dataset Transfer" card show a progress ring, step chips (scan → send → verify → ready) and sent / remaining / speed / ETA tiles.
 - **Discreet Corner Remote Compression Offload:** A subtle bottom-right corner button (`.corner-trigger`) on both Client and Server Web UIs opens a dedicated compression modal to send any file or video to the Server, compress it (`FFmpeg` H.264 CRF 28 for video when available, else `ZIP` Deflate/LZMA), download the result back into `results/compressed/` with SHA-256 verification, and monitor tasks on the Server.
 
 ## Direct-Cable IP Setup (Run on BOTH Machines as Administrator)
@@ -61,7 +64,7 @@ cd gpushare
 python server/web_app.py            # Server Web UI (http://127.0.0.1:8444, API HTTPS :7575)
 python client/web_app.py            # Client Web UI (http://127.0.0.1:8445)
 python lanshare/web_app.py          # LANShare file/folder transfer UI
-python -m pytest tests -v           # Run full test suite (28 passed)
+python -m pytest tests -v           # Run full test suite (29 passed)
 ```
 
 ## Building Shareable Windows Executables
