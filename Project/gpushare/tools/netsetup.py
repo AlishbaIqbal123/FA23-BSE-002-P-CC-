@@ -8,7 +8,7 @@ Run the SAME script on both machines.
     python tools/netsetup.py set --role client          # 192.168.50.2/24
     python tools/netsetup.py set --adapter "Ethernet" --ip 10.9.0.5 --prefix 24
     python tools/netsetup.py revert --adapter "Ethernet"  # back to previous / DHCP
-    python tools/netsetup.py firewall --role server     # open TCP 8443 + UDP 37020
+    python tools/netsetup.py firewall --role server     # open TCP 7575 + UDP 37020 (+ LANShare 9443/37021)
     python tools/netsetup.py test --peer 192.168.50.1   # ping + port + discovery
     python tools/netsetup.py wizard --role client       # analyse -> set -> test
 

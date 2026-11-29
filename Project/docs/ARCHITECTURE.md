@@ -90,6 +90,10 @@ running a real job and asserting that a 5 ms GUI timer keeps firing throughout.
 | `client/ui/main_window.py` | the window, its widgets and the thread hand-off |
 | `client/ui/log_terminal.py` | colour-coded, filterable log pane |
 | `client/ui/theme.py` | dark stylesheet |
+| `client/watcher.py` | `FolderWatcher` monitoring Clipchamp/editor exports |
+| `common/discovery.py` | UDP `7576` LAN beacon (`RDO_DISCOVERY_PING_V1` / `PONG_V1`) |
+| `server/ui/server_window.py` | PyQt6 Server Node control GUI |
+| `desktop_hub.py` | Unified launcher hub for Server, Client, LAN diagnostics & firewall |
 
 `PROTOCOL_VERSION` lives in `common/paths.py` even though it is a protocol
 concern: both `common/messages.py` and `common/protocol.py` need it, and moving
@@ -181,9 +185,26 @@ Rather than requiring manual IP discovery via `ipconfig` or router DHCP leases, 
 
 ## GPUshare Web & HTTPS Architecture (`gpushare/`)
 
-The `gpushare/` subsystem adds an offline-capable FastAPI + browser UI stack alongside the PyQt6 desktop GUIs:
+The `gpushare/` subsystem is a self-contained offline-capable FastAPI + HTML/CSS/Canvas Web UI stack alongside PySide6 desktop entrypoints:
 
-* **Server API (`gpushare/server/api.py`, HTTPS `:7575`)**: Serves pairing, chunked dataset ingestion, job queue/telemetry, query image matching, CPU-vs-GPU benchmarks, and remote file/video compression (`server/compress.py`).
-* **Server Local Web UI (`gpushare/server/web_app.py`, HTTP `127.0.0.1:8444`)**: Serves `web/server.html` for live GPU/VRAM telemetry, incoming dataset transfer progress, job queue, CNN pipeline stage monitor, and the discreet corner Compression & Offload Monitor modal.
-* **Client Local Web UI (`gpushare/client/web_app.py`, HTTP `127.0.0.1:8445`)**: Serves `web/client.html` and proxies local browser actions over SPKI-pinned HTTPS (`httpx`) to `:7575`, including `6. Results & Report` artifact/PDF serving and the discreet corner Remote Compression Offload modal.
-* **LANShare (`gpushare/lanshare/web_app.py`)**: Dedicated local peer-to-peer file and folder transfer UI.
+```text
+  CLIENT MACHINE                                        SERVER MACHINE (GPU / Compute)
+  +-------------------------------------+               +-------------------------------------+
+  | Browser UI (http://127.0.0.1:8445)  |               | Browser UI (http://127.0.0.1:8444)  |
+  |   web/client.html + web/netviz.js   |               |   web/server.html + web/netviz.js   |
+  |   client/web_app.py (/local/*)      | HTTPS :7575   |   server/api.py (/v1/*)             |
+  |     -> httpx (SPKI-pinned + Bearer) | ------------> |   server/runtime.py + job_manager.py|
+  |   client/transfer.py (4MB x 4 strm) | UDP :37020    |   server/trainer/ (PyTorch / NumPy) |
+  +-------------------------------------+ <-----------> |   server/compress.py (FFmpeg / ZIP) |
+                                                        +-------------------------------------+
+```
+
+| Module | Role |
+|---|---|
+| `gpushare/shared/constants.py`, `schemas.py`, `security.py`, `discovery.py`, `netinfo.py` | Single source of truth (`API_PORT = 7575`, `DISCOVERY_PORT = 37020`), Pydantic schemas, SPKI TLS + pairing codes, UDP discovery, physical vs virtual adapter selection |
+| `gpushare/server/api.py`, `runtime.py`, `job_manager.py`, `db.py`, `storage.py`, `prep.py` | FastAPI HTTPS/WSS gateway, SQLite WAL DB, content-addressed 4 MB tar chunk store, image validation/splitting, FIFO queue with single-GPU lock |
+| `gpushare/server/trainer/worker.py`, `models.py`, `telemetry.py` | PyTorch (`resnet18`, `mobilenet_v3_s`, `efficientnet_b0`, `resnet50`, `vit_tiny`) + 512-d NumPy fallback trainer, 4 Hz throttled atomic telemetry (`telemetry.json`) with live `viz` snapshots (`_make_viz`, `_make_torch_viz`), and final `metrics` published before `COMPLETED` |
+| `gpushare/server/retrieval/index.py`, `benchmark.py`, `compress.py` | 4-tier cosine similarity query image matcher, CPU-vs-GPU benchmark probe, and remote compression offload (`ffmpeg` H.264 CRF 28 with `-pix_fmt yuv420p` and `aac -strict -2` / `libvo_aacenc` or `zipfile` Deflate-9 / LZMA) |
+| `gpushare/server/web_app.py`, `gpushare/client/web_app.py` | Local browser UI servers (`127.0.0.1:8444` Server, `127.0.0.1:8445` Client) hosting offline assets in `gpushare/web/` (`client.html`, `server.html`, `lanshare.html`, `styles.css`, `netviz.js`) |
+| `gpushare/lanshare/web_app.py`, `engine.py`, `protocol.py` | Standalone LANShare P2P file/folder transfer (`Web UI :8446`, `TCP :9443`, `UDP :37021`) |
+| `gpushare/tools/netsetup.py`, `build_exe.py` | Direct Ethernet + Wi-Fi adapter/firewall CLI and PyInstaller bundler (`GPUshare-NetSetup.exe`, `GPUshare-Server.exe`, `GPUshare-Client.exe`, `GPUshare-LANShare.exe`, `GPUshare-portable.zip`) |

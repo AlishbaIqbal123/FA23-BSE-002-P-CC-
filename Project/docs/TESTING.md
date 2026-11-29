@@ -6,26 +6,25 @@ python -m pytest tests -q
 ```
 
 ```
-184 passed in 70.31s
+199 passed
 ```
 
-The suite runs on a machine with **no GPU, no CUDA and no PyTorch**, and with
-the 2013-era FFmpeg build that ships inside some Python wheels. Anything that
-needs a real binary skips cleanly instead of failing, so a green run on a
-laptop means the same thing as a green run in the lab.
+The root suite passes both without PyTorch/GPU (using the NumPy/CPU encoder fallback) and with PyTorch CPU + 2013 FFmpeg (`N-55702-g920046a`) installed. Anything that needs a real binary skips cleanly instead of failing.
 
 ## What each file covers
 
 | File | Tests | Focus |
 |---|---|---|
 | `tests/test_protocol.py` | 20 | framing: header packing, JSON vs binary dispatch, oversized frames, truncated reads, socket pairs |
-| `tests/test_messages.py` | 45 | `JobSpec` / `Capabilities` validation, filename sanitisation, serialisation round-trips |
+| `tests/test_messages.py` | 49 | `JobSpec` / `Capabilities` validation, filename sanitisation, serialisation round-trips |
 | `tests/test_checksum.py` | 18 | streaming SHA-256 against known vectors, empty and large inputs, part-file promotion |
 | `tests/test_ffmpeg_engine.py` | 39 | command construction, encoder fallback, scaling arithmetic, progress parsing, old-build quirks |
 | `tests/test_capabilities.py` | 17 | encoder allow-list, ffmpeg/ffprobe discovery, GPU and PyTorch probing, legend filtering |
 | `tests/test_job_queue.py` | 12 | FIFO order, bounded concurrency, cancellation races, pool shutdown |
-| `tests/test_e2e.py` | 24 | real daemon + real socket + real ffmpeg: handshake, upload, job, progress, download, error paths |
+| `tests/test_e2e.py` | 24 | real daemon + real socket + real ffmpeg + TorchComputeEngine: handshake, upload, job, progress, download, error paths |
 | `tests/test_gui.py` | 9 | headless Qt: construction, validation, worker-thread dispatch, GUI responsiveness under load |
+| `tests/test_watcher.py` | 6 | Watch folder polling, file stability detection, extension filtering, auto-offload signals |
+| `tests/test_folder_render.py` | 5 | Batch/folder render packaging and execution |
 
 ## The tests that are worth reading first
 
@@ -107,10 +106,13 @@ cd gpushare
 python -m pytest tests -v -p no:cacheprovider
 ```
 
-Currently **29 passed** across:
-- `tests/test_phase1.py`, `tests/test_phase2.py`, `tests/test_phase3_4.py`, `tests/test_phase5_gui.py`: UDP discovery, subnet validation, TLS/pairing lockout, chunked upload resume, CNN training & retrieval, and PySide6 GUI.
-- `tests/test_schemas.py`: State machine transitions & path traversal rejection.
-- `tests/test_netsetup.py`: Ethernet-first / Wi-Fi fallback & firewall dry-run.
-- `tests/test_lanshare.py`: LANShare folder/compressed transfer & offline UI endpoints.
-- `tests/test_web_ui.py`: Offline HTML/CSS asset check (zero external URLs), Server/Client Web UI endpoints, neuron-graph/Results/Transfer UI presence (`netviz.js` served by both UIs), Results & PDF Report download, model download (`model.pt` artifact kind), job list, and end-to-end Remote Compression Offload with SHA-256 verification.
-- `tests/test_phase3_4.py` additionally asserts that a completed job's telemetry contains final metrics and the live `viz` payload used by the neuron graph.
+| File | Tests | Focus |
+|---|---|---|
+| `gpushare/tests/test_lanshare.py` | 2 | LANShare folder/compressed transfer & offline UI endpoints |
+| `gpushare/tests/test_netsetup.py` | 2 | Ethernet-first / Wi-Fi fallback & firewall dry-run (`7575`, `37020`, `9443`, `37021`) |
+| `gpushare/tests/test_phase1.py` | 3 | UDP discovery loopback, subnet/IP validation, SPKI TLS pairing |
+| `gpushare/tests/test_phase2.py` | 4 | Pairing lockout, chunked upload resume & corrupt reject, job queue, adaptive batching |
+| `gpushare/tests/test_phase3_4.py` | 2 | E2E CNN training (PyTorch ResNet-18 or NumPy fallback), `telemetry.viz` + final `metrics`, artifacts, query match & benchmark |
+| `gpushare/tests/test_phase5_gui.py` | 2 | PySide6 Server/Client windows instantiation & live worker thread |
+| `gpushare/tests/test_schemas.py` | 9 | Job state machine transitions, unsafe path rejection, manifest mode detection |
+| `gpushare/tests/test_web_ui.py` | 5 | Offline HTML/CSS/JS check (zero external URLs), UI endpoints, `netviz.js`, Results & PDF Report + `model.pt`, `/local/jobs`, and Remote Compression Offload with SHA-256 verification |

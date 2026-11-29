@@ -14,7 +14,7 @@ daemon, a bounded job queue, live progress and checksum-verified transfers.
 | Worker concurrency | accept loop + one thread per session + one writer thread per session + bounded job pool |
 | Client concurrency | GUI thread + one `QThread` worker; all network I/O on the worker |
 | Code size | ~6,150 lines across 40 Python files |
-| Tests | 190 tests, 100% passing, none requiring a dedicated GPU |
+| Tests | 199 root tests + 29 GPUshare tests (228 total), 100% passing, none requiring a dedicated GPU |
 | Documentation | `docs/` (PRD, architecture, protocol, network, testing), `README.md`, `DESKTOP_USER_GUIDE.md` |
 | Video Proof | 2 multi-machine live recordings in `screenrecordigs/` |
 
@@ -193,7 +193,7 @@ To validate the system under real-world conditions with authentic multimedia wor
 
 ```powershell
 pip install -r requirements.txt -r requirements-dev.txt
-python -m pytest tests -q                       # 190 passed
+python -m pytest tests -q                       # 199 passed (plus cd gpushare; python -m pytest tests -q -> 29 passed)
 
 # Start Worker Node:
 python desktop_hub.py                           # or python server\app.py

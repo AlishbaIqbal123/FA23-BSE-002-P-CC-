@@ -127,11 +127,19 @@ client, and without pretending that offloading is free.
 
 The submission is complete when:
 
-1. `python -m pytest tests -q` passes on a machine with no GPU (currently 184
-   tests).
-2. `python server/daemon.py` followed by `python client/app.py` lets a user
-   connect, submit a clip and receive a verified output without touching the
-   console.
+1. `python -m pytest tests -q` passes on the root suite (**199 tests**), and `cd gpushare; python -m pytest tests -q` passes on the GPUshare suite (**29 tests**).
+2. `python server/daemon.py` followed by `python client/app.py` (or `python gpushare/server/web_app.py` + `python gpushare/client/web_app.py`) lets a user connect, submit a job and receive a verified output without touching the console.
 3. `python tools/bench.py --all` produces a table of measured numbers.
-4. Every document in `docs/` describes the system as built, and results that
-   were not measured are labelled pending.
+4. Every document in `docs/` describes the system as built, and results that were not measured are labelled pending.
+
+---
+
+## Part II — GPUshare, LANShare & Remote Compression Extension (`gpushare/`)
+
+### Functional requirements (GPUshare)
+
+* **FR10 Direct Ethernet & Wi-Fi networking (`gpushare/tools/netsetup.py`)**: Configures wired Ethernet adapters to `192.168.50.1/24` (Server) and `192.168.50.2/24` (Client) with `gateway=none` and interface `metric=500` so Wi-Fi/internet keeps working, opens firewall rules for TCP `7575`/`9443` and UDP `37020`/`37021` plus ICMPv4 echo, tests reachability, and supports Wi-Fi LAN auto-discovery fallback without static IP changes.
+* **FR11 SPKI-pinned pairing & chunked dataset transfer**: Client discovers Server on UDP `37020`, pins the Server TLS SPKI fingerprint, exchanges a 6-digit pairing code for a Bearer token, scans a local `images/` folder, and uploads content-addressed 4 MB tar chunks in 4 parallel streams with resume and SHA-256 verification.
+* **FR12 Server-side CNN training, live neuron graph & query matching**: Server executes all training (PyTorch ResNet-18/MobileNetV3/EfficientNet/ResNet-50/ViT-Tiny when installed, or 512-d NumPy feature classifier fallback) under a SQLite WAL + single-GPU lock queue, streams live telemetry (`viz` feature activations, learned weights, class probabilities, loss/acc) to an animated HTML5 canvas + SVG charts on both UIs, and supports `/v1/test` content-based query image matching (`exact`, `near_duplicate`, `same_class_strong`, `same_class_weak`).
+* **FR13 Results & Report (`6. Results & Report`)**: Publishes final metrics (`accuracy`, `top5_accuracy`, `macro_f1`, `backend`) in `telemetry.json` and `metrics.json` before setting state to `completed`, provides a job selector dropdown (surviving page reloads), and downloads `report.pdf`, `curves.png`, `confusion.png`, `model.pt` (or `model.ts`), `history.csv`, `metrics.json`, and `package.zip` with direct Open PDF Report and Open Results Folder controls.
+* **FR14 Discreet corner Remote Compression Offload & LANShare**: A low-opacity bottom-right corner button (`.corner-trigger`) on both Client and Server Web UIs opens a modal to send any file or video to `/v1/compress/run`, compress on Server (`ffmpeg` H.264 CRF 28 with `aac -strict -2` / `libvo_aacenc` fallback for video, or `zipfile` Deflate-9 / LZMA), and download the result back with SHA-256 verification. Standalone peer-to-peer file/folder transfer is also available via `lanshare/` (`LANShare TCP :9443`, `UDP :37021`, `Web UI :8446`).

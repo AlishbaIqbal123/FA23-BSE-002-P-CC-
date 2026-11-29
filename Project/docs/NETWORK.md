@@ -195,5 +195,11 @@ python tools/netsetup.py wizard --role client   # Sets 192.168.50.2/24, opens fi
 python tools/netsetup.py revert                 # Restores previous IP / DHCP
 ```
 
-* **Default Ports**: HTTPS API on TCP `7575`, UDP discovery beacon on `37020`, local Server Web UI on `127.0.0.1:8444`, local Client Web UI on `127.0.0.1:8445`.
-* **Wi-Fi Fallback**: If no Ethernet cable is connected, both machines on the same Wi-Fi / LAN subnet discover each other over UDP `37020` and connect over HTTPS `7575` without static IP changes.
+* **Default Ports**:
+  * `TCP 7575` (`API_PORT`): GPUshare HTTPS/WSS Server API
+  * `UDP 37020` (`DISCOVERY_PORT`): GPUshare LAN discovery (`GPUSHARE_DISCOVER_V1` / `GPUSHARE_ANNOUNCE_V1`)
+  * `HTTP 127.0.0.1:8444`: GPUshare Server local Web UI (`server/web_app.py`)
+  * `HTTP 127.0.0.1:8445`: GPUshare Client local Web UI (`client/web_app.py`)
+  * `TCP 9443` / `UDP 37021` / `HTTP 127.0.0.1:8446`: LANShare P2P transfer & local Web UI (`lanshare/web_app.py`)
+* **Firewall Rules Created by `netsetup.py`**: `GPUshare API` (`TCP 7575`), `GPUshare Discovery` / `GPUshare Discovery Reply` (`UDP 37020`), `LANShare TCP` (`TCP 9443`), `LANShare Discovery` (`UDP 37021`), and `GPUshare Ping` (`ICMPv4`) scoped to `192.168.50.0/24,LocalSubnet`.
+* **Wi-Fi Fallback**: If no Ethernet cable is connected, both machines on the same Wi-Fi / LAN subnet (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`) discover each other over UDP `37020` and connect over HTTPS `7575` without static IP changes.

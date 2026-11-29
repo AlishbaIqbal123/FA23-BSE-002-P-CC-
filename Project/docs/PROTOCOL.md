@@ -179,8 +179,29 @@ In addition to the raw-TCP framing protocol above, `gpushare/` exposes an SPKI-p
 | `/v1/datasets/*` | `POST`/`GET` | Manifest registration, resumable 4 MB chunked tar upload, dataset prep |
 | `/v1/jobs`, `/v1/jobs/{job_id}` | `POST`/`GET` | Submit CNN training job, inspect state/telemetry/epochs |
 | `/v1/jobs/{job_id}/{pause,resume,cancel}` | `POST` | Job lifecycle control |
-| `/v1/jobs/{job_id}/artifacts`, `.../artifacts/{kind}` | `GET` | List and download `report.pdf`, `curves.png`, `confusion.png`, `model.pt`, `metrics.json`, `package.zip` |
-| `/v1/jobs/{job_id}/events` | `WS` | Real-time training telemetry stream |
+| `/v1/jobs/{job_id}/artifacts`, `.../artifacts/{kind}` | `GET` | List and download `metrics`, `history`, `curves`, `confusion`, `report`, `package`, `model.pt`, `model.ts` |
+| `/v1/jobs/{job_id}/events` | `WS` | Real-time training telemetry stream (with `viz` neuron-graph payload and final `metrics` before `completed`) |
 | `/v1/test`, `/v1/experiments` | `POST`/`GET` | Content-based query image matching & CPU-vs-GPU benchmarks |
 | `/v1/compress/run` | `POST` | Upload file/video for remote compression (`auto`, `video`, `zip`, `max`), returns task metadata + SHA-256 |
 | `/v1/compress/{task_id}/download` | `GET` | Download the compressed output artifact |
+
+### Telemetry `viz` payload schema (for `netviz.js`)
+
+```json
+{
+  "mode": "cnn_pytorch | feature_classifier",
+  "feature_acts": [0.12, 0.84, "... (12 bins, 0..1)"],
+  "links": [[0.45, 0.91], "... (12 x shown_classes)"],
+  "probs": [0.78, 0.14, 0.08],
+  "classes": ["class_0", "class_1", "class_2"],
+  "n_classes": 3,
+  "weight_norm": 4.21
+}
+```
+
+* Final `metrics` (`accuracy`, `top5_accuracy`, `macro_f1`, `backend`) and `tw.sticky["viz"]` are written to `telemetry.json` **before** transitioning the job state to `completed`; `GET /v1/jobs/{job_id}` also falls back to `artifacts/metrics.json`.
+
+### LANShare binary framing (`gpushare/lanshare/protocol.py`, TCP `:9443` / UDP `:37021`)
+
+* UDP discovery beacon: `LANSHARE_DISCOVER_V1` -> `LANSHARE_PEER_V1:<json>` on port `37021`.
+* TCP stream on port `9443`: `1-byte` message type + `4-byte` big-endian length framing transferring single files, recursive folders, or ZIP-compressed archives in `1 MiB` chunks.

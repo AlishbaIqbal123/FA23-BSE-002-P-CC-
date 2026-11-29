@@ -176,7 +176,7 @@ benchmarks/     measured results (RESULTS.md) and raw JSON metrics
 | Run GUI Worker Node | `python server\app.py` |
 | Run GUI Client | `python client\app.py` |
 | Run Headless Worker | `python server\daemon.py --host 0.0.0.0 --workers 2` |
-| Run Test Suite | `python -m pytest tests -q` (190 tests) |
+| Run Test Suite | `python -m pytest tests -q` (199 root tests) + `cd gpushare; python -m pytest tests -q` (29 GPUshare tests) |
 | Probe Network Link | `python tools\probe_network.py --host 192.168.100.3 --port 7600` |
 | Automated Benchmark | `python tools\bench.py --host 192.168.100.3 --all --repeat 3` |
 | Create Desktop Shortcuts | `python tools\install_shortcuts.py` |
@@ -205,4 +205,4 @@ benchmarks/     measured results (RESULTS.md) and raw JSON metrics
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Threading architecture, watch folder lifecycle, and subsystem interactions |
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | Framing specification, binary packet structures, and handshake sequence |
 | [`docs/NETWORK.md`](docs/NETWORK.md) | Addressing, firewall rules, router troubleshooting, and latency optimization |
-| [`docs/TESTING.md`](docs/TESTING.md) | Test coverage breakdown across all 190 test suites |
+| [`docs/TESTING.md`](docs/TESTING.md) | Test coverage breakdown across all 199 root + 29 GPUshare tests |

@@ -163,9 +163,7 @@ class TorchComputeEngine(Engine):
         ctx.report(96.0, "computing", f"{timings['compute_s']:.3f}s over {iters} iterations")
 
         digest_source = c if spec.compute_op == "matmul" else work()
-        checksum = float(digest_source.double().sum().item()) if cuda else float(
-            digest_source.astype("float64").sum()
-        )
+        checksum = float(digest_source.double().sum().item())
         timings["checksum"] = round(checksum, 4)
         ctx.log("info", f"compute checksum {checksum:.4f} will be written to "
                          f"{ctx.output_path.name}")

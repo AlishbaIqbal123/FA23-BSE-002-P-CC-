@@ -1,6 +1,6 @@
-"""GPUshare Server (HTML/CSS/JS UI on 127.0.0.1:8444 + HTTPS/WSS API on :8443).
+"""GPUshare Server (HTML/CSS/JS UI on 127.0.0.1:8444 + HTTPS/WSS API on :7575).
 
-    python server/web_app.py [--port 8443] [--ui-port 8444] [--no-browser]
+    python server/web_app.py [--port 7575] [--ui-port 8444] [--no-browser]
 """
 
 from __future__ import annotations
