@@ -28,6 +28,7 @@ from shared.netinfo import active_link_summary, ip_for_peer, primary_lan_ip
 from shared.schemas import ServerAnnouncement
 from shared.security import ensure_self_signed_cert, new_pairing_code, spki_sha256
 from shared.web_launcher import open_app_window, web_dir
+from server.compress import has_ffmpeg
 from server.job_manager import probe_gpu
 from server.runtime import build_server_app
 from server.trainer.telemetry import sample_gpu_stats
@@ -167,7 +168,6 @@ def create_server_ui_app(host_ctrl: ServerHost) -> FastAPI:
                 except Exception:  # noqa: BLE001
                     pass
         upload_state = host_ctrl._api_app.state.upload_state if host_ctrl._api_app else {}
-        from .compress import has_ffmpeg
         comp_tasks = [
             {k: v for k, v in t.items() if k != "out_path"}
             for t in (getattr(host_ctrl._api_app.state, "compress_tasks", []) if host_ctrl._api_app else [])

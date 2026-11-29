@@ -409,7 +409,7 @@ def create_app(
         _client: str = Depends(require_auth),
     ):
         import uuid
-        from .compress import compress_file
+        from server.compress import compress_file
 
         task_id = f"cmp-{uuid.uuid4().hex[:8]}"
         comp_root = store.root / "compress" / task_id

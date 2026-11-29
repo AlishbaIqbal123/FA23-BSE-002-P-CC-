@@ -74,6 +74,16 @@ class TelemetryWriter:
             return
         self._last_write = now
         data = {**payload, "gpu": sample_gpu_stats(), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        raw = json.dumps(data)
         tmp = self.snap_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
-        tmp.replace(self.snap_path)
+        tmp.write_text(raw, encoding="utf-8")
+        for _ in range(5):
+            try:
+                tmp.replace(self.snap_path)
+                return
+            except PermissionError:
+                time.sleep(0.01)
+        try:
+            self.snap_path.write_text(raw, encoding="utf-8")
+        except PermissionError:
+            pass
