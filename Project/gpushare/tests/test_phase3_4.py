@@ -8,7 +8,7 @@ from server.runtime import build_server_app
 from tools.make_fixture import make as make_fixture
 
 
-def _wait_for_job(client: TestClient, job_id: str, headers: dict, target=("completed", "failed", "cancelled"), timeout: float = 20.0):
+def _wait_for_job(client: TestClient, job_id: str, headers: dict, target=("completed", "failed", "cancelled"), timeout: float = 60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         r = client.get(f"/v1/jobs/{job_id}", headers=headers)

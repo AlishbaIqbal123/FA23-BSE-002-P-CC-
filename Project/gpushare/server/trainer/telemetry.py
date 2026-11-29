@@ -69,6 +69,9 @@ class TelemetryWriter:
         with self.log_path.open("a", encoding="utf-8") as f:
             f.write(f"[{ts}] {level.upper():5s} {line}\n")
 
+    def should_publish(self) -> bool:
+        return (time.monotonic() - self._last_write) >= 0.25
+
     def publish(self, payload: dict[str, Any], force: bool = False) -> None:
         now = time.monotonic()
         if not force and (now - self._last_write) < 0.25:  # <= 4 Hz

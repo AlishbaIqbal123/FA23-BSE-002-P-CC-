@@ -35,19 +35,21 @@ def compress_file(src_path: Path, out_dir: Path, mode: str = "auto") -> dict:
 
     if mode in ("auto", "video") and is_video and has_ffmpeg():
         candidate = out_dir / f"{src_path.stem}_compressed.mp4"
-        proc = subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", str(src_path),
-                "-c:v", "libx264", "-crf", "28", "-preset", "fast",
-                "-c:a", "aac", "-b:a", "128k", str(candidate),
-            ],
-            capture_output=True,
-            timeout=600,
-            check=False,
-        )
-        if proc.returncode == 0 and candidate.exists() and candidate.stat().st_size > 0:
-            out_path = candidate
-            method = "ffmpeg-h264-crf28"
+        for a_args in (["-c:a", "aac", "-strict", "-2", "-b:a", "128k"], ["-c:a", "libvo_aacenc", "-b:a", "128k"]):
+            proc = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", str(src_path),
+                    "-c:v", "libx264", "-crf", "28", "-preset", "fast",
+                    "-pix_fmt", "yuv420p", *a_args, str(candidate),
+                ],
+                capture_output=True,
+                timeout=600,
+                check=False,
+            )
+            if proc.returncode == 0 and candidate.exists() and candidate.stat().st_size > 0:
+                out_path = candidate
+                method = "ffmpeg-h264-crf28"
+                break
 
     if out_path is None:
         use_lzma = mode == "max"

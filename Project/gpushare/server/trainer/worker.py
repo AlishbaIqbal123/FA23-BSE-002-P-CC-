@@ -153,10 +153,17 @@ def _save_plots_and_pdf(
     return {"curves": curves_path, "confusion": cm_path, "report": pdf_path}
 
 
-def _make_viz(clf, Xb: np.ndarray, classes: list[str], bins: int = 12, max_cls: int = 8) -> dict[str, Any]:
-    """Real network snapshot for the UI: feature-group activations, weight strengths and class probabilities."""
+def _make_viz_from_arrays(
+    W: np.ndarray,
+    Xb: np.ndarray,
+    probs: np.ndarray,
+    classes: list[str],
+    mode: str = "feature_classifier",
+    bins: int = 12,
+    max_cls: int = 8,
+) -> dict[str, Any]:
+    """Compute normalized feature activations, weight strengths, and class probabilities for NetViz."""
     try:
-        W = np.asarray(clf.W)
         dim, n_cls = W.shape
         show = list(range(min(n_cls, max_cls)))
         edges = np.linspace(0, dim, bins + 1).astype(int)
@@ -165,16 +172,41 @@ def _make_viz(clf, Xb: np.ndarray, classes: list[str], bins: int = 12, max_cls: 
         links = np.array([[float(np.abs(W[a:b, c]).mean()) if b > a else 0.0 for c in show]
                           for a, b in zip(edges[:-1], edges[1:])])
         links = links / max(1e-9, links.max())
-        probs = clf.predict_proba(Xb).mean(axis=0)[show]
+        mean_probs = probs.mean(axis=0)[show] if len(probs) else np.zeros((len(show),), dtype=np.float32)
         return {
-            "mode": "feature_classifier",
+            "mode": mode,
             "feature_acts": [round(float(v), 3) for v in acts],
             "links": [[round(float(v), 3) for v in row] for row in links],
-            "probs": [round(float(v), 4) for v in probs],
+            "probs": [round(float(v), 4) for v in mean_probs],
             "classes": [classes[i] if i < len(classes) else str(i) for i in show],
             "n_classes": int(n_cls),
             "weight_norm": round(float(np.linalg.norm(W)), 3),
         }
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _make_viz(clf, Xb: np.ndarray, classes: list[str], bins: int = 12, max_cls: int = 8) -> dict[str, Any]:
+    """Real network snapshot for the UI from NumpyClassifier."""
+    return _make_viz_from_arrays(np.asarray(clf.W), Xb, clf.predict_proba(Xb), classes, "feature_classifier", bins, max_cls)
+
+
+def _make_torch_viz(model, x_batch, classes: list[str], bins: int = 12, max_cls: int = 8) -> dict[str, Any]:
+    """Real CNN embedding activations, classifier head weights, and softmax probabilities for PyTorch."""
+    try:
+        import torch
+
+        was_training = model.training
+        model.eval()
+        with torch.no_grad():
+            emb = model.embed(x_batch)
+            logits = model.head(emb)
+            probs = torch.softmax(logits, dim=-1).cpu().numpy()
+            W = model.head.weight.detach().cpu().numpy().T  # (512, num_classes)
+            Xb = emb.detach().cpu().numpy()
+        if was_training:
+            model.train()
+        return _make_viz_from_arrays(W, Xb, probs, classes, "cnn_pytorch", bins, max_cls)
     except Exception:  # noqa: BLE001
         return {}
 
@@ -471,22 +503,26 @@ def _run_torch_training(
             done_imgs = (epoch - 1) * len(train_rows) + min(len(train_rows), seen_in_ep)
             el = max(1e-3, time.perf_counter() - train_start_t)
             cur_tput = done_imgs / el
-            tw.publish({
-                "type": "progress", "job_id": job_id, "state": "training",
-                "epoch": epoch, "epochs": cfg.epochs, "step": step_i, "steps_per_epoch": steps_per_epoch,
-                "images_trained": done_imgs, "total_images": total_images_all_epochs,
-                "percent": round(100.0 * done_imgs / max(1, total_images_all_epochs), 1),
-                "loss": round(step_loss, 4), "val_loss": 0.0, "val_acc": round(max(0.0, best_acc), 4),
-                "throughput_img_s": round(cur_tput, 1),
-                "eta_s": int(max(0.0, (total_images_all_epochs - done_imgs) / max(1e-3, cur_tput))),
-                "backend": f"pytorch_{'cuda' if use_cuda else 'cpu'}",
-            }, force=False)
+            if tw.should_publish():
+                tw.publish({
+                    "type": "progress", "job_id": job_id, "state": "training",
+                    "epoch": epoch, "epochs": cfg.epochs, "step": step_i, "steps_per_epoch": steps_per_epoch,
+                    "images_trained": done_imgs, "total_images": total_images_all_epochs,
+                    "percent": round(100.0 * done_imgs / max(1, total_images_all_epochs), 1),
+                    "loss": round(step_loss, 4), "val_loss": 0.0, "val_acc": round(max(0.0, best_acc), 4),
+                    "throughput_img_s": round(cur_tput, 1),
+                    "eta_s": int(max(0.0, (total_images_all_epochs - done_imgs) / max(1e-3, cur_tput))),
+                    "backend": f"pytorch_{'cuda' if use_cuda else 'cpu'}",
+                    "viz": _make_torch_viz(model, x[:8], classes),
+                }, force=True)
 
         model.eval()
         v_losses, v_correct, v_total = [], 0, 0
+        last_val_x = None
         with torch.no_grad():
             for x, y in val_loader:
                 x, y = x.to(device), y.to(device)
+                last_val_x = x
                 logits = model(x)
                 v_losses.append(float(criterion(logits, y).item()))
                 v_correct += int((logits.argmax(1) == y).sum().item())
@@ -517,6 +553,7 @@ def _run_torch_training(
             "loss": ep_rec["train_loss"], "val_loss": ep_rec["val_loss"], "val_acc": ep_rec["val_acc"],
             "throughput_img_s": ep_rec["throughput"], "eta_s": int(max(0.0, (cfg.epochs - epoch) * secs)),
             "backend": f"pytorch_{'cuda' if use_cuda else 'cpu'}",
+            "viz": _make_torch_viz(model, last_val_x[:8], classes) if last_val_x is not None else {},
         }
         tw.publish(snap, force=True)
         if emit_cb:
@@ -536,6 +573,12 @@ def _run_torch_training(
     all_probs = np.vstack(prob_list) if prob_list else np.zeros((0, len(classes)))
     metrics = _compute_metrics(y_true, y_pred, all_probs, classes)
     metrics["backend"] = f"pytorch_{'cuda' if use_cuda else 'cpu'}"
+    last_test_x = None
+    for tx, _ in test_loader:
+        last_test_x = tx.to(device)
+        break
+    if last_test_x is not None:
+        tw.sticky["viz"] = _make_torch_viz(model, last_test_x[:8], classes)
 
     embs = []
     with torch.no_grad():
