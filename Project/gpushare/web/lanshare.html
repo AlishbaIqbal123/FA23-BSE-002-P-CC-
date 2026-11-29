@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LANShare — Offline LAN File & Folder Transfer</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">LANShare</span>
+      <span>Direct Ethernet File &amp; Folder Transfer (No USB / No Internet)</span>
+    </div>
+    <span id="rx-pill" class="pill warn">● Receiver Stopped</span>
+  </header>
+
+  <div class="layout">
+    <nav class="sidebar">
+      <button class="nav-btn active" onclick="showView('send', this)">1. Send Files / Folder</button>
+      <button class="nav-btn" onclick="showView('recv', this)">2. Receive Mode</button>
+      <button class="nav-btn" onclick="showView('history', this)">3. Transfer History</button>
+    </nav>
+
+    <main class="content">
+      <!-- 1. Sender Mode -->
+      <section id="view-send" class="view active">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <div class="card-title">Connected Receiver PCs on LAN (Auto-Discover)</div>
+            <button class="btn secondary" onclick="discoverPeers()">Scan LAN (UDP 37021)</button>
+          </div>
+          <div id="peer-list" class="view active" style="gap:8px;">
+            <div class="metric-sub">Click "Scan LAN" or enter Receiver IP below.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Select File or Folder &amp; Send</div>
+          <div class="grid-2">
+            <label>Receiver IP <input id="peer-ip" value="192.168.50.1" /></label>
+            <label>TCP Port <input id="peer-port" type="number" value="9443" /></label>
+          </div>
+          <div class="row">
+            <input id="src-path" style="flex:1;" placeholder="C:\path\to\file_or_folder" />
+            <button class="btn secondary" onclick="pickFile()">Browse File...</button>
+            <button class="btn secondary" onclick="pickFolder()">Browse Folder...</button>
+          </div>
+          <div class="row" style="justify-content:space-between;">
+            <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
+              <input id="zip-chk" type="checkbox" /> Bulk Folder Compress &amp; Send (.zip stream)
+            </label>
+            <button class="btn ok" onclick="startSend()">Start Direct Transfer</button>
+          </div>
+          <div class="progress-wrap"><div id="tx-bar" class="progress-fill"></div></div>
+          <div id="tx-msg" class="metric-sub">Ready to send over Ethernet cable.</div>
+        </div>
+      </section>
+
+      <!-- 2. Receiver Mode -->
+      <section id="view-recv" class="view">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">Receiver Listener</div>
+            <div id="rx-ip" class="metric-val">--</div>
+            <div class="metric-sub">TCP :9443  |  UDP Discovery :37021</div>
+            <div class="row">
+              <button id="rx-btn" class="btn ok" onclick="toggleReceiver()">Start Receiver</button>
+              <button class="btn secondary" onclick="openSaveDir()">Open Save Folder</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">Incoming Transfer Progress</div>
+            <div id="rx-speed" class="metric-val">0.0 MB/s</div>
+            <div class="progress-wrap"><div id="rx-bar" class="progress-fill"></div></div>
+            <div id="rx-file" class="metric-sub">Waiting for incoming files...</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Save Destination Folder</div>
+          <div class="row">
+            <input id="save-dir" style="flex:1;" />
+            <button class="btn secondary" onclick="pickSaveDir()">Change Folder...</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. History Log -->
+      <section id="view-history" class="view">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <div class="card-title">Transfer History Log</div>
+            <button class="btn secondary" onclick="refresh()">Refresh</button>
+          </div>
+          <table>
+            <thead>
+              <tr><th>Time</th><th>Direction</th><th>Peer</th><th>Item</th><th>Files</th><th>Size (MB)</th><th>Speed</th><th>Status</th></tr>
+            </thead>
+            <tbody id="hist-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    let sendTimer = null;
+
+    function showView(id, btn) {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('view-' + id).classList.add('active');
+      btn.classList.add('active');
+    }
+
+    async function discoverPeers() {
+      const box = document.getElementById('peer-list');
+      box.innerHTML = '<div class="metric-sub">Scanning wired LAN...</div>';
+      const r = await fetch('/local/lanshare/discover');
+      const items = await r.json();
+      if (!items.length) {
+        box.innerHTML = '<div class="metric-sub">No LANShare receivers found. Start Receiver on the other PC or enter IP below.</div>';
+        return;
+      }
+      box.innerHTML = items.map(p => `
+        <div class="srv-item" onclick='selectPeer(${JSON.stringify(p)})'>
+          <div><strong>${p.hostname}</strong> — ${p.ip}:${p.port}</div>
+          <span class="pill ok">Ready to Receive</span>
+        </div>`).join('');
+    }
+
+    function selectPeer(p) {
+      document.getElementById('peer-ip').value = p.ip;
+      document.getElementById('peer-port').value = p.port;
+    }
+
+    async function pickFile() {
+      const r = await fetch('/local/lanshare/pick-file', { method: 'POST' });
+      const d = await r.json();
+      if (d.path) document.getElementById('src-path').value = d.path;
+    }
+
+    async function pickFolder() {
+      const r = await fetch('/local/lanshare/pick-folder', { method: 'POST' });
+      const d = await r.json();
+      if (d.path) document.getElementById('src-path').value = d.path;
+    }
+
+    async function pickSaveDir() {
+      const r = await fetch('/local/lanshare/pick-folder', { method: 'POST' });
+      const d = await r.json();
+      if (d.path) {
+        await fetch('/local/lanshare/save-dir', {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({path: d.path})
+        });
+        refresh();
+      }
+    }
+
+    async function openSaveDir() {
+      await fetch('/local/lanshare/open-save', { method: 'POST' });
+    }
+
+    async function toggleReceiver() {
+      await fetch('/local/lanshare/receiver/toggle', { method: 'POST' });
+      refresh();
+    }
+
+    async function startSend() {
+      const body = {
+        target_ip: document.getElementById('peer-ip').value.trim(),
+        port: Number(document.getElementById('peer-port').value),
+        path: document.getElementById('src-path').value.trim(),
+        compress: document.getElementById('zip-chk').checked,
+      };
+      if (!body.path || !body.target_ip) return;
+      document.getElementById('tx-msg').textContent = 'Starting transfer...';
+      document.getElementById('tx-bar').style.width = '5%';
+      const r = await fetch('/local/lanshare/send', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
+      });
+      if (!r.ok) {
+        const err = await r.json();
+        document.getElementById('tx-msg').textContent = err.detail || 'Transfer failed';
+        return;
+      }
+      if (sendTimer) clearInterval(sendTimer);
+      sendTimer = setInterval(refresh, 300);
+    }
+
+    async function refresh() {
+      try {
+        const r = await fetch('/local/lanshare/status');
+        const d = await r.json();
+        document.getElementById('rx-ip').textContent = d.ip;
+        document.getElementById('save-dir').value = d.save_dir;
+
+        const pill = document.getElementById('rx-pill');
+        const btn = document.getElementById('rx-btn');
+        if (d.receiver_running) {
+          pill.className = 'pill ok'; pill.textContent = `● Receiver Listening :${d.tcp_port}`;
+          btn.className = 'btn danger'; btn.textContent = 'Stop Receiver';
+        } else {
+          pill.className = 'pill warn'; pill.textContent = '● Receiver Stopped';
+          btn.className = 'btn ok'; btn.textContent = 'Start Receiver';
+        }
+
+        const rxp = d.rx_progress;
+        if (rxp.active) {
+          const pct = Math.min(100, (rxp.received_bytes / Math.max(1, rxp.total_bytes)) * 100);
+          document.getElementById('rx-bar').style.width = `${pct.toFixed(1)}%`;
+          document.getElementById('rx-speed').textContent = `${rxp.mbps} MB/s`;
+          document.getElementById('rx-file').textContent = `Receiving: ${rxp.file} (${pct.toFixed(1)}%)`;
+        } else {
+          document.getElementById('rx-file').textContent = d.receiver_running ? 'Waiting for incoming files...' : 'Receiver is stopped.';
+        }
+
+        const txp = d.tx_progress;
+        if (txp.active) {
+          const pct = Math.min(100, (txp.sent_bytes / Math.max(1, txp.total_bytes)) * 100);
+          document.getElementById('tx-bar').style.width = `${pct.toFixed(1)}%`;
+          document.getElementById('tx-msg').textContent =
+            `Sending ${txp.file} — ${pct.toFixed(1)}% @ ${txp.mbps} MB/s (${(txp.mbps*8).toFixed(1)} Mb/s)`;
+        } else if (txp.done_msg) {
+          document.getElementById('tx-bar').style.width = txp.ok ? '100%' : '0%';
+          document.getElementById('tx-msg').textContent = txp.done_msg;
+          if (sendTimer) { clearInterval(sendTimer); sendTimer = null; }
+        }
+
+        document.getElementById('hist-body').innerHTML = (d.history || []).map(h => `
+          <tr>
+            <td>${h.ts}</td><td>${h.direction}</td><td>${h.peer}</td><td>${h.item}</td>
+            <td>${h.files}</td><td>${(h.bytes/(1024*1024)).toFixed(2)}</td>
+            <td>${h.mbps} MB/s</td>
+            <td><span class="pill ${h.status==='OK'?'ok':'err'}">${h.status}</span></td>
+          </tr>`).join('');
+      } catch (e) {}
+    }
+
+    discoverPeers();
+    setInterval(refresh, 1000);
+    refresh();
+  </script>
+</body>
+</html>

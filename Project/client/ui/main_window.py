@@ -131,6 +131,8 @@ class MainWindow(QMainWindow):
         self.thread: QThread | None = None
         self.worker: SessionWorker | None = None
         self.job_started_at = 0.0
+        self._transfer_phase = ""
+        self._phase_started_at = 0.0
         self.job_busy = False
         self.remote_speedup: float | None = None
 
@@ -214,6 +216,14 @@ class MainWindow(QMainWindow):
         row.addLayout(column)
         row.addStretch(1)
 
+        self.worker_badge = QLabel("Worker: Not connected")
+        self.worker_badge.setObjectName("Hint")
+        self.worker_badge.setStyleSheet(
+            "background:#0f172a;border:1px solid #1f2d47;border-radius:10px;"
+            "color:#94a3b8;padding:5px 12px;font-size:8.5pt;font-weight:600;"
+        )
+        row.addWidget(self.worker_badge)
+
         self.state_pill = QLabel("⚪ OFFLINE")
         self.state_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.state_pill.setMinimumWidth(130)
@@ -296,7 +306,7 @@ class MainWindow(QMainWindow):
         grid.setSpacing(7)
         self.rtt_metric, self.rtt_value = metric("PING (RTT)")
         self.jit_metric, self.jit_value = metric("JITTER")
-        self.queued_metric, self.queued_value = metric("QUEUE SLOTS")
+        self.queued_metric, self.queued_value = metric("WORKER SLOTS")
         grid.addWidget(self.rtt_metric, 0, 0)
         grid.addWidget(self.jit_metric, 0, 1)
         grid.addWidget(self.queued_metric, 1, 0, 1, 2)
@@ -1020,9 +1030,16 @@ class MainWindow(QMainWindow):
                 return
 
         self.job_started_at = time.perf_counter()
+        self._transfer_phase = ""
+        self._phase_started_at = self.job_started_at
         self.job_busy = True
         self._sync_buttons(online=self.worker.transport.is_open, busy=True)
         self.terminal.rule(f"{spec.job_type} job")
+        self.transfer_bar.setValue(0)
+        self.transfer_bar.setFormat("network transfer:  %p%")
+        self.speed_value.setText("--")
+        self.encode_value.setText("--")
+        self.elapsed_value.setText("0.0 s")
         self._set_progress(0, "starting")
         if spec.job_type == "transcode":
             self._call("do_submit", self.file_edit.text().strip(), spec.to_dict())
@@ -1110,7 +1127,9 @@ class MainWindow(QMainWindow):
     @pyqtSlot(dict)
     def _on_connected(self, info: dict) -> None:
         self.connect_btn.setEnabled(False)
-        self.cap_list.setPlainText(self._format_caps(info.get("capabilities", {})))
+        caps = info.get("capabilities", {})
+        self.cap_list.setPlainText(self._format_caps(caps))
+        self._update_worker_summary(caps)
         self.heartbeat_timer.start()
 
     @pyqtSlot(str)
@@ -1119,6 +1138,14 @@ class MainWindow(QMainWindow):
         self.connect_btn.setEnabled(True)
         self.job_busy = False
         self.cap_list.setPlainText("")
+        self.queued_value.setText("--")
+        self.rtt_value.setText("--")
+        self.jit_value.setText("--")
+        self.worker_badge.setText("Worker: Not connected")
+        self.worker_badge.setStyleSheet(
+            "background:#0f172a;border:1px solid #1f2d47;border-radius:10px;"
+            "color:#94a3b8;padding:5px 12px;font-size:8.5pt;font-weight:600;"
+        )
         self._sync_buttons(online=False, busy=False)
 
     def _on_heartbeat(self) -> None:
@@ -1128,6 +1155,7 @@ class MainWindow(QMainWindow):
     @pyqtSlot(dict)
     def _on_capabilities(self, caps: dict) -> None:
         self.cap_list.setPlainText(self._format_caps(caps))
+        self._update_worker_summary(caps)
         available = set(caps.get("hardware_encoders", []))
         usable = available | {"libx264"}
         for index in range(self.encoder_box.count()):
@@ -1151,17 +1179,34 @@ class MainWindow(QMainWindow):
             self._log("info", f"encoders offered by this worker: "
                               f"{', '.join(sorted(available))}")
 
+    def _update_worker_summary(self, caps: dict) -> None:
+        if not caps:
+            return
+        slots = caps.get("max_concurrent_jobs")
+        if slots is not None:
+            self.queued_value.setText(f"{slots} max")
+        host = caps.get("hostname") or "worker"
+        gpu = caps.get("gpu_name")
+        mode = gpu if gpu else "CPU Only"
+        accent = "#10b981" if caps.get("nvenc_available") or caps.get("cuda_available") else "#38bdf8"
+        self.worker_badge.setText(f"Worker: {host} ({mode})")
+        self.worker_badge.setStyleSheet(
+            f"background:#0f172a;border:1px solid {accent};border-radius:10px;"
+            f"color:{accent};padding:5px 12px;font-size:8.5pt;font-weight:600;"
+        )
+
     @staticmethod
     def _format_caps(caps: dict) -> str:
         if not caps:
             return ""
-        gpu = caps.get("gpu_name") or "None detected"
+        gpu = caps.get("gpu_name") or "None (CPU Only)"
         nvenc = "Active (Hardware Accelerated)" if caps.get("nvenc_available") else "Unavailable (CPU Fallback)"
         cuda = caps.get("cuda_device") or "Unavailable"
         torch = "Available" if caps.get("torch_available") else "NumPy fallback"
         ffmpeg_ver = (caps.get("ffmpeg_version") or "n/a").split(" | ")[0]
         encoders = ", ".join(caps.get("hardware_encoders", [])) or "libx264, mpeg4 (CPU)"
         cpus = str(caps.get("cpu_count", "?"))
+        slots = str(caps.get("max_concurrent_jobs", "?"))
 
         return (
             f"Host System  : {caps.get('hostname', '?')} ({caps.get('os', '?')})\n"
@@ -1169,7 +1214,7 @@ class MainWindow(QMainWindow):
             f"NVENC Engine : {nvenc}\n"
             f"CUDA / Torch : {cuda} (PyTorch: {torch})\n"
             f"Encoders     : {encoders}\n"
-            f"FFmpeg Build : {ffmpeg_ver} | CPUs: {cpus}"
+            f"FFmpeg Build : {ffmpeg_ver} | CPUs: {cpus} | Slots: {slots}"
         )
 
     @pyqtSlot(dict)
@@ -1183,10 +1228,15 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(str, int, int)
     def _on_transfer(self, phase: str, done: int, total: int) -> None:
+        now = time.perf_counter()
+        if phase != self._transfer_phase:
+            self._transfer_phase = phase
+            self._phase_started_at = now
         pct = int(done / max(total, 1) * 100)
         self.transfer_bar.setValue(pct)
-        self.transfer_bar.setFormat(f"{phase}  %p%")
-        megabits = done * 8 / max(time.perf_counter() - self.job_started_at, 1e-6) / 1e6
+        self.transfer_bar.setFormat(f"{phase}:  %p%")
+        elapsed_phase = max(now - self._phase_started_at, 1e-6)
+        megabits = done * 8 / elapsed_phase / 1e6
         self.speed_value.setText(f"{megabits:.1f} Mb/s")
         self.terminal.banner(
             f"{phase:<10} {pct:>3}%  {done / (1024 * 1024):>8.2f} / "
@@ -1207,21 +1257,33 @@ class MainWindow(QMainWindow):
     @pyqtSlot(dict)
     def _on_job_finished(self, stats: dict) -> None:
         self.job_busy = False
+        self._transfer_phase = ""
         self._sync_buttons(online=True, busy=False)
         self.transfer_bar.setValue(100 if "output_path" in stats else 0)
         if "output_path" in stats:
-            self._set_progress(100, "complete")
-            self.queued_value.setText("-")
-            self.status_label.setText(f"saved {Path(stats['output_path']).name}")
+            out_name = Path(stats["output_path"]).name
+            size_mib = stats.get("output_size", 0) / (1024 * 1024)
+            total_s = stats.get("total_seconds", 0.0)
+            enc = stats.get("encoder") or stats.get("device") or stats.get("engine") or ""
+            summary = f"complete: {out_name}"
+            if size_mib > 0:
+                summary += f" ({size_mib:.2f} MiB)"
+            if total_s > 0:
+                summary += f" in {total_s:.1f}s"
+            if enc:
+                summary += f" [{enc}]"
+            self._set_progress(100, summary)
+            self.status_label.setText(f"saved {out_name}")
         else:
             self._set_progress(0, stats.get("error", "failed"))
 
     @pyqtSlot(str, str)
     def _on_job_failed(self, code: str, message: str) -> None:
         self.job_busy = False
+        self._transfer_phase = ""
         self._sync_buttons(online=True, busy=False)
         self._log("error", f"job failed [{code}]: {message}")
-        self._set_progress(0, "failed")
+        self._set_progress(0, f"failed [{code}]: {message}")
         self.status_label.setText("failed")
 
     # -------------------------------------------------------------- closing

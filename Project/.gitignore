@@ -29,3 +29,8 @@ desktop.ini
 build/
 dist/
 *.spec
+results/
+fixtures/
+LANShare_Received/
+lanshare_history.json
+.netsetup_backup.json

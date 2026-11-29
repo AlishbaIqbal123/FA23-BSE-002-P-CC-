@@ -286,6 +286,7 @@ class ServerWindow(QMainWindow):
 
         self.server_thread: ServerWorkerThread | None = None
         self.sessions_data: dict[str, dict] = {}
+        self._job_started_at: dict[str, float] = {}
         self.job_history: list[dict] = []
         self.uptime_seconds = 0
         self.start_timestamp = 0.0
@@ -394,7 +395,7 @@ class ServerWindow(QMainWindow):
 
         self.client_metric, self.client_metric_val = metric_tile("ACTIVE CLIENTS", "0 Connected")
         self.jobs_metric, self.jobs_metric_val = metric_tile("TASKS COMPLETED", "0 Finished")
-        self.peak_metric, self.peak_metric_val = metric_tile("PEAK SESSIONS", "0 Total")
+        self.peak_metric, self.peak_metric_val = metric_tile("TOTAL SESSIONS", "0 Total")
         self.uptime_metric, self.uptime_metric_val = metric_tile("SERVER UPTIME", "--:--:--")
 
         layout.addWidget(self.client_metric)
@@ -737,8 +738,11 @@ class ServerWindow(QMainWindow):
             self.allow_all_lan_check.setEnabled(True)
             self.footer_status.setText(f"Server stopped. {detail}")
             self.clients_table.setRowCount(0)
+            self.jobs_table.setRowCount(0)
             self.sessions_data.clear()
+            self._job_started_at.clear()
             self.tabs.setTabText(0, "🌐 Connected Clients (0)")
+            self.tabs.setTabText(1, "⚙️ Task Activity && Queue (0)")
             self.client_metric_val.setText("0 Connected")
             self.uptime_metric_val.setText("--:--:--")
             self._log("info", f"Server stopped ({detail})")
@@ -764,21 +768,55 @@ class ServerWindow(QMainWindow):
         row = 0
         now = time.time()
         for tag, info in self.sessions_data.items():
-            duration = int(now - info.get("connected_at", now))
+            duration = int(max(0, now - info.get("connected_at", now)))
             m, s = divmod(duration, 60)
             dur_str = f"{m:02d}:{s:02d}"
 
-            self.clients_table.setItem(row, 0, QTableWidgetItem(str(info.get("ip", "--"))))
-            self.clients_table.setItem(row, 1, QTableWidgetItem(str(info.get("port", "--"))))
-            self.clients_table.setItem(row, 2, QTableWidgetItem(str(info.get("name", "rdo-client"))))
+            ip = info.get("peer_ip") or info.get("ip") or "--"
+            port = info.get("peer_port") or info.get("port") or "--"
+            name = info.get("client_name") or info.get("name") or "rdo-client"
+
+            self.clients_table.setItem(row, 0, QTableWidgetItem(str(ip)))
+            self.clients_table.setItem(row, 1, QTableWidgetItem(str(port)))
+            self.clients_table.setItem(row, 2, QTableWidgetItem(str(name)))
             self.clients_table.setItem(row, 3, QTableWidgetItem(dur_str))
             self.clients_table.setItem(row, 4, QTableWidgetItem(str(info.get("active_jobs", 0))))
             row += 1
 
+    def _refresh_jobs_table(self, snap: dict) -> None:
+        active_ids = snap.get("active_ids", [])
+        waiting_ids = snap.get("waiting_ids", [])
+        now = time.time()
+        current_ids = set(active_ids) | set(waiting_ids)
+        for jid in list(self._job_started_at):
+            if jid not in current_ids:
+                self._job_started_at.pop(jid, None)
+        for jid in current_ids:
+            self._job_started_at.setdefault(jid, now)
+
+        rows: list[tuple[str, str, str, str, str]] = []
+        for jid in active_ids:
+            elapsed = int(max(0, now - self._job_started_at.get(jid, now)))
+            m, s = divmod(elapsed, 60)
+            rows.append((str(jid), "--", "Worker Task", "RUNNING", f"{m:02d}:{s:02d}"))
+        for jid in waiting_ids:
+            elapsed = int(max(0, now - self._job_started_at.get(jid, now)))
+            m, s = divmod(elapsed, 60)
+            rows.append((str(jid), "--", "Worker Task", "QUEUED", f"{m:02d}:{s:02d}"))
+
+        self.jobs_table.setRowCount(len(rows))
+        for r_idx, (jid, client_lbl, task_type, status, elapsed_str) in enumerate(rows):
+            self.jobs_table.setItem(r_idx, 0, QTableWidgetItem(jid))
+            self.jobs_table.setItem(r_idx, 1, QTableWidgetItem(client_lbl))
+            self.jobs_table.setItem(r_idx, 2, QTableWidgetItem(task_type))
+            status_item = QTableWidgetItem(status)
+            status_item.setForeground(QColor("#a855f7" if status == "RUNNING" else "#f59e0b"))
+            self.jobs_table.setItem(r_idx, 3, status_item)
+            self.jobs_table.setItem(r_idx, 4, QTableWidgetItem(elapsed_str))
+
     def _on_stats_tick(self) -> None:
         if self.server_thread and self.server_thread.isRunning():
             listener = self.server_thread.listener
-            pool = self.server_thread.pool
             queue = self.server_thread.queue
 
             if listener:
@@ -787,26 +825,33 @@ class ServerWindow(QMainWindow):
                 self.client_metric_val.setText(f"{active_conn} Connected" if active_conn != 1 else "1 Connected")
                 self.peak_metric_val.setText(f"{total_conn} Total")
 
-                # Update live sessions table
+                # Sync live sessions table every tick so durations and active job counts stay accurate
                 sessions = listener.get_active_sessions_info()
-                if len(sessions) != len(self.sessions_data):
-                    for s in sessions:
-                        self.sessions_data[s["tag"]] = s
-                    self._refresh_clients_table()
+                self.sessions_data = {s["tag"]: s for s in sessions}
+                self._refresh_clients_table()
 
             if queue:
                 snap = queue.get_snapshot()
                 completed = snap["completed_count"]
                 active_jobs = snap["active_count"]
+                waiting_jobs = snap["waiting_count"]
                 self.jobs_metric_val.setText(f"{completed} Finished")
-                self.tabs.setTabText(1, f"⚙️ Task Activity && Queue ({active_jobs})")
+                self.tabs.setTabText(1, f"⚙️ Task Activity && Queue ({active_jobs + waiting_jobs})")
+                self._refresh_jobs_table(snap)
 
-                # Update state pill if jobs are running
+                # Update state pill accurately for both busy and idle states
                 if active_jobs > 0:
                     self.state_pill.setText(f"⚡ PROCESSING ({active_jobs} ACTIVE)")
                     self.state_pill.setStyleSheet(
                         "background:#0f172a;border:1.5px solid #a855f7;border-radius:12px;"
                         f"color:{STATE_COLOURS['busy']};padding:6px 16px;"
+                    )
+                elif listener:
+                    port = listener.port
+                    self.state_pill.setText(f"🟢 LISTENING :{port}")
+                    self.state_pill.setStyleSheet(
+                        "background:#0f172a;border:1.5px solid #10b981;border-radius:12px;"
+                        f"color:{STATE_COLOURS['listening']};padding:6px 16px;"
                     )
 
             if self.server_thread.start_time > 0:
@@ -840,6 +885,7 @@ class ServerWindow(QMainWindow):
                 QMessageBox.warning(self, "Save Error", f"Failed to save log: {exc}")
 
     def _on_open_storage(self) -> None:
+        storage.ensure_dirs()
         storage_path = str(storage.DATA_ROOT)
         if sys.platform == "win32":
             os.startfile(storage_path)
