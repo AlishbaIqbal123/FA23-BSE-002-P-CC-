@@ -1,120 +1,70 @@
-# Distributed Computing System — Desktop User Guide
+# GPUshare — Desktop User Guide
 
-A beginner-friendly guide to running the Distributed Task Offloading & GPU Remote Rendering System across two desktop/laptop computers connected over a Local Area Network (LAN) **without using Shell or Command Prompt**.
-
----
-
-## 🎥 Visual Walkthrough of the Live Demo Videos
-
-This guide directly documents the exact workflow demonstrated in the two bundled screen recordings:
-* **[Client-side Clipchamp & Remote Offload](screenrecordigs/Client-side-edited-and-render-video-of-clip-champ-remote.mp4)** (`screenrecordigs/Client-side-edited-and-render-video-of-clip-champ-remote.mp4`)
-* **[Server-side Daemon & Execution Node](screenrecordigs/server%20side.mp4)** (`screenrecordigs/server side.mp4`)
+A step-by-step guide to running **GPUshare** across two Windows computers connected by a **direct Ethernet cable** or the **same Wi-Fi network**, with **no command line required** when using the portable build (`gpushare/dist/GPUshare/`).
 
 ---
 
-## 🚀 Quick Start in 3 Steps (Zero Shell / No CMD Required!)
+## 1. Network Setup (Ethernet Cable First, Wi-Fi Fallback)
 
-### Step 1: On the Server Computer (The machine with the GPU or heavy compute power)
-1. Double-click **`Launch_Server.vbs`** (or use the Desktop shortcut **`Distributed System - Server Node`**).
-2. The **Server Node Control Center** opens.
-3. Your **LAN IP address** is displayed in bold in the blue box (e.g. `192.168.100.3`). Click **"📋 Copy IP"**.
-4. Click the button: **`▶ Start Worker Server`**.
-   - The status pill will turn **`🟢 LISTENING :7575`**.
-   - If Windows Firewall prompts you, click **Allow Access**, or click the **"🛡️ Firewall Rule"** button in the app.
+### Option A: Direct Ethernet Cable (Fastest, Works Offline)
+1. Plug an Ethernet cable directly between the **Server PC** and **Client Laptop**.
+2. Copy `gpushare/dist/GPUshare/` to both machines.
+3. On the **Server PC**, double-click **`1-Setup-Network-SERVER.bat`** and accept the Administrator prompt.
+   - Assigns `192.168.50.1/24` with **no default gateway** and `metric=500` so your Wi-Fi stays working.
+   - Opens firewall ports `TCP 7575`, `UDP 37020`, `TCP 9443`, `UDP 37021`, and Ping.
+4. On the **Client Laptop**, double-click **`1-Setup-Network-CLIENT.bat`** and accept the Administrator prompt.
+   - Assigns `192.168.50.2/24`, opens firewall ports, and verifies connectivity to `192.168.50.1`.
+5. *(When finished with the project, run **`Undo-Network-Change.bat`** to restore automatic DHCP IP settings.)*
 
----
-
-### Step 2: On the Client Computer (Laptop or Desktop offloading tasks)
-1. Double-click **`Launch_Client.vbs`** (or use the Desktop shortcut **`Distributed System - Client Controller`**).
-2. In the **Worker Connection** box on the left:
-   - Click **`🔍 Scan`**. The app automatically scans your LAN and finds your Server!
-   - Select the discovered server from the dropdown list.
-   - *(Alternatively, paste the Server IP you copied in Step 1 into the "Worker IP" box, e.g. `192.168.100.3`)*.
-3. Click **`Connect`**.
-   - The status pill turns **`🟢 ONLINE`**.
-   - The server's GPU, NVENC, CUDA, and CPU capabilities are automatically negotiated and displayed.
-   - Latency (RTT) and jitter are measured in real time (e.g. **26.62 ms** as seen in the demo).
+### Option B: Same Wi-Fi Network (No Cable Required)
+- Connect both PCs to the same Wi-Fi router or phone hotspot (Windows network profile set to **Private**). Skip step 1 above and proceed directly to starting Server and Client.
 
 ---
 
-### Step 3: Offload a Task!
+## 2. Starting Server & Client
 
-#### 🎬 Automated Clipchamp / Video Editor Watch Folder (As demonstrated in Video 1):
-1. Switch to the **`🎬 Clipchamp Watch Folder`** tab in the Client App.
-2. The client actively monitors your **Downloads** folder (`C:\Users\<user>\Downloads`) where Microsoft Clipchamp, CapCut, or Premiere exports files.
-3. Click **`🎬 Launch Clipchamp`** to edit your video project.
-4. When you click **Export** in Clipchamp:
-   - The watcher detects when the export write finishes and file locks release (`Purple canyon YouTube intro.mp4 (19.69 MiB)`).
-   - If **"⚡ Auto-offload to GPU immediately upon export"** is checked, it automatically transfers the video over LAN and renders it on the server node without requiring you to click a button!
-   - Live dual progress bars track both network transfer (19.6 Mb/s) and remote worker execution (0% ➔ 100%).
-   - Once completed, the master video downloads back (21.9 Mb/s) and undergoes SHA-256 integrity verification.
-   - **Size Savings**: The original **19.69 MiB** draft is compressed to **2.67 MiB** (**86.4% reduction**) while keeping full 1080p resolution!
-   - Click **"Open Output Folder"** to view and play your rendered MP4 file.
-
-#### Manual Video Transcoding:
-1. Click **`📂 Browse File...`** (or drag & drop any video file into the window).
-2. Select your desired profile (e.g., **1080p Full HD**, **NVENC Hardware Accelerated**, or **H.264**).
-3. Click **`▶ Submit Job`**.
-
-#### Tensor Compute:
-1. Switch to the **`Tensor Compute`** tab.
-2. Select an operation (**Matrix Multiplication**, **2D Convolution**, or **Transformer Feed-Forward**).
-3. Click **`▶ Submit Job`**. The server computes on CUDA / NumPy and returns exact benchmark timing and FLOPS metrics.
+1. **On the Server PC (GPU / Compute Node):** Double-click **`2-Start-Server.bat`** (`GPUshare-Server.exe`).
+   - Your browser opens **`http://127.0.0.1:8444`**.
+   - Note your **LAN Address** (e.g., `192.168.50.1`) and your **6-Digit Pairing Code**.
+2. **On the Client Laptop (Dataset Owner):** Double-click **`3-Start-Client.bat`** (`GPUshare-Client.exe`).
+   - Your browser opens **`http://127.0.0.1:8445`**.
 
 ---
 
-## 🌟 The Unified Desktop Control Hub (`desktop_hub.py`)
+## 3. Step-by-Step Client Workflow (Pages 1–7)
 
-If you are not sure whether a computer should be a server or a client, double-click **`Launch_Hub.vbs`** (or **`Launch_Hub.bat`**):
-
-- Presents a unified dashboard with two large mode cards:
-  - **🖥️ Server Node (Worker)** — Launch the compute server.
-  - **💻 Client Controller (Task Offloader)** — Launch the task offloading GUI.
-- Built-in **Desktop Utilities**:
-  - **`🔍 LAN Diagnostics`**: View all local network IP addresses and test reachability to any computer.
-  - **`🛡️ Windows Firewall Helper`**: Configure Windows Firewall with one click so both computers can communicate without being blocked.
-  - **`📌 Create Desktop Shortcuts`**: Adds 1-click shortcuts directly to your Windows Desktop!
-
----
-
-## 🛠️ Network Setup & LAN Connection Guide
-
-Both computers must be on the same local network. This can be:
-1. **The same Wi-Fi router / network** (e.g. `192.168.100.x` as used in the demo).
-2. **The same Ethernet switch / router**.
-3. **A direct Ethernet cable** plugged between both computers' network ports.
-4. **A mobile hotspot** created on a phone or laptop.
-
-### Auto-Discovery (UDP Port 7576)
-- The server broadcasts a zero-configuration beacon on UDP 7576.
-- The client scanner detects this beacon in under 1 second, meaning you don't even have to look up IP addresses!
-
-### Troubleshooting Connection Issues:
-| Problem | Cause | Solution |
-|---|---|---|
-| Client says *Connection timed out* | Windows Firewall is blocking incoming traffic on the server, or university Wi-Fi has AP isolation. | On the server app, click **"🛡️ Firewall Rule"**, or connect both PCs to a phone mobile hotspot. |
-| Client says *Connection refused* | The server is not started yet. | On the server app, ensure the button shows **"⏹ Stop Worker Server"** and status is **🟢 LISTENING :7575**. |
-| Virtual adapter IP selected | VMware or WSL virtual network picked by mistake. | The system now automatically prioritizes physical Wi-Fi/Ethernet adapters and marks virtual adapters with `(Virtual)`. |
-| Direct cable without router | Windows uses APIPA link-local (`169.254.x.x`). | The system supports link-local and all LAN ranges automatically. Just use the **LAN Diagnostics** tool or click **Scan**. |
+1. **`1. Connect & Pair`**: Click **Scan LAN (UDP 37020)**, select your Server, enter the **6-Digit Pairing Code** shown on the Server Dashboard, and click **Connect & Pair**.
+2. **`2. Dataset (images/)`**: Click **Browse Folder...** (or type the path) and pick your dataset folder:
+   - *Labeled datasets:* organize images in subfolders per class (`images/cats/*.jpg`, `images/dogs/*.jpg`).
+   - *Unlabeled datasets:* put all images directly inside one folder (`images/*.jpg`).
+   - Click **Scan Folder** to inspect image count, total size, mode, and class breakdown, then click **Upload Dataset to Server**.
+3. **`4. Transfer` (Automatic during upload)**: Displays a live progress ring, stage chips (*Scan & hash → Send chunks → Server verify → Ready to train*), Sent/Remaining MB, Transfer Speed (`MB/s` and `Mb/s`), and ETA. On the Server Dashboard, **Incoming Dataset Transfer** mirrors the same progress ring in real time.
+4. **`3. Configure CNN`**: Choose Model Architecture (`ResNet-18`, `MobileNetV3-Small`, `EfficientNet-B0`, `ResNet-50`, `ViT-Tiny/16`), Epochs, Batch Size (`Auto` adapts to 4 GB / 8 GB VRAM), Learning Rate, Image Size, and Mixed Precision (`AMP FP16`), then click **Start Remote Training**.
+5. **`5. Live Monitor`**: Training runs **100% on the Server** (`0%` Client CPU/GPU load). Watch:
+   - Big progress bar + state badge + KPI tiles (Epoch, Images Trained, Speed `img/s`, Loss, Val Accuracy, ETA, Server GPU %).
+   - **Neural Network Activity Canvas**: animated flow from image input → 12 feature groups → output class neurons with live weights and class probabilities. *(Mirrored on the Server UI's **3. Live Monitor** tab.)*
+   - Live batch loss chart, epoch validation accuracy chart, and Pause / Resume / Cancel buttons.
+6. **`6. Results & Report`**: Opens automatically when training completes (or pick any finished job from the dropdown and click **Refresh**).
+   - View **Test Accuracy**, **Top-5 Accuracy**, **Macro F1**, and **Backend**.
+   - Click **Download Model & PDF Report** (saves all files into `results/<job_id>/`), **Open PDF Report** (`report.pdf`), or **Open Results Folder**, or use direct links (`View report.pdf`, `Download model`, `Download package.zip`) and inline `curves.png` / `confusion.png` previews.
+7. **`7. Query Image Match`**: Pick any query image, adjust cosine threshold `τ`, and click **Find Matching Images** to see the predicted class/confidence, total matched count, and tier breakdown (`exact`, `near_duplicate`, `same_class_strong`, `same_class_weak`) with thumbnail cards. You can also click **Run CPU vs GPU Speedup Probe** to benchmark server speed.
 
 ---
 
-## 📁 File & Output Locations
+## 4. Discreet Corner Tool: Remote File / Video Compression Offload
 
-- **Client Output**: Transcoded videos and compute benchmark results are automatically downloaded and verified in:
-  `client/data/outputs/`
-- **Server Cache**: Staged job files and temporary rendering buffers reside in:
-  `server/data/jobs/<job_id>/`
-- You can click **"Open Storage Folder"** or **"Open Output Folder"** in either GUI to open the Windows File Explorer folder directly.
+On **both** the Client (`:8445`) and Server (`:8444`) Web UIs, there is a subtle, semi-transparent gear button (`⚙`) in the **bottom-right corner**:
+- **Client side:** Click it to open **Remote File / Video Compression Offload**. Select any file or video (`.mp4`, `.mov`, `.mkv`, `.avi`, `.txt`, `.zip`, etc.), choose a compression mode (`Auto`, `Video Transcode FFmpeg H.264 CRF 28`, `ZIP Deflate-9`, or `ZIP LZMA`), and click **Send, Compress & Download Back**. The compressed file downloads into `results/compressed/` with SHA-256 verification and displays size savings (`%`).
+- **Server side:** Click the corner gear icon to open **Server Compression & Offload Monitor**, showing active engine (`FFmpeg H.264 + ZIP` or `ZIP Deflate / LZMA`), compression history table, and **Open Compressed Storage Folder**.
 
 ---
 
-## 🖥️ GPUshare Portable Web UI (`gpushare/dist/GPUshare/`)
+## 5. LANShare (Direct File & Folder Transfer)
 
-For CNN image training, content-based image matching, and discreet remote file/video compression over Ethernet or Wi-Fi (no Python required):
+Double-click **`4-LANShare-File-Transfer.bat`** (`GPUshare-LANShare.exe`, `http://127.0.0.1:8446`) on both PCs to send any file or whole folder directly over the Ethernet cable or Wi-Fi (`TCP :9443`, `UDP :37021`), with optional ZIP compression and receive-folder management.
 
-1. **Optional Direct-Cable Setup (Admin)**: Run `1-Setup-Network-SERVER.bat` on the GPU PC and `1-Setup-Network-CLIENT.bat` on the Client laptop (configures `192.168.50.1` / `192.168.50.2` and opens TCP `7575` + UDP `37020`, while keeping Wi-Fi active).
-2. **Start Server & Client**: Double-click `2-Start-Server.bat` (opens `http://127.0.0.1:8444` showing the 6-digit Pairing Code) and `3-Start-Client.bat` (opens `http://127.0.0.1:8445`).
-3. **Results & PDF Report (`6. Results & Report`)**: After training completes on the Server, Test Accuracy, Top-5 Accuracy, Macro-F1, and Backend populate automatically; click **Download Model & PDF Report**, **Open PDF Report**, or **Open Results Folder** to access `report.pdf`, `model.pt`, `curves.png`, `confusion.png`, and `package.zip` under `results/<job_id>/`.
-4. **Discreet Corner Compression Offload**: Click the subtle gear icon in the bottom-right corner of **Client** or **Server** UI to open the compression overlay — send any file or video from Client to Server, compress remotely (`FFmpeg` H.264 or `ZIP` Deflate/LZMA), and download it back into `results/compressed/` with SHA-256 verification.
-5. **LANShare**: Double-click `4-LANShare-File-Transfer.bat` for direct peer-to-peer file/folder transfer.
+---
+
+## 6. Legacy PyQt6 Remote Video/Compute Prototype
+
+The repository root (`Launch_Server.bat`, `Launch_Client.bat`, `Launch_Hub.bat`) contains the earlier PyQt6 desktop utility for Clipchamp watch-folder auto-offload over raw TCP `:7575` (`DESKTOP` / `desktop_hub.py`). Most users should use **GPUshare** in `gpushare/dist/GPUshare/` documented above.
