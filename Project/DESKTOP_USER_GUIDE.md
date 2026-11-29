@@ -59,9 +59,11 @@ On **both** the Client (`:8445`) and Server (`:8444`) Web UIs, there is a subtle
 
 ---
 
-## 5. LANShare (Direct File & Folder Transfer)
+## 5. LANShare (Direct File, Video & Folder Transfer)
 
-Double-click **`4-LANShare-File-Transfer.bat`** (`GPUshare-LANShare.exe`, `http://127.0.0.1:8446`) on both PCs to send any file or whole folder directly over the Ethernet cable or Wi-Fi (`TCP :9443`, `UDP :37021`), with optional ZIP compression and receive-folder management.
+Both sides share the single `GPUshare-LANShare.exe` executable with dedicated launchers (`TCP :9443`, `UDP :37021`):
+- **Receiver / Server PC:** Double-click **`4-LANShare-Server.bat`** (`GPUshare-LANShare.exe --role server`, opens `http://127.0.0.1:8446` directly in **Receive Mode** and starts listening).
+- **Sender / Client PC:** Double-click **`5-LANShare-Client.bat`** (`GPUshare-LANShare.exe --role client`, opens `http://127.0.0.1:8447` directly in **Send Mode**), scans the LAN, picks any file/video/folder, and transfers with optional `.zip` compression.
 
 ---
 

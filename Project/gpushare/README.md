@@ -63,7 +63,8 @@ python tools/netsetup.py revert                 # Restore previous IP / DHCP
 cd gpushare
 python server/web_app.py            # Server Web UI (http://127.0.0.1:8444, API HTTPS :7575)
 python client/web_app.py            # Client Web UI (http://127.0.0.1:8445)
-python lanshare/web_app.py          # LANShare Web UI (http://127.0.0.1:8446, TCP :9443, UDP :37021)
+python lanshare/web_app.py --role server   # LANShare Receiver UI (http://127.0.0.1:8446)
+python lanshare/web_app.py --role client   # LANShare Sender UI (http://127.0.0.1:8447)
 python -m pytest tests -v           # Run full test suite (29 passed)
 ```
 

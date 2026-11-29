@@ -10,7 +10,7 @@
   <header class="topbar">
     <div class="brand">
       <span class="brand-badge">LANShare</span>
-      <span>Direct Ethernet File &amp; Folder Transfer (No USB / No Internet)</span>
+      <span id="role-title">Direct Ethernet File &amp; Folder Transfer (No USB / No Internet)</span>
     </div>
     <span id="rx-pill" class="pill warn">● Receiver Stopped</span>
   </header>
@@ -106,12 +106,30 @@
 
   <script>
     let sendTimer = null;
+    let roleApplied = false;
 
     function showView(id, btn) {
       document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
       document.getElementById('view-' + id).classList.add('active');
-      btn.classList.add('active');
+      if (btn) btn.classList.add('active');
+      else {
+        const idx = ['send', 'recv', 'history'].indexOf(id);
+        if (idx >= 0) document.querySelectorAll('.nav-btn')[idx]?.classList.add('active');
+      }
+    }
+
+    function applyRole(role) {
+      if (roleApplied) return;
+      roleApplied = true;
+      const titleEl = document.getElementById('role-title');
+      if (role === 'server') {
+        if (titleEl) titleEl.textContent = 'Server / Receiver Mode — Listening for Incoming Files & Videos';
+        showView('recv', null);
+      } else if (role === 'client') {
+        if (titleEl) titleEl.textContent = 'Client / Sender Mode — Send Files, Videos & Folders over LAN';
+        showView('send', null);
+      }
     }
 
     async function discoverPeers() {
@@ -193,6 +211,7 @@
       try {
         const r = await fetch('/local/lanshare/status');
         const d = await r.json();
+        if (d.role) applyRole(d.role);
         document.getElementById('rx-ip').textContent = d.ip;
         document.getElementById('save-dir').value = d.save_dir;
 

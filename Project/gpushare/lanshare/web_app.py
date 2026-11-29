@@ -55,7 +55,14 @@ def _pick_dialog(folder: bool) -> str:
     return (proc.stdout or "").strip()
 
 
-def create_lanshare_ui_app(base_dir: Path | None = None, auto_start_rx: bool = True) -> FastAPI:
+def create_lanshare_ui_app(
+    base_dir: Path | None = None,
+    auto_start_rx: bool | None = True,
+    role: str = "both",
+) -> FastAPI:
+    role = role if role in ("both", "server", "client") else "both"
+    if auto_start_rx is None:
+        auto_start_rx = role in ("both", "server")
     base = base_dir or (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT)
     save_dir = base / "LANShare_Received"
     history_file = base / "lanshare_history.json"
@@ -141,6 +148,7 @@ def create_lanshare_ui_app(base_dir: Path | None = None, auto_start_rx: bool = T
     @app.get("/local/lanshare/status")
     def status():
         return {
+            "role": role,
             "ip": primary_lan_ip(),
             "tcp_port": rx.tcp_port,
             "udp_port": rx.udp_port,
@@ -160,14 +168,16 @@ def main() -> int:
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ui-port", type=int, default=8446)
+    ap.add_argument("--role", choices=["both", "server", "client"], default="both")
+    ap.add_argument("--ui-port", type=int, default=0)
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
 
-    app = create_lanshare_ui_app()
+    ui_port = args.ui_port or (8447 if args.role == "client" else 8446)
+    app = create_lanshare_ui_app(auto_start_rx=(args.role != "client"), role=args.role)
     if not args.no_browser:
-        threading.Timer(0.8, lambda: open_app_window(f"http://127.0.0.1:{args.ui_port}")).start()
-    uvicorn.run(app, host="127.0.0.1", port=args.ui_port, log_level="warning", log_config=None)
+        threading.Timer(0.8, lambda: open_app_window(f"http://127.0.0.1:{ui_port}")).start()
+    uvicorn.run(app, host="127.0.0.1", port=ui_port, log_level="warning", log_config=None)
     return 0
 
 

@@ -62,7 +62,8 @@ BAT = {
     "1-Setup-Network-CLIENT.bat": 'GPUshare-NetSetup.exe wizard --role client\r\npause\r\n',
     "2-Start-Server.bat": 'start "" GPUshare-Server.exe\r\n',
     "3-Start-Client.bat": 'start "" GPUshare-Client.exe\r\n',
-    "4-LANShare-File-Transfer.bat": 'start "" GPUshare-LANShare.exe\r\n',
+    "4-LANShare-Server.bat": 'start "" GPUshare-LANShare.exe --role server\r\n',
+    "5-LANShare-Client.bat": 'start "" GPUshare-LANShare.exe --role client\r\n',
     "Analyze-Network.bat": 'GPUshare-NetSetup.exe analyze\r\npause\r\n',
     "Undo-Network-Change.bat": 'GPUshare-NetSetup.exe revert\r\npause\r\n',
 }
@@ -80,7 +81,9 @@ Copy this whole folder to BOTH computers (no Python needed on either machine).
 4. Laptop : double-click  3-Start-Client.bat    (auto-discovers Server, pair with code, upload images/ folder,
                                                  train CNN on Server, view live graphs, download PDF report
                                                  & model, match query images, run benchmarks)
-5. Optional: double-click 4-LANShare-File-Transfer.bat for direct peer-to-peer file/folder transfer.
+5. Direct File/Folder/Video Transfer (LANShare — uses single shared GPUshare-LANShare.exe):
+   Server/Receiver PC : double-click  4-LANShare-Server.bat  (opens directly in Receive Mode on :8446)
+   Client/Sender PC   : double-click  5-LANShare-Client.bat  (opens directly in Send Mode on :8447)
 6. Discreet Corner Tool: click the subtle gear icon in the bottom-right corner of Client or Server UI
    for Remote File / Video Compression Offload (FFmpeg H.264 / ZIP + SHA-256 verification).
 

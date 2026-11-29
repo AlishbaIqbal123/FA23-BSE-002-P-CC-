@@ -19,7 +19,7 @@
   +---------------------------------------+               |   server/compress.py (FFmpeg / ZIP)   |
                                                           |   server/db.py (SQLite WAL)           |
   LANSHARE (P2P File & Folder Transfer)                   +---------------------------------------+
-    Web UI http://127.0.0.1:8446 <---- Binary TCP :9443 + UDP :37021 ----> Web UI http://127.0.0.1:8446
+    Client UI (:8447, --role client) <---- Binary TCP :9443 + UDP :37021 ----> Server UI (:8446, --role server)
 ```
 
 ---
@@ -46,7 +46,7 @@
 | `gpushare/server/compress.py` | Server-side file/video compressor (`ffmpeg` `libx264` CRF 28 `-pix_fmt yuv420p` with `aac -strict -2` / `libvo_aacenc`, or `zipfile` Deflate-9 / LZMA fallback) + SHA-256 |
 | `gpushare/server/web_app.py`, `app.py` | Local Server UI (`127.0.0.1:8444`) hosting `ServerHost`, GPU metrics, incoming transfer ring, job queue, CNN monitor, artifacts, and compression log; optional PySide6 UI |
 | `gpushare/web/*` | Strictly offline UI assets: `client.html`, `server.html`, `lanshare.html`, `styles.css`, `netviz.js` |
-| `gpushare/lanshare/*` | Standalone P2P file/folder transfer (`TCP :9443`, `UDP :37021`, `Web UI :8446`) |
+| `gpushare/lanshare/*` | Shared P2P file/folder/video transfer (`--role server` `:8446` Receive Mode, `--role client` `:8447` Send Mode, `TCP :9443`, `UDP :37021`) |
 | `gpushare/tools/*` | `netsetup.py` (Ethernet/Wi-Fi IP & firewall setup), `make_fixture.py`, `build_exe.py` (PyInstaller bundler) |
 
 ---

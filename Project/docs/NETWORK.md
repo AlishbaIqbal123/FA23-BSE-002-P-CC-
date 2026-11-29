@@ -14,7 +14,7 @@
 | **GPUshare Client Web UI** | `TCP 8445` | `127.0.0.1` only | Local Client Studio (`client/web_app.py`) |
 | **LANShare P2P Transfer** | `TCP 9443` | LAN | Direct binary file/folder streaming (`lanshare/engine.py`) |
 | **LANShare Discovery** | `UDP 37021` | LAN Broadcast | `LANSHARE_DISCOVER_V1` / `LANSHARE_PEER_V1` |
-| **LANShare Local UI** | `TCP 8446` | `127.0.0.1` only | Local LANShare web interface (`lanshare/web_app.py`) |
+| **LANShare Local UI** | `TCP 8446` / `8447` | `127.0.0.1` only | `4-LANShare-Server.bat` (`:8446`, `--role server`) & `5-LANShare-Client.bat` (`:8447`, `--role client`) |
 | *Legacy RDO Daemon / Probe* | `TCP 7575`, `UDP 7576`, `TCP 7600` | LAN | Root PyQt6 prototype (`server/daemon.py`, `tools/probe_network.py`) |
 
 ---

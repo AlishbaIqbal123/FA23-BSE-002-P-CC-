@@ -55,8 +55,17 @@ def test_lanshare_folder_and_compressed_transfer(tmp_path: Path):
 def test_lanshare_offline_ui_endpoints(tmp_path: Path):
     text = (Path(__file__).resolve().parent.parent / "web" / "lanshare.html").read_text(encoding="utf-8")
     assert "http://" not in text and "https://" not in text and "cdn" not in text.lower()
+    assert "applyRole" in text
 
     app = create_lanshare_ui_app(base_dir=tmp_path, auto_start_rx=False)
     c = TestClient(app)
     assert c.get("/").status_code == 200
-    assert c.get("/local/lanshare/status").status_code == 200
+    st = c.get("/local/lanshare/status")
+    assert st.status_code == 200 and st.json()["role"] == "both"
+
+    cli_app = create_lanshare_ui_app(base_dir=tmp_path / "cli", auto_start_rx=None, role="client")
+    cs = TestClient(cli_app).get("/local/lanshare/status").json()
+    assert cs["role"] == "client" and cs["receiver_running"] is False
+
+    srv_app = create_lanshare_ui_app(base_dir=tmp_path / "srv", auto_start_rx=False, role="server")
+    assert TestClient(srv_app).get("/local/lanshare/status").json()["role"] == "server"

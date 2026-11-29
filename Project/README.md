@@ -55,7 +55,7 @@ Copy `gpushare/dist/GPUshare/` (or extract `GPUshare-portable.zip`) to both PCs:
 1. *(Optional Ethernet cable setup, Administrator)* Run `1-Setup-Network-SERVER.bat` on the Server PC and `1-Setup-Network-CLIENT.bat` on the Client PC.
 2. On the **Server PC**: double-click `2-Start-Server.bat` (opens `http://127.0.0.1:8444` showing LAN IP and 6-digit Pairing Code).
 3. On the **Client PC**: double-click `3-Start-Client.bat` (opens `http://127.0.0.1:8445` to discover Server, enter Pairing Code, select `images/` dataset, train CNN, monitor live neuron graph, download PDF report & model, and match query images).
-4. Optional: double-click `4-LANShare-File-Transfer.bat` for direct folder/file sharing.
+4. Optional (LANShare direct file/folder/video transfer): double-click `4-LANShare-Server.bat` on the Receiver PC (`:8446`) and `5-LANShare-Client.bat` on the Sender PC (`:8447`) — both launch the shared `GPUshare-LANShare.exe` with `--role server` / `--role client`.
 
 ### Option B: Run from Python Source
 ```powershell
