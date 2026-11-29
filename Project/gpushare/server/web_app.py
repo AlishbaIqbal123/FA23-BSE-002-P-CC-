@@ -47,6 +47,7 @@ class ServerHost:
         self.logs: list[str] = []
         self._api_app = None
         self._uvicorn: uvicorn.Server | None = None
+        self._api_thread: threading.Thread | None = None
         self._responder: DiscoveryResponder | None = None
         self.running = False
 
@@ -82,11 +83,21 @@ class ServerHost:
         def _run() -> None:
             try:
                 srv.run()
+            except SystemExit as exc:
+                self.running = False
+                if self._responder:
+                    self._responder.stop()
+                    self._responder = None
+                self.log(f"ERROR: Port {self.api_port} is busy or still closing (exit {exc.code}); wait 2s and click Start Server.")
             except BaseException as exc:  # noqa: BLE001
                 self.running = False
+                if self._responder:
+                    self._responder.stop()
+                    self._responder = None
                 self.log(f"ERROR: {exc}")
 
-        threading.Thread(target=_run, daemon=True).start()
+        self._api_thread = threading.Thread(target=_run, daemon=True)
+        self._api_thread.start()
         caps = probe_gpu()
         self._responder = DiscoveryResponder(
             lambda peer: (
@@ -109,6 +120,9 @@ class ServerHost:
         if self._uvicorn:
             self._uvicorn.should_exit = True
             self._uvicorn = None
+        if self._api_thread and self._api_thread.is_alive():
+            self._api_thread.join(timeout=3.0)
+        self._api_thread = None
         self.running = False
         self.log("Server stopped.")
 

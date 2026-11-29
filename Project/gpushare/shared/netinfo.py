@@ -157,9 +157,15 @@ def valid_ipv4(value: str) -> bool:
 
 
 def primary_lan_ip(prefer_cable: bool = True) -> str:
-    """Best IPv4 to advertise: wired physical first, else routing-probe address (Wi-Fi)."""
+    """Best IPv4 to advertise: wired physical first, then physical Wi-Fi (never virtual adapters)."""
+    adapters = list_adapters()
     if prefer_cable:
-        for a in candidate_cable_adapters():
+        for a in candidate_cable_adapters(adapters):
+            for ip in a.ipv4:
+                if not ip.startswith("127."):
+                    return ip
+    for a in adapters:
+        if not a.virtual and a.status.lower() == "up":
             for ip in a.ipv4:
                 if not ip.startswith("127."):
                     return ip
