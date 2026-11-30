@@ -20,7 +20,9 @@ Previous settings are saved to tools/.netsetup_backup.json so `revert` can undo.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
+import io
 import json
 import os
 import socket
@@ -277,6 +279,9 @@ def cmd_wizard(args) -> int:
     print("\n== Step 3: firewall (opens GPUshare + LANShare for Ethernet & Wi-Fi LocalSubnet) ==")
     cmd_firewall(args)
     print("\n== Step 4: test ==")
+    if args.dry_run:
+        print("  [dry-run] skipping live ping / discovery test.")
+        return 0
     if not cands and not args.peer:
         from shared.discovery import discover
         from lanshare.protocol import discover_peers
@@ -311,6 +316,66 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--force", action="store_true"); w.add_argument("--peer"); w.add_argument("--check-port", action="store_true")
     w.set_defaults(fn=cmd_wizard)
     return p
+
+
+def run_netsetup_action(
+    action: str,
+    role: str = "client",
+    adapter: str | None = None,
+    ip: str | None = None,
+    prefix: int = C.CABLE_PREFIX,
+    peer: str | None = None,
+    dry_run: bool = False,
+    force: bool = False,
+) -> dict:
+    """Execute a netsetup subcommand in-process and capture its text log."""
+    role = role if role in ("server", "client") else "client"
+    adapter = adapter or None
+    ip = ip or None
+    peer = peer or None
+    buf = io.StringIO()
+    exit_code = 0
+    ok = True
+
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        try:
+            if action == "analyze":
+                exit_code = cmd_analyze(argparse.Namespace(json=False))
+            elif action == "set":
+                exit_code = cmd_set(argparse.Namespace(
+                    role=role, adapter=adapter, ip=ip, prefix=int(prefix),
+                    dry_run=dry_run, force=force,
+                ))
+            elif action == "revert":
+                exit_code = cmd_revert(argparse.Namespace(adapter=adapter, dry_run=dry_run))
+            elif action == "firewall":
+                exit_code = cmd_firewall(argparse.Namespace(role=role, dry_run=dry_run))
+            elif action == "test":
+                exit_code = cmd_test(argparse.Namespace(role=role, peer=peer, check_port=True))
+            elif action == "wizard":
+                exit_code = cmd_wizard(argparse.Namespace(
+                    role=role, adapter=adapter, ip=ip, prefix=int(prefix),
+                    dry_run=dry_run, force=force, peer=peer, check_port=True,
+                ))
+            else:
+                raise SystemExit(f"Unknown netsetup action: {action!r}")
+            ok = exit_code == 0
+        except SystemExit as exc:
+            ok = exc.code in (0, None)
+            exit_code = 0 if ok else (exc.code if isinstance(exc.code, int) else 1)
+            if isinstance(exc.code, str) and exc.code:
+                print(exc.code)
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            exit_code = 1
+            print(f"ERROR: {exc}")
+
+    return {
+        "ok": ok,
+        "exit_code": exit_code,
+        "log": buf.getvalue().strip(),
+        "is_admin": is_admin(),
+    }
 
 
 def main(argv=None) -> int:
