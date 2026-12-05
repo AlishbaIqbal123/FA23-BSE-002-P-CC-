@@ -8,7 +8,7 @@ Run the SAME script on both machines.
     python tools/netsetup.py set --role client          # 192.168.50.2/24
     python tools/netsetup.py set --adapter "Ethernet" --ip 10.9.0.5 --prefix 24
     python tools/netsetup.py revert --adapter "Ethernet"  # back to previous / DHCP
-    python tools/netsetup.py firewall --role server     # open TCP 7575 + UDP 37020 (+ LANShare 9443/37021)
+    python tools/netsetup.py firewall --role server     # open TCP 7575 + UDP 37020 + ICMP
     python tools/netsetup.py test --peer 192.168.50.1   # ping + port + discovery
     python tools/netsetup.py wizard --role client       # analyse -> set -> test
 
@@ -199,15 +199,11 @@ def cmd_firewall(args) -> int:
         rules = [
             ("GPUshare API", "TCP", str(C.API_PORT)),
             ("GPUshare Discovery", "UDP", str(C.DISCOVERY_PORT)),
-            ("LANShare TCP", "TCP", "9443"),
-            ("LANShare Discovery", "UDP", "37021"),
             ("GPUshare Ping", "icmpv4:8,any", ""),
         ]
-    else:  # client needs discovery replies, LANShare P2P, and ping reachability
+    else:  # client needs discovery replies and ping reachability
         rules = [
             ("GPUshare Discovery Reply", "UDP", str(C.DISCOVERY_PORT)),
-            ("LANShare TCP", "TCP", "9443"),
-            ("LANShare Discovery", "UDP", "37021"),
             ("GPUshare Ping", "icmpv4:8,any", ""),
         ]
     for name, proto, port in rules:
@@ -276,7 +272,7 @@ def cmd_wizard(args) -> int:
         link = active_link_summary()
         print(f"\n== Step 2: no Ethernet cable detected — using {link['mode'].upper()} fallback ({link['ip']}) ==")
         print("  Keeping existing DHCP/Wi-Fi settings so internet continues working.")
-    print("\n== Step 3: firewall (opens GPUshare + LANShare for Ethernet & Wi-Fi LocalSubnet) ==")
+    print("\n== Step 3: firewall (opens GPUshare for Ethernet & Wi-Fi LocalSubnet) ==")
     cmd_firewall(args)
     print("\n== Step 4: test ==")
     if args.dry_run:
@@ -284,12 +280,9 @@ def cmd_wizard(args) -> int:
         return 0
     if not cands and not args.peer:
         from shared.discovery import discover
-        from lanshare.protocol import discover_peers
         print("\nTesting Wi-Fi LAN discovery...")
         g = discover(timeout=2.5)
-        l = discover_peers(timeout=2.0)
         print("  GPUshare servers:", ", ".join(f"{x.hostname}@{x.ip}" for x in g) or "none yet")
-        print("  LANShare peers  :", ", ".join(f"{x['hostname']}@{x['ip']}" for x in l) or "none yet")
         return 0
     return cmd_test(args)
 

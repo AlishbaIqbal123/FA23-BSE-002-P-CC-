@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GPUshare Client — Dataset Owner</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="/static/netviz.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">GPUshare</span>
+      <span>Client Studio (Dataset Owner)</span>
+    </div>
+    <span id="conn-pill" class="pill warn">● DISCONNECTED</span>
+  </header>
+
+  <div class="layout">
+    <nav class="sidebar">
+      <button class="nav-btn active" onclick="showView('connect', this)">1. Connect & Pair</button>
+      <button class="nav-btn" onclick="showView('dataset', this)">2. Dataset (images/)</button>
+      <button class="nav-btn" onclick="showView('config', this)">3. Configure CNN</button>
+      <button class="nav-btn" onclick="showView('transfer', this)">4. Transfer</button>
+      <button class="nav-btn" onclick="showView('monitor', this)">5. Live Monitor</button>
+      <button class="nav-btn" onclick="showView('results', this)">6. Results & Report</button>
+      <button class="nav-btn" onclick="showView('match', this)">7. Query Image Match</button>
+    </nav>
+
+    <main class="content">
+      <!-- 1. Connect -->
+      <section id="view-connect" class="view active">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <div class="card-title">Discovered GPUshare Servers (Wired LAN)</div>
+            <button class="btn secondary" onclick="discoverServers()">Scan LAN (UDP 37020)</button>
+          </div>
+          <div id="srv-list" class="view active" style="gap:8px;">
+            <div class="metric-sub">Click "Scan LAN" or enter the Server IP below.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Pair with Server</div>
+          <div class="grid-2">
+            <label>Server IP <input id="srv-ip" value="192.168.50.1" /></label>
+            <label>API Port <input id="srv-port" type="number" value="7575" /></label>
+            <label>6-Digit Pairing Code <input id="pair-code" placeholder="Shown on Server" /></label>
+            <label>SPKI Pin (Optional) <input id="spki-pin" placeholder="Auto-filled on discovery" /></label>
+          </div>
+          <div class="row">
+            <button class="btn" onclick="pairServer()">Connect & Pair</button>
+            <span id="pair-msg" class="metric-sub"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Dataset -->
+      <section id="view-dataset" class="view">
+        <div class="card">
+          <div class="card-title">Select Local Images Folder</div>
+          <div class="row">
+            <input id="ds-path" style="flex:1;" placeholder="C:\path\to\images" />
+            <button class="btn secondary" onclick="pickFolder()">Browse Folder...</button>
+            <button class="btn" onclick="scanDataset()">Scan & Build Manifest</button>
+          </div>
+          <div class="progress-wrap"><div id="scan-bar" class="progress-fill"></div></div>
+          <div id="ds-summary" class="metric-sub">No dataset scanned yet.</div>
+        </div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <div class="card-title">Class Distribution</div>
+            <button id="upload-btn" class="btn ok" disabled onclick="uploadDataset()">Upload Dataset to GPU Server</button>
+          </div>
+          <table>
+            <thead><tr><th>Class / Mode</th><th>Images</th></tr></thead>
+            <tbody id="class-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 3. Configure -->
+      <section id="view-config" class="view">
+        <div class="card">
+          <div class="card-title">CNN Model & Hyperparameters</div>
+          <div class="grid-2">
+            <label>Job Name <input id="job-name" value="cnn-experiment-1" /></label>
+            <label>CNN Architecture
+              <select id="model-arch">
+                <option value="resnet18">ResNet-18 (Default)</option>
+                <option value="mobilenet_v3_s">MobileNetV3-Small (4 GB friendly)</option>
+                <option value="efficientnet_b0">EfficientNet-B0</option>
+                <option value="resnet50">ResNet-50 (8 GB GPU)</option>
+                <option value="vit_tiny">ViT-Tiny/16</option>
+              </select>
+            </label>
+            <label>Epochs <input id="epochs" type="number" value="5" min="1" max="200" /></label>
+            <label>Batch Size
+              <select id="batch-size">
+                <option value="auto">Auto (VRAM-adaptive)</option>
+                <option value="8">8</option><option value="16">16</option>
+                <option value="32">32</option><option value="64">64</option>
+                <option value="128">128</option>
+              </select>
+            </label>
+            <label>Learning Rate <input id="lr" type="number" step="0.0001" value="0.0003" /></label>
+            <label>Image Size (px) <input id="img-size" type="number" value="224" min="32" max="512" /></label>
+          </div>
+          <div class="row">
+            <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
+              <input id="amp-chk" type="checkbox" checked /> Enable Mixed Precision (AMP FP16)
+            </label>
+          </div>
+          <div class="row">
+            <button id="submit-btn" class="btn ok" disabled onclick="submitJob()">Start Remote Training</button>
+            <span id="cfg-msg" class="metric-sub">Upload a dataset first.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Transfer -->
+      <section id="view-transfer" class="view">
+        <div class="card">
+          <div class="card-title">Wired LAN Chunked Transfer (Client &rarr; Server)</div>
+          <div class="steps">
+            <span class="step" id="txs-scan"><span class="dot"></span>Scan &amp; hash</span>
+            <span class="step" id="txs-send"><span class="dot"></span>Send chunks</span>
+            <span class="step" id="txs-verify"><span class="dot"></span>Server verify</span>
+            <span class="step" id="txs-ready"><span class="dot"></span>Ready to train</span>
+          </div>
+          <div class="ring-wrap">
+            <div class="ring" id="tx-ring" style="--p:0"><div class="inner"><b id="tx-pct">0%</b><span>sent</span></div></div>
+            <div style="flex:1;min-width:260px;display:flex;flex-direction:column;gap:14px;">
+              <div id="tx-status" class="metric-sub">Waiting for upload...</div>
+              <div class="progress-wrap"><div id="tx-bar" class="progress-fill shimmer"></div></div>
+              <div class="stat-tiles">
+                <div class="stat-tile"><span class="k">Sent</span><span class="v accent" id="tx-t-sent">0.0 MB</span></div>
+                <div class="stat-tile"><span class="k">Remaining</span><span class="v" id="tx-t-rem">0.0 MB</span></div>
+                <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="tx-t-speed">0.0 MB/s</span></div>
+                <div class="stat-tile"><span class="k">ETA</span><span class="v" id="tx-t-eta">--</span></div>
+              </div>
+            </div>
+          </div>
+          <div id="tx-sub" class="metric-sub">Sent: 0.0 / 0.0 MB | Remaining: 0.0 MB | Speed: 0.0 MB/s | ETA: --</div>
+        </div>
+      </section>
+
+      <!-- 5. Monitor -->
+      <section id="view-monitor" class="view">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <div>
+              <div class="card-title">Live Remote Training on Server (0% Local Compute Load)</div>
+              <div class="row" style="gap:10px;margin-top:6px;">
+                <span id="mon-badge" class="badge-state queued">IDLE</span>
+                <span id="mon-state" class="metric-sub">No active job.</span>
+              </div>
+            </div>
+            <div class="row">
+              <button class="btn secondary" onclick="jobControl('pause')">Pause</button>
+              <button class="btn secondary" onclick="jobControl('resume')">Resume</button>
+              <button class="btn danger" onclick="jobControl('cancel')">Cancel</button>
+            </div>
+          </div>
+          <div class="big-progress">
+            <div id="mon-pct" class="pct">0%</div>
+            <div class="progress-wrap"><div id="mon-bar" class="progress-fill shimmer"></div></div>
+          </div>
+          <div class="stat-tiles">
+            <div class="stat-tile"><span class="k">Epoch</span><span class="v accent" id="mt-epoch">0 / 0</span></div>
+            <div class="stat-tile"><span class="k">Images trained</span><span class="v" id="mt-imgs">0 / 0</span></div>
+            <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="mt-speed">0 img/s</span></div>
+            <div class="stat-tile"><span class="k">Loss</span><span class="v" id="mt-loss">--</span></div>
+            <div class="stat-tile"><span class="k">Val accuracy</span><span class="v ok" id="mt-acc">--</span></div>
+            <div class="stat-tile"><span class="k">ETA</span><span class="v" id="mt-eta">--</span></div>
+            <div class="stat-tile"><span class="k">Server GPU</span><span class="v" id="mt-gpu">0%</span></div>
+          </div>
+          <div id="mon-perf" class="metric-sub">Progress: 0% | Trained on Server: 0 / 0 imgs | Speed: 0 img/s | Server GPU: 0% | ETA: --</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Neural Network Activity (data flowing through the weights)</div>
+          <canvas id="net-canvas" class="netcanvas"></canvas>
+          <div class="metric-sub">Left: image input &rarr; middle: 12 feature groups (brightness = activation) &rarr; right: class neurons (size = probability). Line thickness = learned weight strength; moving dots = data flow.</div>
+        </div>
+        <div class="card">
+          <div class="grid-2">
+            <div><div class="metric-sub">Live training loss (every batch update)</div><svg id="loss-svg" class="chart" viewBox="0 0 460 200"></svg></div>
+            <div><div class="metric-sub">Validation accuracy per epoch</div><svg id="acc-svg" class="chart" viewBox="0 0 460 200"></svg></div>
+          </div>
+          <pre id="mon-log" class="logbox"></pre>
+        </div>
+      </section>
+
+      <!-- 6. Results -->
+      <section id="view-results" class="view">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <div class="card-title">Training Results</div>
+            <div class="row">
+              <select id="res-job-select" onchange="loadResultsFor(this.value)"><option value="">No jobs yet</option></select>
+              <button class="btn secondary" onclick="refreshJobList(true)">Refresh</button>
+            </div>
+          </div>
+          <div id="res-notice" class="notice">No finished job loaded yet. Finish a training run or pick one above.</div>
+        </div>
+        <div class="result-hero">
+          <div class="card"><div class="card-title">Test Accuracy</div><div id="res-acc" class="metric-val">--</div><div class="meter"><i id="res-acc-m"></i></div></div>
+          <div class="card"><div class="card-title">Top-5 Accuracy</div><div id="res-top5" class="metric-val">--</div><div class="meter"><i id="res-top5-m"></i></div></div>
+          <div class="card"><div class="card-title">Macro F1</div><div id="res-f1" class="metric-val">--</div><div class="meter"><i id="res-f1-m"></i></div></div>
+          <div class="card"><div class="card-title">Backend</div><div id="res-backend" class="metric-val" style="font-size:1.1rem;">--</div></div>
+        </div>
+        <div class="card">
+          <div class="btn-row">
+            <button id="dl-btn" class="btn" onclick="downloadArtifacts()">Download Model &amp; PDF Report</button>
+            <button class="btn secondary" onclick="openPdfReport()">Open PDF Report</button>
+            <button class="btn secondary" onclick="openResultsFolder()">Open Results Folder</button>
+          </div>
+          <div id="res-path" class="metric-sub"></div>
+          <div id="res-links" class="btn-row">
+            <a class="btn-link disabled" href="#" id="lnk-pdf" target="_blank">View report.pdf</a>
+            <a class="btn-link disabled" href="#" id="lnk-model" download>Download model</a>
+            <a class="btn-link disabled" href="#" id="lnk-pkg" download>Download package.zip</a>
+          </div>
+          <div id="res-imgs" class="grid-2" style="display:none;">
+            <div><div class="metric-sub">Training Curves</div>
+              <img id="res-curves-img" alt="Training Curves" style="width:100%;border-radius:8px;border:1px solid var(--border);background:#020617;" /></div>
+            <div><div class="metric-sub">Confusion Matrix</div>
+              <img id="res-conf-img" alt="Confusion Matrix" style="width:100%;border-radius:8px;border:1px solid var(--border);background:#020617;" /></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. Query Image Match & Benchmark -->
+      <section id="view-match" class="view">
+        <div class="card">
+          <div class="card-title">Query Image Matching (How Many & Which Images Match)</div>
+          <div class="row">
+            <input id="q-file" type="file" accept="image/*" />
+            <label style="flex-direction:row;align-items:center;gap:8px;">
+              Threshold <input id="tau" type="number" step="0.05" min="0.1" max="0.99" value="0.80" style="width:85px;" />
+            </label>
+            <button class="btn ok" onclick="runQueryMatch()">Find Matching Images</button>
+            <button class="btn secondary" onclick="runBenchmark()">Run CPU vs GPU Comparison</button>
+          </div>
+          <div id="match-summary" class="metric-sub" style="color:var(--accent);font-weight:600;">
+            Train a model first, then select any query image to check how many and which dataset images match.
+          </div>
+          <div id="bench-summary" class="metric-sub"></div>
+        </div>
+
+        <div id="match-grid" class="thumb-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    let currentJobId = "";
+    let currentDatasetId = "";
+    let isPaired = false;
+    let pollTimer = null;
+
+    function showView(id, btn) {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('view-' + id).classList.add('active');
+      if (btn) btn.classList.add('active');
+      else document.querySelectorAll('.nav-btn')[['connect','dataset','config','transfer','monitor','results','match'].indexOf(id)]?.classList.add('active');
+      if (id === 'results' && isPaired) refreshJobList(false);
+    }
+
+    async function discoverServers() {
+      const box = document.getElementById('srv-list');
+      box.innerHTML = '<div class="metric-sub">Scanning wired LAN...</div>';
+      const r = await fetch('/local/discover');
+      const items = await r.json();
+      if (!items.length) {
+        box.innerHTML = '<div class="metric-sub">No server answered UDP 37020. Enter IP manually below.</div>';
+        return;
+      }
+      box.innerHTML = items.map(s => `
+        <div class="srv-item" onclick='selectSrv(${JSON.stringify(s)})'>
+          <div><strong>${s.hostname}</strong> — ${s.ip}:${s.api_port}</div>
+          <span class="pill ${s.cuda?'ok':'warn'}">${s.cuda ? s.gpu_name + ' (' + s.vram_mb + ' MB)' : s.gpu_name || 'CPU Mode'}</span>
+        </div>`).join('');
+    }
+
+    function selectSrv(s) {
+      document.getElementById('srv-ip').value = s.ip;
+      document.getElementById('srv-port').value = s.api_port;
+      document.getElementById('spki-pin').value = s.spki_sha256 || '';
+    }
+
+    async function pairServer() {
+      const body = {
+        host: document.getElementById('srv-ip').value.trim(),
+        port: Number(document.getElementById('srv-port').value),
+        code: document.getElementById('pair-code').value.trim(),
+        spki: document.getElementById('spki-pin').value.trim(),
+      };
+      const r = await fetch('/local/pair', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (!r.ok) { document.getElementById('pair-msg').textContent = d.detail || 'Pairing failed'; return; }
+      isPaired = true;
+      const pill = document.getElementById('conn-pill');
+      pill.className = 'pill ok';
+      pill.textContent = `● PAIRED — ${d.host}:${d.port} (${d.gpu_name})`;
+      document.getElementById('pair-msg').textContent = 'Paired successfully!';
+      if (document.getElementById('class-body').children.length > 0) document.getElementById('upload-btn').disabled = false;
+      showView('dataset');
+    }
+
+    async function pickFolder() {
+      const r = await fetch('/local/pick-folder', { method: 'POST' });
+      const d = await r.json();
+      if (d.path) { document.getElementById('ds-path').value = d.path; scanDataset(); }
+    }
+
+    async function scanDataset() {
+      const path = document.getElementById('ds-path').value.trim();
+      if (!path) return;
+      document.getElementById('scan-bar').style.width = '40%';
+      const r = await fetch('/local/scan', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({path}) });
+      const d = await r.json();
+      if (!r.ok) { document.getElementById('ds-summary').textContent = d.detail; return; }
+      document.getElementById('scan-bar').style.width = '100%';
+      document.getElementById('ds-summary').textContent =
+        `${d.count} images (${(d.total_bytes/(1024*1024)).toFixed(1)} MB) — mode: ${d.mode}`;
+      document.getElementById('class-body').innerHTML = Object.entries(d.classes)
+        .map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+      document.getElementById('upload-btn').disabled = !isPaired || d.count === 0;
+    }
+
+    async function uploadDataset() {
+      showView('transfer');
+      document.getElementById('tx-status').textContent = '0%';
+      document.getElementById('tx-bar').style.width = '0%';
+      const r = await fetch('/local/upload', { method: 'POST' });
+      if (!r.ok) { const d = await r.json(); document.getElementById('tx-status').textContent = d.detail; return; }
+      const upTimer = setInterval(async () => {
+        const sr = await fetch('/local/upload/status');
+        const u = await sr.json();
+        renderTransfer(u);
+        document.getElementById('tx-bar').style.width = `${u.percent}%`;
+        document.getElementById('tx-status').textContent = `${u.percent}% (${u.state.toUpperCase()})`;
+        const sentMB = (u.sent_bytes / 1048576).toFixed(2);
+        const totMB = (u.total_bytes / 1048576).toFixed(2);
+        const remMB = (u.remaining_bytes / 1048576).toFixed(2);
+        document.getElementById('tx-sub').textContent =
+          `Sent: ${sentMB} / ${totMB} MB | Remaining: ${remMB} MB | Speed: ${u.mbps} MB/s (${(u.mbps*8).toFixed(1)} Mb/s) | ETA: ${u.eta_s}s`;
+        if (u.state === 'ready' && u.result) {
+          clearInterval(upTimer);
+          currentDatasetId = u.result.dataset_id;
+          document.getElementById('tx-status').textContent = `100% — READY (${u.result.valid_count} valid, ${u.result.reject_count} rejected)`;
+          document.getElementById('submit-btn').disabled = false;
+          document.getElementById('cfg-msg').textContent = `Dataset ${currentDatasetId} ready on GPU Server.`;
+          showView('config');
+        } else if (u.state === 'error') {
+          clearInterval(upTimer);
+          document.getElementById('tx-status').textContent = `ERROR: ${u.error}`;
+        }
+      }, 300);
+    }
+
+    async function submitJob() {
+      const bs = document.getElementById('batch-size').value;
+      const body = {
+        dataset_id: currentDatasetId,
+        job_name: document.getElementById('job-name').value.trim() || 'cnn-job',
+        model: document.getElementById('model-arch').value,
+        epochs: Number(document.getElementById('epochs').value),
+        batch_size: bs === 'auto' ? 'auto' : Number(bs),
+        lr: Number(document.getElementById('lr').value),
+        img_size: Number(document.getElementById('img-size').value),
+        amp: document.getElementById('amp-chk').checked,
+      };
+      const r = await fetch('/local/submit', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (!r.ok) { document.getElementById('cfg-msg').textContent = d.detail; return; }
+      currentJobId = d.job_id;
+      showView('monitor');
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(pollJob, 700);
+      pollJob();
+    }
+
+    let liveLoss = [];
+    let liveKey = '';
+    let liveJobId = '';
+    let pollBusy = false;
+    let resLoadedFor = '';
+
+    function setText(id, txt) { const e = document.getElementById(id); if (e) e.textContent = txt; }
+    function setNotice(txt, kind) {
+      const e = document.getElementById('res-notice');
+      if (!e) return;
+      e.textContent = txt;
+      e.className = 'notice' + (kind ? ' ' + kind : '');
+    }
+
+    function renderTransfer(u) {
+      const pct = Math.max(0, Math.min(100, u.percent || 0));
+      document.getElementById('tx-ring').style.setProperty('--p', pct);
+      setText('tx-pct', `${pct.toFixed(0)}%`);
+      setText('tx-t-sent', `${((u.sent_bytes || 0) / 1048576).toFixed(2)} MB`);
+      setText('tx-t-rem', `${((u.remaining_bytes || 0) / 1048576).toFixed(2)} MB`);
+      setText('tx-t-speed', `${u.mbps || 0} MB/s`);
+      setText('tx-t-eta', u.eta_s ? `${u.eta_s}s` : '--');
+      const st = (u.state || '').toLowerCase();
+      const ready = st === 'ready', err = st === 'error';
+      const set = (id, cls) => { document.getElementById(id).className = 'step ' + cls; };
+      set('txs-scan', (u.total_bytes > 0 || ready) ? 'done' : 'active');
+      set('txs-send', ready ? 'done' : (u.total_bytes > 0 && pct < 100 ? 'active' : (pct >= 100 ? 'done' : '')));
+      set('txs-verify', ready ? 'done' : (pct >= 100 ? 'active' : ''));
+      set('txs-ready', ready ? 'done' : '');
+      if (err) setText('tx-status', `ERROR: ${u.error}`);
+    }
+
+    function renderSvg(svgId, values, color, maxVal) {
+      NetViz.chart(document.getElementById(svgId), [{ vals: values, color }],
+        { max: maxVal || null, empty: 'Waiting for first update...' });
+    }
+
+    async function pollJob() {
+      if (!currentJobId || pollBusy) return;
+      pollBusy = true;
+      try {
+        const r = await fetch(`/local/job/${currentJobId}`);
+        if (!r.ok) return;
+        const d = await r.json();
+        const eps = d.epochs || [];
+        const tel = d.telemetry || {};
+        const total = (d.config && d.config.epochs) || tel.epochs || 1;
+        if (liveJobId !== d.job_id) { liveJobId = d.job_id; liveLoss = []; liveKey = ''; }
+        const pct = d.state === 'completed' ? 100 : (tel.percent || Math.round((eps.length / Math.max(1, total)) * 100));
+        document.getElementById('mon-bar').style.width = `${pct}%`;
+        setText('mon-pct', `${Math.round(pct)}%`);
+        const badge = document.getElementById('mon-badge');
+        badge.textContent = d.state.toUpperCase();
+        badge.className = 'badge-state ' + d.state;
+        setText('mon-state', `Job ${d.job_id} — epoch ${tel.epoch || eps.length}/${total} (batch=${d.resolved_batch_size})`);
+        const gpu = tel.gpu || {};
+        setText('mt-epoch', `${tel.epoch || eps.length} / ${total}`);
+        setText('mt-imgs', `${tel.images_trained || 0} / ${tel.total_images || 0}`);
+        setText('mt-speed', `${tel.throughput_img_s || 0} img/s`);
+        setText('mt-loss', tel.loss !== undefined ? Number(tel.loss).toFixed(4) : '--');
+        setText('mt-acc', tel.val_acc !== undefined ? `${(tel.val_acc * 100).toFixed(1)}%` : '--');
+        setText('mt-eta', d.state === 'completed' ? 'done' : `${tel.eta_s ?? 0}s`);
+        setText('mt-gpu', `${gpu.gpu_util_pct ?? 0}%`);
+        setText('mon-perf',
+          `Trained on Server: ${tel.images_trained || 0} / ${tel.total_images || 0} imgs | ` +
+          `Speed: ${tel.throughput_img_s || 0} img/s | Server GPU: ${gpu.gpu_util_pct ?? 0}% (${gpu.vram_used_mb ?? 0}/${gpu.vram_total_mb ?? 0} MB) | ETA: ${tel.eta_s ?? 0}s`);
+
+        const key = `${tel.epoch}:${tel.step}`;
+        if (tel.loss > 0 && key !== liveKey) { liveKey = key; liveLoss.push(Number(tel.loss)); if (liveLoss.length > 240) liveLoss.shift(); }
+        NetViz.chart(document.getElementById('loss-svg'), [{ vals: liveLoss, color: '#38bdf8' }], { empty: 'Waiting for first batch...' });
+        NetViz.chart(document.getElementById('acc-svg'), [{ vals: eps.map(e => e.val_acc), color: '#10b981' }], { max: 1.05, empty: 'Waiting for first epoch...' });
+        NetViz.update(document.getElementById('net-canvas'), Object.assign({}, tel, { state: d.state }));
+        setText('mon-log', eps.map(e =>
+          `Epoch ${e.epoch}: train_loss=${e.train_loss.toFixed(4)} val_loss=${e.val_loss.toFixed(4)} val_acc=${e.val_acc.toFixed(4)} (${e.throughput.toFixed(1)} img/s)`
+        ).join('\n'));
+
+        if (d.state === 'completed') {
+          clearInterval(pollTimer);
+          if (tel.metrics) renderMetrics(tel.metrics);
+          resLoadedFor = d.job_id;
+          showView('results');
+          await downloadArtifacts();
+        } else if (d.state === 'failed' || d.state === 'cancelled') {
+          clearInterval(pollTimer);
+        }
+      } catch (err) {
+        setText('mon-state', `Monitor error: ${err.message || err}`);
+      } finally {
+        pollBusy = false;
+      }
+    }
+
+    async function jobControl(act) {
+      if (!currentJobId) return;
+      await fetch(`/local/job/${currentJobId}/${act}`, { method: 'POST' });
+      pollJob();
+    }
+
+    function renderMetrics(m) {
+      if (!m) return;
+      const fmt = v => (typeof v === 'number' && !Number.isNaN(v)) ? (v * 100).toFixed(1) + '%' : '--';
+      const bar = (id, v) => { const e = document.getElementById(id); if (e) e.style.width = (typeof v === 'number' ? Math.max(0, Math.min(100, v * 100)) : 0) + '%'; };
+      setText('res-acc', fmt(m.accuracy)); bar('res-acc-m', m.accuracy);
+      setText('res-top5', fmt(m.top5_accuracy)); bar('res-top5-m', m.top5_accuracy);
+      setText('res-f1', fmt(m.macro_f1)); bar('res-f1-m', m.macro_f1);
+      setText('res-backend', m.backend || 'done');
+    }
+
+    async function refreshJobList(force) {
+      const sel = document.getElementById('res-job-select');
+      try {
+        const r = await fetch('/local/jobs');
+        const d = await r.json();
+        if (!r.ok) { setNotice(d.detail === 'Not paired' ? 'Connect to a Server first (page 1).' : `Could not list jobs: ${d.detail}`, 'err'); return; }
+        if (!d.length) { sel.innerHTML = '<option value="">No jobs yet</option>'; return; }
+        sel.innerHTML = d.map(j => `<option value="${j.job_id}">${j.job_id} — ${j.state} — ${j.model || ''}</option>`).join('');
+        const firstDone = d.find(j => j.state === 'completed');
+        const want = currentJobId && d.some(j => j.job_id === currentJobId) ? currentJobId : (firstDone ? firstDone.job_id : d[0].job_id);
+        sel.value = want;
+        if ((force || resLoadedFor !== want) && d.find(j => j.job_id === want).state === 'completed') await loadResultsFor(want);
+        else if (d.find(j => j.job_id === want).state !== 'completed') setNotice(`Job ${want} is ${d.find(j => j.job_id === want).state}. Results appear when it completes.`);
+      } catch (err) {
+        setNotice(`Could not list jobs: ${err.message || err}`, 'err');
+      }
+    }
+
+    async function loadResultsFor(jobId) {
+      if (!jobId) return;
+      currentJobId = jobId;
+      try {
+        const r = await fetch(`/local/job/${jobId}`);
+        const d = await r.json();
+        if (!r.ok) { setNotice(`Could not load job: ${d.detail || r.statusText}`, 'err'); return; }
+        if (d.state !== 'completed') { setNotice(`Job ${jobId} is ${d.state}. Results appear when it completes.`); return; }
+        if (d.telemetry && d.telemetry.metrics) renderMetrics(d.telemetry.metrics);
+        resLoadedFor = jobId;
+        await downloadArtifacts();
+      } catch (err) {
+        setNotice(`Could not load job: ${err.message || err}`, 'err');
+      }
+    }
+
+    function setLink(id, href, enabled) {
+      const a = document.getElementById(id);
+      a.href = enabled ? href : '#';
+      a.classList.toggle('disabled', !enabled);
+    }
+
+    async function downloadArtifacts() {
+      const pathEl = document.getElementById('res-path');
+      if (!currentJobId) { setNotice('No job selected yet. Pick one in the list above.', 'err'); return; }
+      const btn = document.getElementById('dl-btn');
+      btn.disabled = true;
+      setNotice('Downloading model, PDF report and charts from the Server...');
+      try {
+        const r = await fetch(`/local/job/${currentJobId}/download`, { method: 'POST' });
+        const d = await r.json();
+        if (!r.ok) { setNotice(`Download error: ${d.detail || r.statusText}`, 'err'); return; }
+        if (d.metrics) renderMetrics(d.metrics);
+        const saved = d.saved || {};
+        const count = Object.keys(saved).length;
+        const hasModel = !!(saved['model.pt'] || saved['model.ts']);
+        setNotice(`Saved ${count} files to ${d.out_dir}` + (hasModel ? '' : ' (no model file was produced for this job)'), 'ok');
+        pathEl.textContent = d.out_dir;
+        const id = currentJobId;
+        setLink('lnk-pdf', `/local/job/${id}/file/report`, !!saved.report);
+        setLink('lnk-model', `/local/job/${id}/file/model`, hasModel);
+        setLink('lnk-pkg', `/local/job/${id}/file/package`, !!saved.package);
+        const imgs = document.getElementById('res-imgs');
+        imgs.style.display = (saved.curves || saved.confusion) ? 'grid' : 'none';
+        const ts = Date.now();
+        if (saved.curves) document.getElementById('res-curves-img').src = `/local/job/${id}/file/curves?t=${ts}`;
+        if (saved.confusion) document.getElementById('res-conf-img').src = `/local/job/${id}/file/confusion?t=${ts}`;
+      } catch (err) {
+        setNotice(`Download failed: ${err.message || err}`, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function openPdfReport() {
+      if (!currentJobId) { setNotice('No job selected yet.', 'err'); return; }
+      const r = await fetch(`/local/job/${currentJobId}/open-pdf`, { method: 'POST' });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        setNotice(`Could not open PDF: ${d.detail || r.statusText}`, 'err');
+      }
+    }
+
+    async function openResultsFolder() {
+      if (!currentJobId) { setNotice('No job selected yet.', 'err'); return; }
+      const r = await fetch(`/local/job/${currentJobId}/open`, { method: 'POST' });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) setNotice(`Could not open folder: ${d.detail || r.statusText}`, 'err');
+      else setNotice(`Opened ${d.path}`, 'ok');
+    }
+
+    async function runQueryMatch() {
+      const inp = document.getElementById('q-file');
+      if (!currentJobId || !inp.files.length) return;
+      const fd = new FormData();
+      fd.append('file', inp.files[0]);
+      const tau = document.getElementById('tau').value;
+      const r = await fetch(`/local/match?job_id=${currentJobId}&tau=${tau}`, { method: 'POST', body: fd });
+      const d = await r.json();
+      if (!r.ok) { document.getElementById('match-summary').textContent = d.detail; return; }
+      const c = d.counts;
+      document.getElementById('match-summary').textContent =
+        `Prediction: ${d.prediction.label} (${(d.prediction.confidence*100).toFixed(1)}%) | ` +
+        `Matched: ${c.total_matched} / ${d.dataset_size} images ` +
+        `(exact=${c.exact}, near_dup=${c.near_duplicate}, strong=${c.same_class_strong}, weak=${c.same_class_weak}) [${d.query_ms} ms]`;
+      document.getElementById('match-grid').innerHTML = d.matches.map(m => `
+        <div class="thumb-card">
+          <img src="/local/thumb?rel=${encodeURIComponent(m.rel_path)}" alt="${m.rel_path}" />
+          <div class="thumb-meta">
+            <span class="tier-badge tier-${m.tier}">${m.tier}</span>
+            <strong>${(m.score * 100).toFixed(1)}%</strong>
+            <span style="color:var(--muted);word-break:break-all;">${m.rel_path}</span>
+          </div>
+        </div>`).join('');
+    }
+
+    async function runBenchmark() {
+      if (!currentDatasetId) return;
+      document.getElementById('bench-summary').textContent = 'Running bounded CPU vs GPU comparison...';
+      const r = await fetch(`/local/benchmark?dataset_id=${currentDatasetId}`, { method: 'POST' });
+      const d = await r.json();
+      if (!r.ok) { document.getElementById('bench-summary').textContent = d.detail; return; }
+      document.getElementById('bench-summary').textContent =
+        d.results.map(x => `${x.device.toUpperCase()} (${x.device_name}): ${x.throughput_img_s} img/s (${x.wall_clock_s}s)`).join('  |  ') +
+        `  |  Speedup: ${d.speedup}x`;
+    }
+
+    discoverServers();
+  </script>
+
+  <!-- Discreet corner trigger for Remote File / Video Compression -->
+  <button class="corner-trigger" title="Remote Compression" onclick="toggleCompressModal(true)">&#9881;</button>
+  <div id="cmp-modal" class="modal-backdrop" onclick="if(event.target===this) toggleCompressModal(false)">
+    <div class="modal-card">
+      <div class="row" style="justify-content:space-between;">
+        <div class="card-title" style="font-size:0.95rem;">Remote File / Video Compression Offload</div>
+        <button class="btn secondary" onclick="toggleCompressModal(false)">Close</button>
+      </div>
+      <div class="metric-sub">Send any file or video to the paired Server, compress it remotely, and download the result back automatically.</div>
+      <div class="grid-2">
+        <label>Select File or Video <input id="cmp-file" type="file" /></label>
+        <label>Compression Mode
+          <select id="cmp-mode">
+            <option value="auto">Auto (FFmpeg H.264 for video / ZIP Deflate)</option>
+            <option value="video">Video Transcode (FFmpeg H.264 CRF 28)</option>
+            <option value="zip">High-Ratio ZIP (Deflate Level 9)</option>
+            <option value="max">Maximum ZIP (LZMA)</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <button id="cmp-run-btn" class="btn ok" onclick="runCompressOffload()">Send, Compress &amp; Download Back</button>
+        <button class="btn secondary" onclick="openCompressedFolder()">Open Compressed Folder</button>
+        <a id="cmp-dl-link" class="btn secondary" style="display:none;text-decoration:none;" href="#" download>Save Copy</a>
+      </div>
+      <div id="cmp-status" class="metric-sub">Idle — pair with a Server first, then pick a file or video.</div>
+      <div id="cmp-stats" class="grid-4" style="display:none;">
+        <div class="card"><div class="card-title">Original</div><div id="cmp-orig" class="metric-val" style="font-size:1.1rem;">--</div></div>
+        <div class="card"><div class="card-title">Compressed</div><div id="cmp-out" class="metric-val" style="font-size:1.1rem;">--</div></div>
+        <div class="card"><div class="card-title">Saved</div><div id="cmp-pct" class="metric-val" style="font-size:1.1rem;color:var(--ok);">--</div></div>
+        <div class="card"><div class="card-title">Method</div><div id="cmp-method" class="metric-val" style="font-size:0.95rem;">--</div></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    function toggleCompressModal(open) {
+      document.getElementById('cmp-modal').classList.toggle('open', open);
+    }
+    function fmtBytes(b) {
+      if (b < 1024) return b + ' B';
+      if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+      return (b / 1048576).toFixed(2) + ' MB';
+    }
+    async function runCompressOffload() {
+      const inp = document.getElementById('cmp-file');
+      const stEl = document.getElementById('cmp-status');
+      if (!inp.files.length) { stEl.textContent = 'Please select a file or video first.'; return; }
+      const btn = document.getElementById('cmp-run-btn');
+      btn.disabled = true;
+      stEl.textContent = 'Uploading to Server, compressing remotely, and downloading result...';
+      try {
+        const fd = new FormData();
+        fd.append('file', inp.files[0]);
+        const mode = document.getElementById('cmp-mode').value;
+        const r = await fetch(`/local/compress?mode=${encodeURIComponent(mode)}`, { method: 'POST', body: fd });
+        const d = await r.json();
+        if (!r.ok) { stEl.textContent = `Error: ${d.detail || r.statusText}`; return; }
+        document.getElementById('cmp-stats').style.display = 'grid';
+        document.getElementById('cmp-orig').textContent = fmtBytes(d.original_bytes);
+        document.getElementById('cmp-out').textContent = fmtBytes(d.compressed_bytes);
+        document.getElementById('cmp-pct').textContent = `${d.reduction_pct}%`;
+        document.getElementById('cmp-method').textContent = d.method;
+        const dl = document.getElementById('cmp-dl-link');
+        dl.href = `/local/compress/download/${encodeURIComponent(d.out_name)}`;
+        dl.download = d.out_name;
+        dl.style.display = 'inline-block';
+        stEl.textContent = `Done! Saved to ${d.local_path} (SHA-256 ${d.sha256_verified ? 'verified' : 'mismatch'})`;
+      } catch (err) {
+        stEl.textContent = `Failed: ${err.message || err}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+    async function openCompressedFolder() {
+      await fetch('/local/compress/open', { method: 'POST' });
+    }
+  </script>
+</body>
+</html>

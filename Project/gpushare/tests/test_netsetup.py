@@ -35,8 +35,6 @@ def test_netsetup_set_and_firewall_dry_run(monkeypatch, capsys):
     assert "address=192.168.50.2" in out
     assert "localport=7575" in out
     assert "localport=37020" in out
-    assert "localport=9443" in out
-    assert "localport=37021" in out
     assert "protocol=icmpv4:8,any" in out
     assert "remoteip=192.168.50.0/24,LocalSubnet" in out
 

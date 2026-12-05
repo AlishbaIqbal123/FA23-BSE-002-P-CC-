@@ -1,0 +1,1226 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LANShare Browser — Wi-Fi &amp; Direct LAN File Transfer</title>
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="stylesheet" href="/static/lanshare.css" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('lanshare_theme');
+        if (saved === 'dark' || saved === 'light') {
+          document.documentElement.setAttribute('data-theme', saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <!-- Browser Window Chrome -->
+  <header class="browser-chrome">
+    <!-- Tab Bar -->
+    <div class="browser-tabbar">
+      <div class="tab-strip-left">
+        <div class="win-brand">
+          <div class="win-dots"><i></i><i></i><i></i></div>
+          <span class="brand-badge">LANShare</span>
+          <select id="role-select" class="role-select" title="Switch Node Role" onchange="switchRole(this.value)">
+            <option value="both">Dual Mode (Send &amp; Receive)</option>
+            <option value="server">Server / Receiver</option>
+            <option value="client">Client / Sender</option>
+          </select>
+        </div>
+        <div class="b-tabs" role="tablist">
+          <button class="b-tab active" data-tab="send" onclick="navigateTo('send')">
+            <span class="tab-dot"></span><span>Send &amp; Discover</span>
+          </button>
+          <button class="b-tab" data-tab="recv" onclick="navigateTo('recv')">
+            <span class="tab-dot"></span><span>Receive Mode</span>
+          </button>
+          <button class="b-tab" data-tab="history" onclick="navigateTo('history')">
+            <span class="tab-dot"></span><span>Downloads &amp; History</span>
+          </button>
+          <button class="b-tab" data-tab="net" onclick="navigateTo('net')">
+            <span class="tab-dot"></span><span>Network &amp; LAN Setup</span>
+          </button>
+        </div>
+        <button class="tab-new-btn" title="New Quick Transfer (Send Tab)" onclick="quickNewTransfer()">+</button>
+      </div>
+
+      <div class="tab-strip-right">
+        <button id="theme-btn" class="theme-btn" onclick="toggleTheme()" title="Switch Light / Dark Mode">&#9790; Dark Mode</button>
+        <span id="rx-pill" class="pill warn">● Receiver Stopped</span>
+      </div>
+    </div>
+
+    <!-- Navigation & Omnibox Toolbar -->
+    <div class="browser-toolbar">
+      <div class="nav-controls">
+        <button id="nav-back" class="icon-btn" title="Back" onclick="navBack()" disabled>&#8592;</button>
+        <button id="nav-fwd" class="icon-btn" title="Forward" onclick="navFwd()" disabled>&#8594;</button>
+        <button class="icon-btn" title="Refresh Network &amp; Status" onclick="refreshAll()">&#8635;</button>
+      </div>
+
+      <div class="omnibox">
+        <span id="omni-mode-badge" class="omni-badge warn">● Checking...</span>
+        <input id="omni-url" class="omni-input" value="lanshare://lan/send" spellcheck="false"
+               title="Enter peer IP or lanshare:// address and press Enter"
+               onkeydown="if(event.key==='Enter') handleOmniboxSubmit()" />
+        <button class="omni-action" onclick="copyLocalIp()" title="Copy my active IP">Copy IP</button>
+        <button class="omni-action" onclick="testPeerConnection()" title="Test TCP connection to Receiver IP">Test Peer</button>
+      </div>
+
+      <div class="toolbar-right">
+        <button class="dl-btn" onclick="toggleFlyout('dl-flyout')" title="Active Transfers &amp; Downloads">
+          <span id="dl-mini-ring" class="dl-mini-ring" style="--p:0;"><span>&#8681;</span></span>
+          <span id="dl-mini-lbl">Transfers</span>
+        </button>
+        <button class="icon-btn" onclick="toggleFlyout('notif-flyout')" title="Notifications">
+          <span>&#128276;</span>
+          <span id="bell-badge" class="bell-badge">0</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Bookmarks / Quick-Mode & Discovered Peers Bar -->
+    <div class="bookmarks-bar">
+      <div class="bm-group">
+        <button id="bm-mode-lan" class="bm-pill" onclick="selectMode('lan')">
+          <span id="bm-dot-lan" class="bm-dot"></span>
+          <span>Through Direct LAN (Cable)</span>
+        </button>
+        <button id="bm-mode-wifi" class="bm-pill" onclick="selectMode('wifi')">
+          <span id="bm-dot-wifi" class="bm-dot"></span>
+          <span>Through Same Wi-Fi</span>
+        </button>
+        <span class="bm-sep"></span>
+        <span class="metric-sub" style="font-size:0.76rem;">Peers:</span>
+        <div id="bm-peers" class="bm-group">
+          <span class="metric-sub" style="font-size:0.76rem;">None scanned yet</span>
+        </div>
+      </div>
+      <div class="bm-group">
+        <button class="bm-pill" onclick="discoverPeers(true)">Scan Peers</button>
+        <button class="bm-pill" onclick="openSaveDir()">Open Save Folder</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Browser InfoBar (shows missing IP / disconnected LAN or Wi-Fi warnings) -->
+  <div id="net-infobar" class="infobar">
+    <div class="row" style="gap:10px;">
+      <strong id="infobar-title">Network Notice</strong>
+      <span id="infobar-msg"></span>
+    </div>
+    <div class="row" style="gap:8px;">
+      <button id="infobar-switch" class="btn secondary" style="display:none;padding:5px 11px;font-size:0.8rem;" onclick="switchSuggestedMode()"></button>
+      <button class="btn secondary" style="padding:5px 11px;font-size:0.8rem;" onclick="navigateTo('net')">Open LAN Setup</button>
+      <button class="btn secondary" style="padding:5px 11px;font-size:0.8rem;" onclick="refreshNetwork(true)">Re-check Network</button>
+    </div>
+  </div>
+
+  <!-- Toast Notification Stack -->
+  <div id="toast-stack" class="toast-stack"></div>
+
+  <!-- Downloads / Live Transfers Flyout -->
+  <div id="dl-flyout" class="flyout">
+    <div class="row" style="justify-content:space-between;">
+      <div class="card-title">Live Transfers &amp; Recent</div>
+      <button class="toast-close" onclick="toggleFlyout('dl-flyout', false)">&#10005;</button>
+    </div>
+    <div id="flyout-live" class="metric-sub">No active transfer right now.</div>
+    <div id="flyout-hist" style="display:flex;flex-direction:column;gap:8px;"></div>
+  </div>
+
+  <!-- Notification Center Flyout -->
+  <div id="notif-flyout" class="flyout">
+    <div class="row" style="justify-content:space-between;">
+      <div class="card-title">Notification Log</div>
+      <div class="row" style="gap:6px;">
+        <button class="omni-action" onclick="clearNotifs()">Clear</button>
+        <button class="toast-close" onclick="toggleFlyout('notif-flyout', false)">&#10005;</button>
+      </div>
+    </div>
+    <div id="notif-list" style="display:flex;flex-direction:column;gap:8px;">
+      <div class="metric-sub">No notifications yet.</div>
+    </div>
+  </div>
+
+  <!-- Main Browser Viewport -->
+  <main class="browser-viewport">
+    <!-- TAB 1: Send & Discover -->
+    <section id="view-send" class="view active">
+      <!-- 2-Option Connection Mode Selector -->
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <div class="card-title">1. Choose Connection Path (Same Wi-Fi or Direct LAN)</div>
+            <div id="role-title" class="metric-sub">Select whether to transfer through an Ethernet LAN cable or over the same Wi-Fi network.</div>
+          </div>
+          <button class="btn secondary" onclick="refreshNetwork(true)">Refresh Adapters</button>
+        </div>
+        <div class="mode-grid">
+          <div id="send-card-lan" class="mode-card" onclick="selectMode('lan')">
+            <div class="mode-card-head">
+              <div class="mode-name"><span>&#128268;</span> Through Direct LAN (Ethernet)</div>
+              <span id="send-lan-pill" class="pill warn">Checking...</span>
+            </div>
+            <div id="send-lan-ip" class="mode-ip">--</div>
+            <div id="send-lan-sub" class="metric-sub">Checking Ethernet adapter...</div>
+          </div>
+          <div id="send-card-wifi" class="mode-card" onclick="selectMode('wifi')">
+            <div class="mode-card-head">
+              <div class="mode-name"><span>&#128246;</span> Through Same Wi-Fi</div>
+              <span id="send-wifi-pill" class="pill warn">Checking...</span>
+            </div>
+            <div id="send-wifi-ip" class="mode-ip">--</div>
+            <div id="send-wifi-sub" class="metric-sub">Checking Wi-Fi adapter...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Discovered Peers -->
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <div class="card-title">2. Discovered Receivers (<span id="scan-mode-lbl">Direct LAN</span>)</div>
+            <div class="metric-sub">Auto-scans UDP :37021 on the active network path.</div>
+          </div>
+          <button class="btn secondary" onclick="discoverPeers(true)">Scan Network</button>
+        </div>
+        <div id="peer-list" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="metric-sub">Click "Scan Network" or enter the Receiver IP below.</div>
+        </div>
+      </div>
+
+      <!-- Target & File Picker -->
+      <div class="card">
+        <div class="card-title">3. Target Receiver &amp; Files to Send</div>
+        <div class="grid-2">
+          <label>Receiver IP
+            <input id="peer-ip" placeholder="e.g. 192.168.50.1 (LAN) or 192.168.1.x (Wi-Fi)" />
+          </label>
+          <label>TCP Port
+            <div class="row" style="gap:8px;">
+              <input id="peer-port" type="number" value="9443" style="flex:1;" />
+              <button class="btn secondary" onclick="testPeerConnection()">Test Connection</button>
+            </div>
+          </label>
+        </div>
+
+        <div id="dropzone" class="dropzone">
+          <div class="row" style="justify-content:space-between;">
+            <span class="metric-sub">Pick any file, video, or folder to send directly (SHA-256 verified per file).</span>
+            <div class="row" style="gap:8px;">
+              <button class="btn secondary" onclick="pickFile()">Browse File...</button>
+              <button class="btn secondary" onclick="pickFolder()">Browse Folder...</button>
+            </div>
+          </div>
+          <input id="src-path" style="width:100%;" placeholder="C:\path\to\file_or_folder" />
+        </div>
+
+        <div class="row" style="justify-content:space-between;">
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
+            <input id="zip-chk" type="checkbox" /> Compress Folder Stream (.zip before transfer)
+          </label>
+          <button id="send-btn" class="btn ok" onclick="startSend()">Start Transfer</button>
+        </div>
+      </div>
+
+      <!-- Client Synced Performance Monitor -->
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <div class="card-title">Live Sender Performance (Synced with Server)</div>
+            <div id="tx-msg" class="metric-sub">Ready to transfer.</div>
+          </div>
+          <span id="tx-sync-pill" class="pill">Idle</span>
+        </div>
+        <div class="steps">
+          <span class="step" id="tx-s-conn"><span class="dot"></span>Connect</span>
+          <span class="step" id="tx-s-xfer"><span class="dot"></span>Transfer</span>
+          <span class="step" id="tx-s-verify"><span class="dot"></span>Verify SHA-256</span>
+          <span class="step" id="tx-s-done"><span class="dot"></span>Complete</span>
+        </div>
+        <div class="ring-wrap">
+          <div class="ring" id="tx-ring" style="--p:0;"><div class="inner"><b id="tx-pct">0%</b><span>sent</span></div></div>
+          <div style="flex:1;min-width:250px;display:flex;flex-direction:column;gap:12px;">
+            <div class="progress-wrap"><div id="tx-bar" class="progress-fill"></div></div>
+            <div class="stat-tiles">
+              <div class="stat-tile"><span class="k">Transferred</span><span class="v accent" id="tx-t-bytes">0.00 / 0.00 MB</span></div>
+              <div class="stat-tile"><span class="k">Remaining</span><span class="v" id="tx-t-rem">0.00 MB</span></div>
+              <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="tx-t-speed">0.00 MB/s</span></div>
+              <div class="stat-tile"><span class="k">ETA</span><span class="v" id="tx-t-eta">--</span></div>
+              <div class="stat-tile"><span class="k">Files</span><span class="v" id="tx-t-files">0 / 0</span></div>
+            </div>
+          </div>
+        </div>
+        <canvas id="tx-chart" class="speed-chart"></canvas>
+      </div>
+    </section>
+
+    <!-- TAB 2: Receive Mode (Server) -->
+    <section id="view-recv" class="view">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <div class="card-title">Receiver Network Mode (Same Wi-Fi or Direct LAN)</div>
+            <div class="metric-sub">Share the IP below with the Sender PC for the connection method you are using.</div>
+          </div>
+          <button class="btn secondary" onclick="refreshNetwork(true)">Refresh Adapters</button>
+        </div>
+        <div class="mode-grid">
+          <div id="recv-card-lan" class="mode-card" onclick="selectMode('lan')">
+            <div class="mode-card-head">
+              <div class="mode-name"><span>&#128268;</span> Through Direct LAN (Ethernet)</div>
+              <span id="recv-lan-pill" class="pill warn">Checking...</span>
+            </div>
+            <div id="recv-lan-ip" class="mode-ip">--</div>
+            <div id="recv-lan-sub" class="metric-sub">Checking Ethernet adapter...</div>
+          </div>
+          <div id="recv-card-wifi" class="mode-card" onclick="selectMode('wifi')">
+            <div class="mode-card-head">
+              <div class="mode-name"><span>&#128246;</span> Through Same Wi-Fi</div>
+              <span id="recv-wifi-pill" class="pill warn">Checking...</span>
+            </div>
+            <div id="recv-wifi-ip" class="mode-ip">--</div>
+            <div id="recv-wifi-sub" class="metric-sub">Checking Wi-Fi adapter...</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Receiver Listener</div>
+          <div id="rx-ip" class="metric-val">--</div>
+          <div id="rx-ip-note" class="metric-sub">TCP :9443 | UDP Discovery :37021</div>
+          <div class="row">
+            <button id="rx-btn" class="btn ok" onclick="toggleReceiver()">Start Receiver</button>
+            <button class="btn secondary" onclick="copyLocalIp()">Copy IP</button>
+            <button class="btn secondary" onclick="openSaveDir()">Open Save Folder</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Save Destination Folder</div>
+          <div class="metric-sub">Incoming files and folders preserve their structure here.</div>
+          <div class="row">
+            <input id="save-dir" style="flex:1;" readonly />
+            <button class="btn secondary" onclick="pickSaveDir()">Change Folder...</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Server Synced Performance Monitor -->
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <div class="card-title">Live Receiver Performance (Synced with Client)</div>
+            <div id="rx-file" class="metric-sub">Waiting for incoming files...</div>
+          </div>
+          <span id="rx-sync-pill" class="pill">Idle</span>
+        </div>
+        <div class="steps">
+          <span class="step" id="rx-s-conn"><span class="dot"></span>Connect</span>
+          <span class="step" id="rx-s-xfer"><span class="dot"></span>Transfer</span>
+          <span class="step" id="rx-s-verify"><span class="dot"></span>Verify SHA-256</span>
+          <span class="step" id="rx-s-done"><span class="dot"></span>Complete</span>
+        </div>
+        <div class="ring-wrap">
+          <div class="ring" id="rx-ring" style="--p:0;"><div class="inner"><b id="rx-pct">0%</b><span>received</span></div></div>
+          <div style="flex:1;min-width:250px;display:flex;flex-direction:column;gap:12px;">
+            <div class="progress-wrap"><div id="rx-bar" class="progress-fill"></div></div>
+            <div class="stat-tiles">
+              <div class="stat-tile"><span class="k">Received</span><span class="v accent" id="rx-t-bytes">0.00 / 0.00 MB</span></div>
+              <div class="stat-tile"><span class="k">Remaining</span><span class="v" id="rx-t-rem">0.00 MB</span></div>
+              <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="rx-t-speed">0.00 MB/s</span></div>
+              <div class="stat-tile"><span class="k">ETA</span><span class="v" id="rx-t-eta">--</span></div>
+              <div class="stat-tile"><span class="k">Files</span><span class="v" id="rx-t-files">0 / 0</span></div>
+            </div>
+          </div>
+        </div>
+        <canvas id="rx-chart" class="speed-chart"></canvas>
+      </div>
+    </section>
+
+    <!-- TAB 3: Transfer History -->
+    <section id="view-history" class="view">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <div class="card-title">Downloads &amp; Transfer History</div>
+          <div class="row">
+            <input id="hist-filter" placeholder="Filter by item, peer, or mode..." oninput="renderHistory()" />
+            <button class="btn secondary" onclick="refresh()">Refresh</button>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Time</th><th>Direction</th><th>Mode</th><th>Peer</th><th>Item</th><th>Files</th><th>Size (MB)</th><th>Speed</th><th>Status</th></tr>
+          </thead>
+          <tbody id="hist-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 4: Network & LAN Setup -->
+    <section id="view-net" class="view">
+      <!-- One-Click LAN Setup Wizard -->
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <div class="card-title">Direct LAN &amp; Firewall Setup Wizard (Built-In — No .bat Files Needed)</div>
+            <div class="metric-sub">Configure static direct-cable IPs (192.168.50.1 / 192.168.50.2) and Windows Firewall rules for both Direct LAN &amp; Same Wi-Fi. Wi-Fi internet keeps working.</div>
+          </div>
+          <span id="ns-admin-pill" class="pill warn">UAC Prompts on Apply</span>
+        </div>
+        <div class="row">
+          <button class="btn ok" onclick="runNetSetup('wizard', 'server')">Setup This PC as Server (192.168.50.1 + Firewall)</button>
+          <button class="btn" onclick="runNetSetup('wizard', 'client')">Setup This PC as Client (192.168.50.2 + Firewall)</button>
+          <button class="btn secondary" onclick="runNetSetup('firewall', 'server')">Open Firewall Ports Only</button>
+          <button class="btn danger" onclick="runNetSetup('revert', 'client')">Undo / Revert to DHCP</button>
+        </div>
+        <div class="row" style="justify-content:space-between;">
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
+            <input id="ns-dry-chk" type="checkbox" /> Preview Commands Only (Dry Run — no system changes)
+          </label>
+          <span class="metric-sub">Accept the Windows Administrator UAC prompt when applying changes.</span>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Custom Static IP Config -->
+        <div class="card">
+          <div class="card-title">Custom Adapter IP Configuration</div>
+          <label>Network Adapter
+            <select id="ns-adapter">
+              <option value="">Auto-pick Physical Wired Ethernet</option>
+            </select>
+          </label>
+          <div class="grid-2">
+            <label>Static IPv4 Address
+              <input id="ns-ip" value="192.168.50.1" placeholder="192.168.50.1" />
+            </label>
+            <label>Subnet Prefix Length
+              <input id="ns-prefix" type="number" value="24" min="8" max="30" />
+            </label>
+          </div>
+          <div class="row">
+            <button class="btn" onclick="runCustomSet()">Apply Static IP</button>
+            <button class="btn secondary" onclick="runNetSetup('revert', 'client', true)">Revert Adapter to DHCP</button>
+          </div>
+        </div>
+
+        <!-- Peer Link Diagnostics -->
+        <div class="card">
+          <div class="card-title">Full Link Test (Subnet + Ping + TCP + Discovery)</div>
+          <div class="metric-sub">Verify reachability to the other PC over Direct LAN or Same Wi-Fi.</div>
+          <label>Peer IPv4 to Test
+            <input id="ns-peer" value="192.168.50.1" placeholder="192.168.50.1 or Wi-Fi IP" />
+          </label>
+          <div class="row">
+            <button class="btn secondary" onclick="runNetSetup('test', 'client')">Run Link Diagnostic Test</button>
+            <button class="btn secondary" onclick="runNetSetup('analyze', 'client')">Analyze All Adapters</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Setup Output Log -->
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <div class="card-title">Network Setup &amp; Diagnostic Log</div>
+          <button class="btn secondary" onclick="document.getElementById('netsetup-log').textContent='Ready.'">Clear Log</button>
+        </div>
+        <pre id="netsetup-log" class="logbox">Click any setup or diagnostic action above to view live output here.</pre>
+      </div>
+
+      <!-- Adapter Table -->
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <div class="card-title">Network Adapter &amp; Connectivity Inspector</div>
+            <div class="metric-sub">Live status of physical LAN, Wi-Fi, and virtual adapters on this PC.</div>
+          </div>
+          <button class="btn secondary" onclick="refreshNetwork(true)">Re-scan Adapters</button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Adapter</th><th>Type</th><th>Status</th><th>IPv4 / Prefix</th><th>Link Speed</th><th>Class</th></tr>
+          </thead>
+          <tbody id="net-adapters-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let currentTab = 'send';
+    let navStack = ['send'];
+    let navIndex = 0;
+    let selectedMode = 'wifi';
+    let modeReqSeq = 0;
+    let roleApplied = false;
+    let lastStatus = null;
+    let sendTimer = null;
+    let pollTimer = null;
+    let pollMs = 1000;
+    let lastTxDone = '';
+    let lastRxDone = '';
+    let lastAlertKey = '';
+    let notifications = [];
+    let unreadCount = 0;
+    let txSpeedHist = [];
+    let rxSpeedHist = [];
+
+    function applyTheme(theme) {
+      const t = theme === 'dark' ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+      try { localStorage.setItem('lanshare_theme', t); } catch (e) {}
+      const btn = document.getElementById('theme-btn');
+      if (btn) {
+        btn.innerHTML = t === 'light' ? '&#9790; Dark Mode' : '&#9728; Light Mode';
+      }
+    }
+
+    function initTheme() {
+      let t = 'light';
+      try {
+        const s = localStorage.getItem('lanshare_theme');
+        if (s === 'dark' || s === 'light') t = s;
+      } catch (e) {}
+      applyTheme(t);
+    }
+
+    function toggleTheme() {
+      const cur = document.documentElement.getAttribute('data-theme') || 'light';
+      applyTheme(cur === 'light' ? 'dark' : 'light');
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => (
+        {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]
+      ));
+    }
+
+    function notify(title, message, level = 'info', durationMs = 4800) {
+      const ts = new Date().toLocaleTimeString();
+      notifications.unshift({ title, message, level, ts });
+      notifications = notifications.slice(0, 40);
+      unreadCount += 1;
+      renderNotifCenter();
+
+      const stack = document.getElementById('toast-stack');
+      const el = document.createElement('div');
+      el.className = 'toast ' + level;
+      el.innerHTML = `
+        <div>
+          <div class="toast-title">${esc(title)}</div>
+          <div class="toast-msg">${esc(message)}</div>
+        </div>
+        <button class="toast-close" onclick="this.parentElement.remove()">&#10005;</button>`;
+      stack.prepend(el);
+      while (stack.children.length > 4) stack.lastElementChild.remove();
+      if (durationMs > 0) {
+        setTimeout(() => { if (el.parentElement) el.remove(); }, durationMs);
+      }
+    }
+
+    function renderNotifCenter() {
+      const badge = document.getElementById('bell-badge');
+      badge.textContent = unreadCount > 9 ? '9+' : String(unreadCount);
+      badge.classList.toggle('show', unreadCount > 0);
+      const list = document.getElementById('notif-list');
+      if (!notifications.length) {
+        list.innerHTML = '<div class="metric-sub">No notifications yet.</div>';
+        return;
+      }
+      list.innerHTML = notifications.map(n => `
+        <div class="toast ${n.level}" style="animation:none;">
+          <div>
+            <div class="toast-title">${esc(n.title)} <span class="metric-sub" style="font-weight:400;">(${esc(n.ts)})</span></div>
+            <div class="toast-msg">${esc(n.message)}</div>
+          </div>
+        </div>`).join('');
+    }
+
+    function clearNotifs() {
+      notifications = [];
+      unreadCount = 0;
+      renderNotifCenter();
+    }
+
+    function toggleFlyout(id, force) {
+      const others = ['dl-flyout', 'notif-flyout'].filter(x => x !== id);
+      others.forEach(x => document.getElementById(x).classList.remove('open'));
+      const el = document.getElementById(id);
+      const open = force !== undefined ? force : !el.classList.contains('open');
+      el.classList.toggle('open', open);
+      if (id === 'notif-flyout' && open) {
+        unreadCount = 0;
+        renderNotifCenter();
+      }
+    }
+
+    function showView(id, pushHistory = true) {
+      currentTab = id;
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.b-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
+      document.getElementById('view-' + id)?.classList.add('active');
+      if (pushHistory && navStack[navIndex] !== id) {
+        navStack = navStack.slice(0, navIndex + 1);
+        navStack.push(id);
+        navIndex = navStack.length - 1;
+      }
+      document.getElementById('nav-back').disabled = navIndex <= 0;
+      document.getElementById('nav-fwd').disabled = navIndex >= navStack.length - 1;
+      updateOmnibox();
+    }
+
+    function navigateTo(id) { showView(id, true); }
+    function navBack() { if (navIndex > 0) { navIndex -= 1; showView(navStack[navIndex], false); } }
+    function navFwd() { if (navIndex < navStack.length - 1) { navIndex += 1; showView(navStack[navIndex], false); } }
+
+    function quickNewTransfer() {
+      navigateTo('send');
+      document.getElementById('src-path').value = '';
+      document.getElementById('tx-msg').textContent = 'Ready for a new transfer.';
+      notify('New Transfer Tab', 'Select files or a folder and enter or scan a Receiver IP.', 'info', 2500);
+    }
+
+    function applyRole(role) {
+      const sel = document.getElementById('role-select');
+      if (sel && sel.value !== role) sel.value = role;
+      const titleEl = document.getElementById('role-title');
+      if (role === 'server') {
+        if (titleEl) titleEl.textContent = 'Server / Receiver Mode — Listening for Incoming Files & Videos over Wi-Fi or LAN';
+        if (!roleApplied) { showView('recv', false); navStack = ['recv']; navIndex = 0; }
+      } else if (role === 'client') {
+        if (titleEl) titleEl.textContent = 'Client / Sender Mode — Send Files, Videos & Folders over Same Wi-Fi or Direct LAN';
+        if (!roleApplied) { showView('send', false); navStack = ['send']; navIndex = 0; }
+      } else {
+        if (titleEl) titleEl.textContent = 'Select whether to transfer through an Ethernet LAN cable or over the same Wi-Fi network.';
+      }
+      roleApplied = true;
+    }
+
+    async function switchRole(role) {
+      const r = await fetch('/local/lanshare/role', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ role }),
+      });
+      if (r.ok) {
+        applyRole(role);
+        if (role === 'server') navigateTo('recv');
+        else if (role === 'client') navigateTo('send');
+        notify('Role Switched', `Node mode set to ${role.toUpperCase()}.`, 'info', 2500);
+        refresh();
+      }
+    }
+
+    async function runNetSetup(action, role = 'client', useSelectedAdapter = false, customIp = '', customPrefix = 24) {
+      const dryRun = document.getElementById('ns-dry-chk')?.checked || false;
+      const adapter = useSelectedAdapter ? (document.getElementById('ns-adapter')?.value || '') : '';
+      const peer = document.getElementById('ns-peer')?.value.trim() || '';
+      const logEl = document.getElementById('netsetup-log');
+      logEl.textContent = `Running ${action} (${role})${dryRun ? ' [DRY RUN]' : ''}... Waiting for Windows / UAC if prompted...`;
+      try {
+        const r = await fetch('/local/lanshare/netsetup', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            action,
+            role,
+            adapter,
+            ip: customIp,
+            prefix: Number(customPrefix) || 24,
+            peer,
+            dry_run: dryRun,
+          }),
+        });
+        const d = await r.json();
+        logEl.textContent = d.log || '(no output)';
+        if (d.network) {
+          renderNetworkState(d.network, d.selected_mode, d.network_alert);
+        }
+        if (d.cancelled) {
+          notify('UAC Cancelled', d.log, 'warn', 5500);
+        } else if (d.ok) {
+          notify('Network Setup Complete', `${action.toUpperCase()} finished successfully.`, 'ok', 4000);
+        } else {
+          notify('Network Setup Notice', d.log || 'Command returned non-zero status.', 'warn', 6000);
+        }
+        refresh();
+      } catch (e) {
+        logEl.textContent = `Request failed: ${e}`;
+        notify('Network Setup Error', String(e), 'err', 5000);
+      }
+    }
+
+    function runCustomSet() {
+      const ip = document.getElementById('ns-ip')?.value.trim() || '';
+      const prefix = Number(document.getElementById('ns-prefix')?.value) || 24;
+      if (!ip) {
+        notify('Missing IP Address', 'Enter a static IPv4 address (e.g. 192.168.50.1).', 'warn', 4000);
+        return;
+      }
+      runNetSetup('set', 'server', true, ip, prefix);
+    }
+
+    function updateOmnibox() {
+      const inp = document.getElementById('omni-url');
+      if (document.activeElement === inp) return;
+      const ip = (lastStatus && lastStatus.mode_ip) ? lastStatus.mode_ip : 'no-ip';
+      const port = (lastStatus && lastStatus.tcp_port) ? lastStatus.tcp_port : 9443;
+      inp.value = `lanshare://${selectedMode}/${ip}:${port}/${currentTab}`;
+    }
+
+    function handleOmniboxSubmit() {
+      const raw = document.getElementById('omni-url').value.trim();
+      const ipMatch = raw.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/);
+      if (raw.startsWith('lanshare://wifi')) selectMode('wifi');
+      else if (raw.startsWith('lanshare://lan')) selectMode('lan');
+      if (raw.endsWith('/recv')) navigateTo('recv');
+      else if (raw.endsWith('/history')) navigateTo('history');
+      else if (raw.endsWith('/net')) navigateTo('net');
+      else if (raw.endsWith('/send')) navigateTo('send');
+      if (ipMatch) {
+        document.getElementById('peer-ip').value = ipMatch[1];
+        navigateTo('send');
+        testPeerConnection();
+      }
+    }
+
+    async function selectMode(mode) {
+      selectedMode = mode;
+      modeReqSeq += 1;
+      const mySeq = modeReqSeq;
+      const r = await fetch('/local/lanshare/mode', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({mode}),
+      });
+      if (r.ok && mySeq === modeReqSeq) {
+        const d = await r.json();
+        if (lastStatus) {
+          lastStatus.selected_mode = mode;
+          lastStatus.network = d.network;
+          lastStatus.network_alert = d.network_alert;
+        }
+        renderNetworkState(d.network, mode, d.network_alert);
+        if (d.network_alert && d.network_alert.level !== 'ok') {
+          notify(d.network_alert.title, d.network_alert.message, d.network_alert.level, 5500);
+        }
+        discoverPeers(false);
+      }
+    }
+
+    function switchSuggestedMode() {
+      const act = lastStatus?.network_alert?.action_mode;
+      if (act === 'lan' || act === 'wifi') selectMode(act);
+    }
+
+    async function refreshNetwork(userTriggered = false) {
+      const r = await fetch('/local/lanshare/network/refresh', { method: 'POST' });
+      if (r.ok) {
+        const d = await r.json();
+        renderNetworkState(d.network, d.selected_mode, d.network_alert);
+        if (userTriggered) {
+          if (d.network_alert.level === 'ok') {
+            notify('Network Ready', `${d.selected_mode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'} IP ${d.network[d.selected_mode].ip} is active.`, 'ok', 3500);
+          } else {
+            notify(d.network_alert.title, d.network_alert.message, d.network_alert.level, 5500);
+          }
+        }
+      }
+      refresh();
+    }
+
+    function renderModeCard(prefix, info, active) {
+      const card = document.getElementById(`${prefix}-card-${info.mode}`);
+      const pill = document.getElementById(`${prefix}-${info.mode}-pill`);
+      const ipEl = document.getElementById(`${prefix}-${info.mode}-ip`);
+      const subEl = document.getElementById(`${prefix}-${info.mode}-sub`);
+      if (!card) return;
+      card.classList.toggle('active', active);
+      if (info.available) {
+        pill.className = 'pill ok';
+        pill.textContent = '● Connected';
+        ipEl.textContent = info.ip;
+        subEl.textContent = `${info.adapter || info.mode.toUpperCase()} (${info.speed || 'Link Up'})`;
+      } else if (info.link_local) {
+        pill.className = 'pill warn';
+        pill.textContent = '● Link-Local IP';
+        ipEl.textContent = info.ip || '169.254.x.x';
+        subEl.textContent = info.issue;
+      } else {
+        pill.className = 'pill err';
+        pill.textContent = info.link_up ? '● No IP' : '● Disconnected';
+        ipEl.textContent = 'Not Connected';
+        subEl.textContent = info.issue;
+      }
+    }
+
+    function renderNetworkState(net, mode, alert) {
+      if (!net) return;
+      selectedMode = mode || selectedMode;
+      ['send', 'recv'].forEach(p => {
+        renderModeCard(p, net.lan, selectedMode === 'lan');
+        renderModeCard(p, net.wifi, selectedMode === 'wifi');
+      });
+
+      document.getElementById('bm-mode-lan').classList.toggle('active', selectedMode === 'lan');
+      document.getElementById('bm-mode-wifi').classList.toggle('active', selectedMode === 'wifi');
+      document.getElementById('bm-dot-lan').className = 'bm-dot ' + (net.lan.available ? 'ok' : (net.lan.link_local ? 'warn' : 'err'));
+      document.getElementById('bm-dot-wifi').className = 'bm-dot ' + (net.wifi.available ? 'ok' : 'err');
+      document.getElementById('scan-mode-lbl').textContent = selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi';
+
+      const omniBadge = document.getElementById('omni-mode-badge');
+      const cur = net[selectedMode];
+      if (cur && cur.available) {
+        omniBadge.className = 'omni-badge ok';
+        omniBadge.textContent = selectedMode === 'lan' ? `Direct LAN · ${cur.ip}` : `Same Wi-Fi · ${cur.ip}`;
+      } else {
+        omniBadge.className = 'omni-badge ' + (alert?.level || 'err');
+        omniBadge.textContent = selectedMode === 'lan' ? 'LAN Disconnected' : 'Wi-Fi Disconnected';
+      }
+
+      const bar = document.getElementById('net-infobar');
+      const swBtn = document.getElementById('infobar-switch');
+      if (alert && (alert.level === 'warn' || alert.level === 'err')) {
+        bar.className = 'infobar show ' + alert.level;
+        document.getElementById('infobar-title').textContent = alert.title + ':';
+        document.getElementById('infobar-msg').textContent = alert.message;
+        if (alert.action_mode) {
+          swBtn.style.display = 'inline-block';
+          swBtn.textContent = alert.action_mode === 'wifi' ? 'Switch to Same Wi-Fi' : 'Switch to Direct LAN';
+        } else {
+          swBtn.style.display = 'none';
+        }
+        const aKey = `${selectedMode}:${alert.title}:${alert.message}`;
+        if (lastAlertKey && lastAlertKey !== aKey) {
+          notify(alert.title, alert.message, alert.level, 5500);
+        }
+        lastAlertKey = aKey;
+      } else {
+        bar.className = 'infobar';
+        lastAlertKey = 'ok';
+      }
+
+      const tb = document.getElementById('net-adapters-body');
+      const sel = document.getElementById('ns-adapter');
+      if (sel && net.adapters) {
+        const prev = sel.value;
+        const opts = ['<option value="">Auto-pick Physical Wired Ethernet</option>'].concat(
+          net.adapters.filter(a => !a.virtual).map(a =>
+            `<option value="${esc(a.name)}">${esc(a.name)} (${esc(a.kind.toUpperCase())} · ${esc(a.status)})</option>`
+          )
+        );
+        sel.innerHTML = opts.join('');
+        if (prev) sel.value = prev;
+      }
+      if (tb && net.adapters) {
+        tb.innerHTML = net.adapters.map(a => `
+          <tr>
+            <td><strong>${esc(a.name)}</strong><div class="metric-sub">${esc(a.description)}</div></td>
+            <td>${esc(a.kind.toUpperCase())}</td>
+            <td><span class="pill ${a.status.toLowerCase()==='up'?'ok':'err'}">${esc(a.status)}</span></td>
+            <td style="font-family:Consolas,monospace;">${esc((a.ipv4 || []).map((ip, i) => ip + '/' + (a.prefix?.[i] ?? 24)).join(', ') || 'None')}</td>
+            <td>${esc(a.speed || '--')}</td>
+            <td>${a.virtual ? '<span class="pill warn">Virtual</span>' : '<span class="pill ok">Physical</span>'}</td>
+          </tr>`).join('');
+      }
+      updateOmnibox();
+    }
+
+    async function discoverPeers(userTriggered = false) {
+      const box = document.getElementById('peer-list');
+      box.innerHTML = `<div class="metric-sub">Scanning ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'} (UDP 37021)...</div>`;
+      try {
+        const r = await fetch(`/local/lanshare/discover?mode=${encodeURIComponent(selectedMode)}`);
+        const d = await r.json();
+        const items = d.peers || [];
+        if (d.warning && userTriggered) {
+          notify('Network Warning', d.warning, 'warn', 5000);
+        }
+        const bm = document.getElementById('bm-peers');
+        if (!items.length) {
+          box.innerHTML = `<div class="metric-sub">No ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'} receivers answered. Start Receiver Mode on the other PC or enter its IP manually.</div>`;
+          bm.innerHTML = '<span class="metric-sub" style="font-size:0.76rem;">No peers found</span>';
+          if (userTriggered && !d.warning) {
+            notify('No Peers Found', `No Receiver PC responded on ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}. Make sure Receiver Mode is started on the other PC.`, 'warn', 4500);
+          }
+          return;
+        }
+        box.innerHTML = items.map(p => `
+          <div class="srv-item" onclick='selectPeer(${JSON.stringify(p)})'>
+            <div>
+              <strong>${esc(p.hostname)}</strong> — <span style="font-family:Consolas,monospace;">${esc(p.ip)}:${p.port}</span>
+              <span class="pill sync" style="margin-left:8px;">${p.transport === 'wifi' ? 'Same Wi-Fi' : 'Direct LAN'}</span>
+            </div>
+            <span class="pill ok">Ready to Receive</span>
+          </div>`).join('');
+        bm.innerHTML = items.map(p => `
+          <button class="bm-pill" onclick='selectPeer(${JSON.stringify(p)})'>
+            <span class="bm-dot ok"></span><span>${esc(p.hostname)} (${esc(p.ip)})</span>
+          </button>`).join('');
+        if (!document.getElementById('peer-ip').value.trim()) {
+          selectPeer(items[0], false);
+        }
+        if (userTriggered) {
+          notify('Peers Discovered', `Found ${items.length} receiver(s) via ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}.`, 'ok', 3000);
+        }
+      } catch (e) {
+        box.innerHTML = '<div class="metric-sub">Discovery failed. Check local service.</div>';
+      }
+    }
+
+    function selectPeer(p, showToast = true) {
+      document.getElementById('peer-ip').value = p.ip;
+      document.getElementById('peer-port').value = p.port;
+      navigateTo('send');
+      if (showToast) {
+        notify('Receiver Selected', `Target set to ${p.hostname} (${p.ip}:${p.port})`, 'info', 2500);
+      }
+    }
+
+    async function testPeerConnection() {
+      const ip = document.getElementById('peer-ip').value.trim();
+      const port = Number(document.getElementById('peer-port').value) || 9443;
+      const r = await fetch('/local/lanshare/test-peer', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ target_ip: ip, port, mode: selectedMode }),
+      });
+      const d = await r.json();
+      notify(d.ok ? 'Peer Reachable' : 'Connection Check Failed', d.message, d.level || (d.ok ? 'ok' : 'err'), 5000);
+    }
+
+    function copyLocalIp() {
+      const ip = lastStatus?.mode_ip || lastStatus?.ip;
+      if (!ip || lastStatus?.ip_missing) {
+        notify('No IP to Copy', lastStatus?.network_alert?.message || 'Selected network interface has no active IP.', 'warn', 4500);
+        return;
+      }
+      navigator.clipboard?.writeText(ip);
+      notify('IP Copied', `Copied ${ip} to clipboard.`, 'ok', 2500);
+    }
+
+    async function pickFile() {
+      const r = await fetch('/local/lanshare/pick-file', { method: 'POST' });
+      const d = await r.json();
+      if (d.path) document.getElementById('src-path').value = d.path;
+    }
+
+    async function pickFolder() {
+      const r = await fetch('/local/lanshare/pick-folder', { method: 'POST' });
+      const d = await r.json();
+      if (d.path) document.getElementById('src-path').value = d.path;
+    }
+
+    async function pickSaveDir() {
+      const r = await fetch('/local/lanshare/pick-folder', { method: 'POST' });
+      const d = await r.json();
+      if (d.path) {
+        await fetch('/local/lanshare/save-dir', {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({path: d.path}),
+        });
+        notify('Save Folder Updated', d.path, 'ok', 3000);
+        refresh();
+      }
+    }
+
+    async function openSaveDir() {
+      try {
+        const r = await fetch('/local/lanshare/open-save', { method: 'POST' });
+        const d = await r.json();
+        if (r.ok && d.ok) {
+          notify('Save Folder Opened', d.path || 'Opened received files folder.', 'ok', 3000);
+        } else {
+          notify('Open Folder Failed', d.detail || 'Could not open save folder.', 'err', 4500);
+        }
+      } catch (e) {
+        notify('Open Folder Error', String(e), 'err', 4500);
+      }
+    }
+
+    async function toggleReceiver() {
+      const r = await fetch('/local/lanshare/receiver/toggle', { method: 'POST' });
+      if (!r.ok) {
+        const d = await r.json();
+        notify('Receiver Error', d.detail || 'Could not toggle receiver.', 'err', 5000);
+      }
+      refresh();
+    }
+
+    async function startSend() {
+      const target_ip = document.getElementById('peer-ip').value.trim();
+      const port = Number(document.getElementById('peer-port').value) || 9443;
+      const path = document.getElementById('src-path').value.trim();
+      const compress = document.getElementById('zip-chk').checked;
+
+      if (!target_ip) {
+        notify('Missing Receiver IP', 'Please scan for a Receiver PC or enter a valid IPv4 address.', 'err', 5000);
+        document.getElementById('peer-ip').focus();
+        return;
+      }
+      if (!path) {
+        notify('No File or Folder Selected', 'Please choose a file or folder to transfer.', 'warn', 4500);
+        return;
+      }
+
+      document.getElementById('tx-msg').textContent = 'Connecting to receiver...';
+      const r = await fetch('/local/lanshare/send', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ target_ip, port, path, compress, mode: selectedMode }),
+      });
+      if (!r.ok) {
+        const err = await r.json();
+        const msg = err.detail || 'Transfer could not start.';
+        document.getElementById('tx-msg').textContent = msg;
+        notify('Transfer Blocked', msg, 'err', 6000);
+        return;
+      }
+      txSpeedHist = [];
+      lastTxDone = '';
+      setPollInterval(250);
+      refresh();
+    }
+
+    function setPollInterval(ms) {
+      if (pollMs === ms && pollTimer) return;
+      pollMs = ms;
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(refresh, pollMs);
+    }
+
+    function drawSpeedChart(canvasId, series, color) {
+      const canvas = document.getElementById(canvasId);
+      if (!canvas || canvas.offsetParent === null) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      if (!w || !h) return;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      ctx.strokeStyle = isDark ? 'rgba(43,58,85,0.45)' : 'rgba(148,163,184,0.35)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i <= 3; i++) {
+        const y = (h / 4) * i;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+      if (series.length < 2) {
+        ctx.fillStyle = isDark ? '#64748b' : '#475569';
+        ctx.font = '11px Segoe UI, sans-serif';
+        ctx.fillText('Throughput waveform activates during transfer', 12, h / 2 + 4);
+        return;
+      }
+      const maxV = Math.max(1, ...series) * 1.15;
+      ctx.beginPath();
+      series.forEach((v, i) => {
+        const x = (i / Math.max(1, series.length - 1)) * w;
+        const y = h - 8 - (v / maxV) * (h - 18);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+      grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+
+    function renderSyncMonitor(prefix, prog, isActive, isRx, histArr) {
+      const bytesDone = isRx ? (prog.received_bytes || 0) : (prog.sent_bytes || 0);
+      const totalBytes = prog.total_bytes || 0;
+      const remBytes = prog.remaining_bytes !== undefined ? prog.remaining_bytes : Math.max(0, totalBytes - bytesDone);
+      const pct = prog.percent !== undefined ? Number(prog.percent) : (totalBytes > 0 ? (bytesDone / totalBytes) * 100 : 0);
+      const stage = (prog.stage || (isActive ? 'transferring' : 'idle')).toLowerCase();
+      const mbps = Number(prog.mbps || 0);
+
+      document.getElementById(`${prefix}-ring`).style.setProperty('--p', Math.max(0, Math.min(100, pct)));
+      document.getElementById(`${prefix}-pct`).textContent = `${pct.toFixed(1)}%`;
+      document.getElementById(`${prefix}-bar`).style.width = `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`;
+      document.getElementById(`${prefix}-t-bytes`).textContent = `${(bytesDone / 1048576).toFixed(2)} / ${(totalBytes / 1048576).toFixed(2)} MB`;
+      document.getElementById(`${prefix}-t-rem`).textContent = `${(remBytes / 1048576).toFixed(2)} MB`;
+      document.getElementById(`${prefix}-t-speed`).textContent = `${mbps.toFixed(2)} MB/s (${(mbps * 8).toFixed(0)} Mb/s)`;
+      document.getElementById(`${prefix}-t-eta`).textContent = isActive && prog.eta_s !== undefined ? `${prog.eta_s}s` : (stage === 'complete' ? 'Done' : '--');
+      document.getElementById(`${prefix}-t-files`).textContent = `${prog.files_done || 0} / ${prog.total_files || 0}`;
+
+      const syncPill = document.getElementById(`${prefix}-sync-pill`);
+      if (isActive) {
+        syncPill.className = 'pill ' + (prog.synced ? 'sync' : 'warn');
+        syncPill.textContent = prog.synced ? '⟳ Synced Live' : '⟳ Connecting...';
+      } else if (stage === 'complete') {
+        syncPill.className = 'pill ok';
+        syncPill.textContent = '✓ Complete (100%)';
+      } else if (stage === 'error') {
+        syncPill.className = 'pill err';
+        syncPill.textContent = '✕ Error';
+      } else {
+        syncPill.className = 'pill';
+        syncPill.textContent = 'Idle';
+      }
+
+      const setStep = (s, cls) => { document.getElementById(`${prefix}-s-${s}`).className = 'step ' + cls; };
+      if (stage === 'idle') {
+        ['conn', 'xfer', 'verify', 'done'].forEach(s => setStep(s, ''));
+      } else if (stage === 'connecting' || stage === 'packaging') {
+        setStep('conn', 'active'); setStep('xfer', ''); setStep('verify', ''); setStep('done', '');
+      } else if (stage === 'transferring') {
+        setStep('conn', 'done'); setStep('xfer', 'active'); setStep('verify', ''); setStep('done', '');
+      } else if (stage === 'verifying' || stage === 'extracting') {
+        setStep('conn', 'done'); setStep('xfer', 'done'); setStep('verify', 'active'); setStep('done', '');
+      } else if (stage === 'complete') {
+        ['conn', 'xfer', 'verify', 'done'].forEach(s => setStep(s, 'done'));
+      } else if (stage === 'error') {
+        setStep('conn', 'done'); setStep('xfer', ''); setStep('verify', ''); setStep('done', '');
+      }
+
+      if (isActive) {
+        histArr.push(mbps);
+        if (histArr.length > 60) histArr.shift();
+      }
+      drawSpeedChart(`${prefix}-chart`, histArr, isRx ? '#10b981' : '#38bdf8');
+    }
+
+    function renderHistory() {
+      const q = (document.getElementById('hist-filter').value || '').trim().toLowerCase();
+      const rows = (lastStatus?.history || []).filter(h =>
+        !q || `${h.item} ${h.peer} ${h.mode || ''} ${h.direction} ${h.status}`.toLowerCase().includes(q)
+      );
+      document.getElementById('hist-body').innerHTML = rows.length ? rows.map(h => `
+        <tr>
+          <td>${esc(h.ts)}</td>
+          <td>${esc(h.direction)}</td>
+          <td><span class="pill sync">${esc((h.mode || 'lan').toUpperCase())}</span></td>
+          <td style="font-family:Consolas,monospace;">${esc(h.peer)}</td>
+          <td>${esc(h.item)}</td>
+          <td>${h.files}</td>
+          <td>${(h.bytes / 1048576).toFixed(2)}</td>
+          <td>${h.mbps} MB/s</td>
+          <td><span class="pill ${h.status === 'OK' ? 'ok' : 'err'}">${esc(h.status)}</span></td>
+        </tr>`).join('') : '<tr><td colspan="9" class="metric-sub">No transfers recorded yet.</td></tr>';
+    }
+
+    async function refreshAll() {
+      await refreshNetwork(false);
+      await discoverPeers(false);
+    }
+
+    async function refresh() {
+      const reqSeq = modeReqSeq;
+      try {
+        const r = await fetch('/local/lanshare/status');
+        const d = await r.json();
+        lastStatus = d;
+        if (d.role) applyRole(d.role);
+        const adminPill = document.getElementById('ns-admin-pill');
+        if (adminPill) {
+          adminPill.className = 'pill ' + (d.is_admin ? 'ok' : 'warn');
+          adminPill.textContent = d.is_admin ? '● Administrator Active' : '● Prompts UAC on Apply';
+        }
+        if (reqSeq === modeReqSeq && d.selected_mode) {
+          selectedMode = d.selected_mode;
+        }
+        renderNetworkState(d.network, selectedMode, d.network_alert);
+
+        document.getElementById('rx-ip').textContent = d.ip_missing ? 'No Active IP' : d.ip;
+        document.getElementById('rx-ip-note').textContent = d.ip_missing
+          ? (d.network_alert?.message || 'Selected network is not connected')
+          : `TCP :${d.tcp_port} | UDP Discovery :${d.udp_port} (${d.selected_mode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'})`;
+        document.getElementById('save-dir').value = d.save_dir;
+
+        const pill = document.getElementById('rx-pill');
+        const btn = document.getElementById('rx-btn');
+        if (d.receiver_running) {
+          pill.className = 'pill ok'; pill.textContent = `● Receiver Listening :${d.tcp_port}`;
+          btn.className = 'btn danger'; btn.textContent = 'Stop Receiver';
+        } else {
+          pill.className = 'pill warn'; pill.textContent = '● Receiver Stopped';
+          btn.className = 'btn ok'; btn.textContent = 'Start Receiver';
+        }
+
+        const rxp = d.rx_progress || {};
+        const txp = d.tx_progress || {};
+        const anyActive = Boolean(rxp.active || txp.active);
+        setPollInterval(anyActive ? 250 : 1000);
+
+        if (rxp.active) {
+          document.getElementById('rx-file').textContent = `Receiving: ${rxp.file} — ${Number(rxp.percent || 0).toFixed(1)}% (${rxp.stage})`;
+        } else if (rxp.done_msg) {
+          document.getElementById('rx-file').textContent = rxp.done_msg;
+          if (rxp.done_msg !== lastRxDone) {
+            lastRxDone = rxp.done_msg;
+            notify(rxp.ok ? 'Transfer Received' : 'Receive Error', rxp.done_msg, rxp.ok ? 'ok' : 'err', 5000);
+          }
+        } else {
+          document.getElementById('rx-file').textContent = d.receiver_running ? 'Waiting for incoming files...' : 'Receiver is stopped.';
+        }
+        renderSyncMonitor('rx', rxp, Boolean(rxp.active), true, rxSpeedHist);
+
+        if (txp.active) {
+          document.getElementById('tx-msg').textContent =
+            `${(txp.stage || 'transferring').toUpperCase()}: ${txp.file} — ${Number(txp.percent || 0).toFixed(1)}% @ ${txp.mbps} MB/s`;
+        } else if (txp.done_msg) {
+          document.getElementById('tx-msg').textContent = txp.done_msg;
+          if (txp.done_msg !== lastTxDone) {
+            lastTxDone = txp.done_msg;
+            notify(txp.ok ? 'Transfer Complete' : 'Transfer Failed', txp.done_msg, txp.ok ? 'ok' : 'err', 6000);
+          }
+        }
+        renderSyncMonitor('tx', txp, Boolean(txp.active), false, txSpeedHist);
+
+        // Downloads toolbar button & flyout sync
+        const activeProg = txp.active ? txp : (rxp.active ? rxp : null);
+        const dlPct = activeProg ? Number(activeProg.percent || 0) : 0;
+        document.getElementById('dl-mini-ring').style.setProperty('--p', dlPct);
+        document.getElementById('dl-mini-lbl').textContent = activeProg ? `${dlPct.toFixed(0)}%` : 'Transfers';
+        document.getElementById('flyout-live').innerHTML = activeProg
+          ? `<strong>${txp.active ? 'Sending' : 'Receiving'}:</strong> ${esc(activeProg.file)} — ${dlPct.toFixed(1)}% @ ${activeProg.mbps} MB/s`
+          : 'No active transfer right now.';
+        document.getElementById('flyout-hist').innerHTML = (d.history || []).slice(0, 5).map(h => `
+          <div class="stat-tile">
+            <div class="row" style="justify-content:space-between;">
+              <strong>${esc(h.item)}</strong>
+              <span class="pill ${h.status === 'OK' ? 'ok' : 'err'}">${esc(h.direction)}</span>
+            </div>
+            <div class="metric-sub">${(h.bytes / 1048576).toFixed(2)} MB @ ${h.mbps} MB/s · ${esc(h.peer)}</div>
+          </div>`).join('');
+
+        renderHistory();
+      } catch (e) {}
+    }
+
+    const dz = document.getElementById('dropzone');
+    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+    dz.addEventListener('drop', e => {
+      e.preventDefault();
+      dz.classList.remove('dragover');
+      notify('Use Browse File / Folder', 'Browser security hides full local disk paths on drag-and-drop. Use Browse File or Browse Folder to select the full path.', 'info', 4500);
+    });
+
+    (async () => {
+      initTheme();
+      await refresh();
+      await discoverPeers(false);
+      setPollInterval(1000);
+    })();
+  </script>
+</body>
+</html>

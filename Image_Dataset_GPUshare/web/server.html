@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GPUshare Server — GPU Processor</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="/static/netviz.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">GPUshare</span>
+      <span>Server Node (GPU Processor)</span>
+    </div>
+    <div class="row">
+      <span id="status-pill" class="pill warn">● Starting...</span>
+      <button id="toggle-srv-btn" class="btn danger" onclick="toggleServer()">Stop Server</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="sidebar">
+      <button class="nav-btn active" onclick="showView('dash', this)">1. Dashboard</button>
+      <button class="nav-btn" onclick="showView('queue', this)">2. Job Queue</button>
+      <button class="nav-btn" onclick="showView('monitor', this)">3. Live Monitor</button>
+      <button class="nav-btn" onclick="showView('artifacts', this)">4. Artifacts</button>
+    </nav>
+
+    <main class="content">
+      <!-- 1. Dashboard -->
+      <section id="view-dash" class="view active">
+        <div class="grid-4">
+          <div class="card">
+            <div class="card-title">LAN Address</div>
+            <div id="lan-ip" class="metric-val">--</div>
+            <div id="api-port" class="metric-sub">HTTPS :7575 | UDP :37020</div>
+          </div>
+          <div class="card">
+            <div class="card-title">6-Digit Pairing Code</div>
+            <div id="pair-code" class="metric-val" style="color:var(--accent);">------</div>
+            <button class="btn secondary" onclick="copyCode()">Copy Code</button>
+          </div>
+          <div class="card">
+            <div class="card-title">GPU Utilization</div>
+            <div id="gpu-util" class="metric-val">0%</div>
+            <div class="progress-wrap"><div id="gpu-util-bar" class="progress-fill"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-title">VRAM Usage</div>
+            <div id="vram-val" class="metric-val">0 MB</div>
+            <div class="progress-wrap"><div id="vram-bar" class="progress-fill"></div></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">Incoming Dataset Transfer (From Client)</div>
+            <div class="ring-wrap">
+              <div class="ring" id="rx-ring" style="--p:0"><div class="inner"><b id="rx-up-pct">0%</b><span>received</span></div></div>
+              <div style="flex:1;min-width:200px;display:flex;flex-direction:column;gap:12px;">
+                <div class="progress-wrap"><div id="rx-up-bar" class="progress-fill shimmer"></div></div>
+                <div class="stat-tiles">
+                  <div class="stat-tile"><span class="k">Received</span><span class="v accent" id="rx-t-recv">0.0 MB</span></div>
+                  <div class="stat-tile"><span class="k">Remaining</span><span class="v" id="rx-t-rem">0.0 MB</span></div>
+                  <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="rx-t-speed">0 MB/s</span></div>
+                  <div class="stat-tile"><span class="k">Stage</span><span class="v" id="rx-t-stage">idle</span></div>
+                </div>
+              </div>
+            </div>
+            <div id="rx-up-sub" class="metric-sub">Idle — waiting for dataset upload</div>
+          </div>
+          <div class="card">
+            <div class="card-title">Active Server Training &amp; Job Queue</div>
+            <div id="srv-train-pct" class="metric-val">0%</div>
+            <div class="progress-wrap"><div id="srv-train-bar" class="progress-fill"></div></div>
+            <div id="srv-train-sub" class="metric-sub">Queued: 0 | Active: 0 | Completed: 0</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Compute Hardware & Identity</div>
+          <div id="hw-info" class="metric-sub">Probing hardware...</div>
+          <div id="spki-info" class="metric-sub" style="font-family:Consolas,monospace;"></div>
+        </div>
+
+        <div class="card" style="flex:1;">
+          <div class="card-title">Live Server Activity Log</div>
+          <pre id="srv-log" class="logbox">Initializing GPUshare Server...</pre>
+        </div>
+      </section>
+
+      <!-- 2. Queue -->
+      <section id="view-queue" class="view">
+        <div class="card">
+          <div class="card-title">Job Queue (Single-GPU Lock)</div>
+          <table>
+            <thead>
+              <tr><th>Job ID</th><th>Name</th><th>Model</th><th>State</th><th>Client</th><th>Batch</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="queue-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 3. Monitor -->
+      <section id="view-monitor" class="view">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <div>
+              <div class="card-title">CNN Training Pipeline (Server Execution)</div>
+              <div id="mon-summary" class="metric-sub">No training job yet.</div>
+            </div>
+            <div id="mon-pct-badge" class="metric-val" style="color:var(--accent);">0%</div>
+          </div>
+          <div class="row" id="cnn-stages">
+            <span id="st-prep" class="pill">1. Decode &amp; Resize</span>
+            <span id="st-train" class="pill">2. CNN Forward / Backprop</span>
+            <span id="st-val" class="pill">3. Validation &amp; Metrics</span>
+            <span id="st-idx" class="pill">4. Embedding Index &amp; Save</span>
+          </div>
+          <div class="progress-wrap"><div id="mon-bar" class="progress-fill"></div></div>
+          <div id="mon-perf" class="metric-sub">Images Trained: 0 / 0 | Speed: 0 img/s | Loss: -- | Val Acc: -- | ETA: --</div>
+          <div class="card-title" style="margin-top:6px;">Neural Network Activity (live from training)</div>
+          <canvas id="srv-net" class="netcanvas"></canvas>
+          <div class="metric-sub">Input &rarr; 12 feature groups (brightness = activation) &rarr; class neurons (size = probability). Line thickness = learned weight strength; moving dots = data flow.</div>
+          <div class="grid-2">
+            <div>
+              <div class="metric-sub">Training &amp; Validation Loss</div>
+              <svg id="srv-loss-chart" class="chart" viewBox="0 0 460 200"></svg>
+            </div>
+            <div>
+              <div class="metric-sub">Validation Accuracy / Alignment (%)</div>
+              <svg id="srv-acc-chart" class="chart" viewBox="0 0 460 200"></svg>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr><th>Epoch</th><th>Train Loss</th><th>Val Loss</th><th>Val Acc</th><th>Speed (img/s)</th><th>Time (s)</th></tr>
+            </thead>
+            <tbody id="mon-epochs-body"></tbody>
+          </table>
+          <pre id="mon-log" class="logbox"></pre>
+        </div>
+      </section>
+
+      <!-- 4. Artifacts -->
+      <section id="view-artifacts" class="view">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <div class="card-title">Completed Jobs & Stored Models</div>
+            <button class="btn secondary" onclick="openDataFolder()">Open Server Data Folder</button>
+          </div>
+          <table>
+            <thead>
+              <tr><th>Job ID</th><th>Name</th><th>Dataset</th><th>State</th></tr>
+            </thead>
+            <tbody id="art-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    let lastCode = "";
+
+    function showView(id, btn) {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('view-' + id).classList.add('active');
+      btn.classList.add('active');
+    }
+
+    function copyCode() {
+      if (lastCode) navigator.clipboard?.writeText(lastCode);
+    }
+
+    async function toggleServer() {
+      await fetch('/local/toggle', { method: 'POST' });
+      refresh();
+    }
+
+    async function jobAction(jid, act) {
+      await fetch(`/local/jobs/${jid}/${act}`, { method: 'POST' });
+      refresh();
+    }
+
+    async function openDataFolder() {
+      await fetch('/local/open-data', { method: 'POST' });
+    }
+
+    function drawChart(svgId, seriesList, fixedMax) {
+      const svg = document.getElementById(svgId);
+      if (!svg) return;
+      const w = 460, h = 200, pad = 34;
+      const allVals = seriesList.flatMap(s => s.vals);
+      if (!allVals.length) { svg.innerHTML = '<text x="180" y="105" fill="#64748b" font-size="13">Waiting for epoch data...</text>'; return; }
+      const maxV = fixedMax || Math.max(0.05, ...allVals) * 1.1;
+      let html = '';
+      for (let g = 0; g <= 4; g++) {
+        const y = pad + (g / 4) * (h - 2 * pad);
+        const lbl = ((1 - g / 4) * maxV).toFixed(2);
+        html += `<line x1="${pad}" y1="${y}" x2="${w - 14}" y2="${y}" stroke="#1e293b" stroke-width="1"/>`;
+        html += `<text x="4" y="${y + 4}" fill="#64748b" font-size="10">${lbl}</text>`;
+      }
+      for (const s of seriesList) {
+        const pts = s.vals.map((v, i) => {
+          const x = pad + (i / Math.max(1, s.vals.length - 1)) * (w - pad - 18);
+          const y = h - pad - Math.min(1, Math.max(0, v / maxV)) * (h - 2 * pad);
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(' ');
+        if (s.vals.length === 1) {
+          const [cx, cy] = pts.split(',');
+          html += `<circle cx="${cx}" cy="${cy}" r="5" fill="${s.color}"/>`;
+        } else {
+          html += `<polyline fill="none" stroke="${s.color}" stroke-width="2.8" points="${pts}" />`;
+          s.vals.forEach((v, i) => {
+            const x = pad + (i / Math.max(1, s.vals.length - 1)) * (w - pad - 18);
+            const y = h - pad - Math.min(1, Math.max(0, v / maxV)) * (h - 2 * pad);
+            html += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5" fill="${s.color}"/>`;
+          });
+        }
+      }
+      svg.innerHTML = html;
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch('/local/status');
+        const d = await res.json();
+        lastCode = d.pairing_code;
+        document.getElementById('lan-ip').textContent = d.ip;
+        document.getElementById('api-port').textContent = `HTTPS :${d.port} | UDP :${d.discovery_port}`;
+        document.getElementById('pair-code').textContent = d.pairing_code;
+        document.getElementById('hw-info').textContent =
+          `Compute: ${d.gpu.gpu_name} | CUDA: ${d.gpu.cuda} | VRAM: ${d.gpu.vram_total_mb} MB | Temp: ${d.stats.temp_c}°C`;
+        document.getElementById('spki-info').textContent = `TLS SPKI: ${d.spki}`;
+
+        const pill = document.getElementById('status-pill');
+        const btn = document.getElementById('toggle-srv-btn');
+        if (d.running) {
+          pill.className = 'pill ok'; pill.textContent = `● LISTENING :${d.port}`;
+          btn.className = 'btn danger'; btn.textContent = 'Stop Server';
+        } else {
+          pill.className = 'pill warn'; pill.textContent = '● STOPPED';
+          btn.className = 'btn ok'; btn.textContent = 'Start Server';
+        }
+
+        document.getElementById('gpu-util').textContent = `${d.stats.gpu_util_pct}%`;
+        document.getElementById('gpu-util-bar').style.width = `${d.stats.gpu_util_pct}%`;
+        const totV = Math.max(1, d.stats.vram_total_mb);
+        document.getElementById('vram-val').textContent = `${d.stats.vram_used_mb} / ${d.stats.vram_total_mb} MB`;
+        document.getElementById('vram-bar').style.width = `${Math.min(100, (d.stats.vram_used_mb / totV) * 100)}%`;
+
+        document.getElementById('srv-log').textContent = (d.logs || []).join('\n');
+
+        const us = d.upload_state || {};
+        const uPct = us.percent || 0;
+        document.getElementById('rx-up-pct').textContent = `${uPct}%`;
+        document.getElementById('rx-up-bar').style.width = `${uPct}%`;
+        document.getElementById('rx-ring').style.setProperty('--p', uPct);
+        document.getElementById('rx-t-recv').textContent = `${((us.received_bytes || 0) / 1048576).toFixed(2)} MB`;
+        document.getElementById('rx-t-rem').textContent = `${((us.remaining_bytes || 0) / 1048576).toFixed(2)} MB`;
+        document.getElementById('rx-t-speed').textContent = `${us.mbps || 0} MB/s`;
+        document.getElementById('rx-t-stage').textContent = us.stage || 'idle';
+        if (us.total_bytes > 0) {
+          const recMB = (us.received_bytes / 1048576).toFixed(2);
+          const totMB = (us.total_bytes / 1048576).toFixed(2);
+          const remMB = (us.remaining_bytes / 1048576).toFixed(2);
+          document.getElementById('rx-up-sub').textContent =
+            `${us.name} (${us.stage}) — Received: ${recMB}/${totMB} MB | Remaining: ${remMB} MB | ${us.mbps} MB/s`;
+        } else {
+          document.getElementById('rx-up-sub').textContent = 'Idle — waiting for dataset upload';
+        }
+
+        const tel = d.active_telemetry;
+        if (d.active_job && tel) {
+          const tPct = tel.percent || 0;
+          document.getElementById('srv-train-pct').textContent = `${tPct}%`;
+          document.getElementById('srv-train-bar').style.width = `${tPct}%`;
+          document.getElementById('srv-train-sub').textContent =
+            `${d.active_job.job_id} (${d.active_job.model}) | Epoch ${tel.epoch}/${tel.epochs} | ` +
+            `Trained: ${tel.images_trained}/${tel.total_images} imgs | ${tel.throughput_img_s} img/s | ETA: ${tel.eta_s}s | ` +
+            `Queued: ${d.queue_count}`;
+        } else {
+          document.getElementById('srv-train-pct').textContent = d.active_count ? 'Running...' : '0%';
+          document.getElementById('srv-train-bar').style.width = '0%';
+          document.getElementById('srv-train-sub').textContent =
+            `Queued: ${d.queue_count || 0} | Active: ${d.active_count || 0} | Completed: ${d.completed_count || 0}`;
+        }
+
+        const qb = document.getElementById('queue-body');
+        qb.innerHTML = d.jobs.map(j => `
+          <tr>
+            <td>${j.job_id}</td><td>${j.job_name}</td><td>${j.model}</td>
+            <td><span class="pill ${j.state==='completed'?'ok':j.state==='failed'?'err':'warn'}">${j.state}</span></td>
+            <td>${j.submitted_by}</td><td>${j.resolved_batch_size}</td>
+            <td class="row">
+              <button class="btn secondary" onclick="jobAction('${j.job_id}','pause')">Pause</button>
+              <button class="btn secondary" onclick="jobAction('${j.job_id}','resume')">Resume</button>
+              <button class="btn danger" onclick="jobAction('${j.job_id}','cancel')">Cancel</button>
+            </td>
+          </tr>`).join('');
+
+        const ab = document.getElementById('art-body');
+        const doneJobs = d.jobs.filter(j => j.state === 'completed');
+        ab.innerHTML = doneJobs.length ? doneJobs.map(j => `
+          <tr><td>${j.job_id}</td><td>${j.job_name}</td><td>${j.dataset_id}</td><td><span class="pill ok">${j.state}</span></td></tr>
+        `).join('') : '<tr><td colspan="4" class="metric-sub">No completed jobs yet. Models, PDF reports and charts appear here when training finishes.</td></tr>';
+
+        if (d.active_job) {
+          const tel2 = d.active_telemetry || {};
+          const st = d.active_job.state;
+          const mPct = st === 'completed' ? 100 : (tel2.percent || 0);
+          document.getElementById('mon-bar').style.width = `${mPct}%`;
+          document.getElementById('mon-pct-badge').textContent = `${mPct}%`;
+          document.getElementById('mon-summary').textContent =
+            `Job ${d.active_job.job_id} (${d.active_job.model}) — State: ${st.toUpperCase()} — Epoch ${tel2.epoch || d.active_epochs.length}/${d.active_job.epochs_total}`;
+          document.getElementById('mon-perf').textContent =
+            `Images Trained: ${tel2.images_trained || 0} / ${tel2.total_images || 0} | ` +
+            `Speed: ${tel2.throughput_img_s || 0} img/s | Loss: ${tel2.loss ?? '--'} | ` +
+            `Val Acc: ${tel2.val_acc ?? '--'} | ETA: ${st === 'completed' ? 0 : (tel2.eta_s ?? '--')}s`;
+
+          document.getElementById('st-prep').className = 'pill ok';
+          document.getElementById('st-train').className = st === 'training' ? 'pill warn' : (st === 'completed' || st === 'testing' || st === 'packaging' ? 'pill ok' : 'pill');
+          document.getElementById('st-val').className = (st === 'testing' || st === 'packaging') ? 'pill warn' : (st === 'completed' ? 'pill ok' : 'pill');
+          document.getElementById('st-idx').className = st === 'packaging' ? 'pill warn' : (st === 'completed' ? 'pill ok' : 'pill');
+
+          drawChart('srv-loss-chart', [
+            { vals: d.active_epochs.map(e => e.train_loss), color: '#38bdf8' },
+            { vals: d.active_epochs.map(e => e.val_loss), color: '#f59e0b' },
+          ], null);
+          drawChart('srv-acc-chart', [
+            { vals: d.active_epochs.map(e => e.val_acc), color: '#10b981' },
+          ], 1.05);
+
+          document.getElementById('mon-epochs-body').innerHTML = d.active_epochs.map(e => `
+            <tr><td>${e.epoch}</td><td>${e.train_loss.toFixed(4)}</td><td>${e.val_loss.toFixed(4)}</td>
+            <td>${(e.val_acc * 100).toFixed(1)}%</td><td>${e.throughput.toFixed(1)}</td><td>${e.secs.toFixed(3)}</td></tr>
+          `).join('');
+          NetViz.update(document.getElementById('srv-net'), Object.assign({}, tel2, { state: st }));
+          document.getElementById('mon-log').textContent = d.active_log || '';
+        }
+        const ffEl = document.getElementById('srv-cmp-ff');
+        if (ffEl) {
+          ffEl.textContent = `Engine: ${d.ffmpeg_available ? 'FFmpeg H.264 + ZIP' : 'ZIP Deflate / LZMA (FFmpeg not installed)'} | Tasks: ${(d.compress_tasks || []).length}`;
+        }
+        const cb = document.getElementById('srv-cmp-body');
+        if (cb) {
+          const fmtB = b => b < 1024 ? b + ' B' : (b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(2) + ' MB');
+          cb.innerHTML = (d.compress_tasks || []).slice().reverse().map(t => `
+            <tr>
+              <td>${t.task_id}</td>
+              <td>${t.filename}</td>
+              <td>${t.method}</td>
+              <td>${fmtB(t.original_bytes)}</td>
+              <td>${fmtB(t.compressed_bytes)}</td>
+              <td style="color:var(--ok);font-weight:700;">${t.reduction_pct}%</td>
+            </tr>`).join('');
+        }
+      } catch (e) {}
+    }
+
+    setInterval(refresh, 1000);
+    refresh();
+  </script>
+
+  <!-- Discreet corner trigger for Remote Compression Monitor -->
+  <button class="corner-trigger" title="Compression Monitor" onclick="toggleSrvCompressModal(true)">&#9881;</button>
+  <div id="srv-cmp-modal" class="modal-backdrop" onclick="if(event.target===this) toggleSrvCompressModal(false)">
+    <div class="modal-card">
+      <div class="row" style="justify-content:space-between;">
+        <div class="card-title" style="font-size:0.95rem;">Server Compression &amp; Offload Monitor</div>
+        <button class="btn secondary" onclick="toggleSrvCompressModal(false)">Close</button>
+      </div>
+      <div id="srv-cmp-ff" class="metric-sub">Engine: checking...</div>
+      <div class="row">
+        <button class="btn secondary" onclick="fetch('/local/open-compress', {method:'POST'})">Open Compressed Storage Folder</button>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Task</th><th>File</th><th>Method</th><th>Original</th><th>Compressed</th><th>Saved</th></tr>
+        </thead>
+        <tbody id="srv-cmp-body"></tbody>
+      </table>
+    </div>
+  </div>
+  <script>
+    function toggleSrvCompressModal(open) {
+      document.getElementById('srv-cmp-modal').classList.toggle('open', open);
+    }
+  </script>
+</body>
+</html>

@@ -3,10 +3,9 @@ r"""Build shareable Windows executables into gpushare/dist/GPUshare/.
     python tools/build_exe.py
 
 Produces:
-  GPUshare-NetSetup.exe   (asks for Administrator; run on BOTH machines)
-  GPUshare-Server.exe     (GPU machine)
-  GPUshare-Client.exe     (laptop)
-  README.txt + .bat launchers (double-click friendly: window stays open)
+  GPUshare-Server.exe     (GPU / Compute Node)
+  GPUshare-Client.exe     (Dataset Owner Laptop)
+  README.txt
 """
 
 from __future__ import annotations
@@ -24,7 +23,6 @@ WORK = ROOT / "build"
 APPS = [
     ("GPUshare-Server", "server/web_app.py", False, False, []),
     ("GPUshare-Client", "client/web_app.py", False, False, ["matplotlib"]),
-    ("GPUshare-LANShare", "lanshare/web_app.py", False, False, ["matplotlib"]),
 ]
 EXCLUDES = ["tkinter", "scipy", "pandas", "PySide6", "PyQt6", "PyQt5", "IPython", "pygame"]
 UVICORN_HIDDEN = [
@@ -46,12 +44,10 @@ def build(name: str, script: str, admin: bool, console: bool, extra_excludes: li
            "--specpath", str(WORK), "--paths", str(ROOT)]
     for m in EXCLUDES + extra_excludes:
         cmd += ["--exclude-module", m]
-    if name in ("GPUshare-Server", "GPUshare-Client", "GPUshare-LANShare"):
+    if name in ("GPUshare-Server", "GPUshare-Client"):
         cmd += ["--add-data", f"{ROOT / 'web'};web"]
         for h in UVICORN_HIDDEN:
             cmd += ["--hidden-import", h]
-    if name == "GPUshare-LANShare":
-        cmd += ["--hidden-import", "tools.netsetup"]
     if admin:
         cmd.append("--uac-admin")
     cmd.append(str(ROOT / script))
@@ -59,21 +55,16 @@ def build(name: str, script: str, admin: bool, console: bool, extra_excludes: li
     subprocess.run(cmd, check=True, cwd=ROOT)
 
 
-README = """GPUshare - Portable Windows Build (All-in-One Browser UI Executables, No .bat Files Needed)
+README = """GPUshare - Portable Windows Build (Distributed Image Dataset Training & Matching)
 
 Copy this whole folder to BOTH computers (no Python needed on either machine).
 
-1. Direct File / Folder Transfer & Network LAN Setup (All-in-One Browser App):
-   Double-click  GPUshare-LANShare.exe  on BOTH computers.
-   - Use the top role selector in the browser UI to switch between Dual Mode, Server (Receiver), or Client (Sender).
-   - Open the "Network & LAN Setup" tab inside the browser UI to configure direct Ethernet LAN IPs
-     (192.168.50.1 / 192.168.50.2), open Windows Firewall rules, test the link, or revert to DHCP
-     (Windows will prompt for Administrator UAC automatically when applying changes).
-   - Switch seamlessly between "Through Direct LAN (Ethernet)" and "Through Same Wi-Fi".
-
+1. Connect both computers via a direct Ethernet cable or the same Wi-Fi network.
 2. GPU CNN Training & Image Matching:
-   - GPU PC : double-click  GPUshare-Server.exe  (opens Server Dashboard, shows 6-digit Pairing Code)
-   - Laptop : double-click  GPUshare-Client.exe  (auto-discovers Server, pairs, trains & matches images)
+   - GPU PC : double-click  GPUshare-Server.exe  (opens Server Dashboard on :8444, shows 6-digit Pairing Code)
+   - Laptop : double-click  GPUshare-Client.exe  (opens Client Studio on :8445: auto-discovers Server, pairs,
+                                                  uploads images/, trains CNN, downloads PDF report & model,
+                                                  matches query images, and supports corner compression offload)
 
 Note: Windows SmartScreen may warn about an unsigned exe -> More info -> Run anyway.
 """
@@ -81,7 +72,7 @@ Note: Windows SmartScreen may warn about an unsigned exe -> More info -> Run any
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", help="Build only a single named target (e.g. GPUshare-LANShare)")
+    ap.add_argument("--only", help="Build only a single named target (e.g. GPUshare-Server)")
     args = ap.parse_args()
 
     if args.only:

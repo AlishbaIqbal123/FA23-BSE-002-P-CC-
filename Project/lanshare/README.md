@@ -1,0 +1,106 @@
+# LANShare — Browser-Style LAN & Wi-Fi File/Folder Transfer With Built-In Network Setup
+
+**LANShare** (`lanshare/`) is a completely standalone, offline peer-to-peer file, video, and folder transfer application packaged into a single Windows executable (`LANShare.exe`) with zero `.bat` files and zero internet requirements.
+
+```text
+  CLIENT / SENDER PC                                   SERVER / RECEIVER PC
+  +-------------------------------------+              +-------------------------------------+
+  | Browser-Style UI (127.0.0.1:8446)   |  TCP :9443   | Browser-Style UI (127.0.0.1:8446)   |
+  | • Dual Mode / Client / Server Role  | ===========> | • Dual Mode / Server / Client Role  |
+  | • Direct LAN (Cable) or Same Wi-Fi  |  256 KiB     | • Listener on 0.0.0.0:9443          |
+  | • Omnibox + InfoBar + Toasts        | <=========== | • FT_PROGRESS Live Sync ACKs         |
+  | • Built-In UAC Network LAN Setup    |  UDP :37021  | • SHA-256 Verify + Unzip Stream     |
+  +-------------------------------------+              +-------------------------------------+
+```
+
+---
+
+## Live Demo, Synced Progress Comparison & Screenshots
+
+### Top / Bottom Synchronized Transfer Demo (Client Upside vs. Server Downside)
+Both recordings are synchronized frame-for-frame to demonstrate real-time **`FT_PROGRESS` client ↔ server progress lockstep** (`1.92–1.99 MB/s` over Wi-Fi, identical percentage & ETA ticks, simultaneous `100.0% Complete` notifications, and **Open Save Folder** verification):
+
+- **LinkedIn Combined Top/Bottom Video:** [`LANShare_LinkedIn_Top_Bottom_Comparison.mp4`](Screenshot%20and%20recording/LANShare_LinkedIn_Top_Bottom_Comparison.mp4) (`1600×1920`, H.264, Top = Sender PC in Light Mode, Bottom = Receiver PC in Dark Mode)
+- **Raw Sender Recording (Light Mode):** [`sender.mp4`](Screenshot%20and%20recording/sender.mp4)
+- **Raw Receiver Recording (Dark Mode):** [`reciever.mp4`](Screenshot%20and%20recording/reciever.mp4)
+
+![LANShare Top-Bottom Synchronized Transfer Preview](Screenshot%20and%20recording/LANShare_Sync_Preview.gif)
+
+### Live Client ↔ Server Progress Sync (`Light Mode` vs. `Dark Mode`)
+
+| Sender / Client PC (Light Mode — `192.168.100.3`) | Receiver / Server PC (Dark Mode — `192.168.100.27`) |
+|---|---|
+| ![Sending Progress — Light Mode](Screenshot%20and%20recording/sending%20progress.png) | ![Receiving Progress — Dark Mode](Screenshot%20and%20recording/recieving%20progress.png) |
+| Live progress ring (`53.7%`), bytes transferred (`49.00 / 91.27 MB`), `1.37 MB/s`, ETA (`30s`), `Synced Live` badge, and live waveform. | Server-confirmed receive progress (`56.7%`, `51.75 / 91.27 MB`), matching `1.37 MB/s` throughput and destination (`F:\LANShare_Received`). |
+
+### Dual Network Mode Selector & SHA-256 Verified Multi-File Receive
+
+![Receiver Network Mode Cards and Completed Multi-File Transfer](Screenshot%20and%20recording/Screenshot%202026-12-05%20144153.png)
+
+*Two explicit connection paths (**Through Direct LAN (Ethernet)** vs. **Through Same Wi-Fi**), live adapter detection (`psutil`), peer discovery pills, and `100.0% Complete` SHA-256 verified folder transfer (`drawing`, 5 files).*
+
+---
+
+## Key Capabilities
+
+1. **Two Explicit Connection Paths (`Through Direct LAN` & `Through Same Wi-Fi`)**
+   - Inspects physical adapters in-process via `psutil` (`shared/netinfo.py`), strictly filtering virtual/pseudo-adapters (`VMware`, `Hyper-V`, `Wi-Fi Direct`, `Bluetooth`, etc.) and separating wired Ethernet from Wi-Fi without PowerShell timeouts or mode flickering.
+   - UDP discovery (`:37021`) advertises both `lan_ip` and `wifi_ip` so peers connect on the exact selected interface.
+2. **Real-Time Client ↔ Server Performance & Percentage Sync (`FT_PROGRESS`)**
+   - Receiver streams `FT_PROGRESS` frames over the active TCP connection (at every integer percentage milestone, every 120 ms, and on `verifying`/`extracting`/`complete` transitions).
+   - Client updates its progress ring, percentage readout, `MB/s` speed, ETA, stage chips, and live `<canvas>` throughput waveform directly from server-confirmed bytes.
+3. **Missing-IP & Disconnected-Network Notifications**
+   - Top browser InfoBar alerts immediately when Ethernet is unplugged, Wi-Fi is disconnected, only a `169.254.x.x` link-local IP is present, or no active IP exists (with a one-click mode-switch button when the alternate interface is up).
+   - Validates IPv4 addresses, adapter readiness, and local paths before transfer, plus a **Test Peer** TCP reachability check and toast Notification Center.
+4. **Browser-Style Offline UI With Light & Dark Mode (`web/lanshare.html` + `web/lanshare.css`)**
+   - Chromium-inspired tab strip (`Send & Discover`, `Receive Mode`, `Downloads & History`, `Network & LAN Setup`, `+` quick-transfer), Back/Forward/Reload navigation, interactive `lanshare://` omnibox, downloads activity ring flyout, bookmarks/quick-peers bar, and a **Light Mode** default with an instant Dark/Light theme toggle.
+   - 100% offline assets with zero external URLs.
+5. **Single-EXE All-in-One Packaging & Built-In UAC Network Setup**
+   - `LANShare.exe` includes the role switcher (`Dual Mode`, `Server / Receiver`, `Client / Sender`) and the full **Network & LAN Setup** tab (`192.168.50.1` / `192.168.50.2` wizard, custom IP, firewall rules, link diagnostics, and DHCP revert) using self-elevation via Windows UAC (`--netsetup-exec`), removing all `.bat` launchers.
+
+---
+
+## Layout
+
+```text
+lanshare/
+  lanshare/                  protocol.py (binary TCP framing + UDP discovery), engine.py (Sender/Receiver + FT_PROGRESS),
+                             web_app.py (FastAPI local UI + UAC netsetup bridge)
+  shared/                    constants.py (ports 9443/37021, cable subnet), netinfo.py, web_launcher.py
+  web/                       Offline browser-style UI (lanshare.html, lanshare.css)
+  tools/                     netsetup.py (Ethernet/Wi-Fi IP & firewall setup), build_exe.py (single LANShare.exe bundler)
+  tests/                     5 automated tests (test_lanshare.py, test_netsetup.py)
+  docs/                      PRD, Architecture, Protocol, Network, and Testing specifications
+  Screenshot and recording/  Live screenshots, Top/Bottom LinkedIn comparison MP4, animated GIF, raw recordings
+```
+
+---
+
+## Quick Start
+
+### Option A: Single Portable Executable (`dist/LANShare/LANShare.exe`) — No Python Needed
+1. Copy `LANShare.exe` to both Windows PCs and double-click it (opens `http://127.0.0.1:8446`).
+2. If using a direct Ethernet cable without a router, open **Network & LAN Setup** in the browser UI and click **Setup This PC as Server (192.168.50.1 + Firewall)** on one PC and **Setup This PC as Client (192.168.50.2 + Firewall)** on the other (accept the Windows UAC prompt).
+3. Select **Through Direct LAN (Ethernet)** or **Through Same Wi-Fi**, switch role if desired, pick a file or folder, and click **Start Transfer**.
+
+### Option B: Run from Python Source
+```powershell
+cd lanshare
+pip install -r requirements.txt
+python lanshare/web_app.py                     # Dual mode UI on http://127.0.0.1:8446
+python -m pytest tests -v -p no:cacheprovider  # Run all 5 LANShare tests
+```
+
+---
+
+## Documentation Index
+
+| Document | Scope |
+|---|---|
+| [`DESKTOP_USER_GUIDE.md`](DESKTOP_USER_GUIDE.md) | Step-by-step user guide for `LANShare.exe`, Direct LAN vs. Same Wi-Fi, and Network Setup |
+| [`REPORT.md`](REPORT.md) | Engineering report covering framing, FT_PROGRESS sync, adapter classification, UAC setup, and verification |
+| [`docs/PRD.md`](docs/PRD.md) | Product requirements and acceptance criteria |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Module map, full-duplex TCP progress sync, and UAC self-elevation design |
+| [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | Binary TCP frames (`:9443`), UDP discovery (`:37021`), and local HTTP `/local/lanshare/*` API |
+| [`docs/NETWORK.md`](docs/NETWORK.md) | Direct Ethernet (`192.168.50.x`), Same Wi-Fi setup, Windows Firewall rules, and troubleshooting |
+| [`docs/TESTING.md`](docs/TESTING.md) | Automated `pytest` breakdown (**5 tests**) and isolated standalone `LANShare.exe` verification |

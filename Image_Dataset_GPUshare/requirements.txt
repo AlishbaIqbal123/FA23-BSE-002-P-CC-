@@ -1,0 +1,26 @@
+# Core (CPU client and GPU server)
+PySide6>=6.6
+fastapi>=0.110
+uvicorn>=0.29
+websockets>=12
+httpx>=0.27
+pydantic>=2.6
+cryptography>=42
+numpy>=1.26
+Pillow>=10
+matplotlib>=3.8
+pyqtgraph>=0.13
+
+# Server / training (install CUDA build of torch on the GPU machine:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121)
+opencv-python>=4.9
+nvidia-ml-py>=12
+torch
+torchvision
+
+# Optional
+# faiss-cpu      # exact search falls back to torch/numpy matmul if absent
+# zeroconf       # optional mDNS in addition to UDP discovery
+
+# Tests
+pytest>=8
