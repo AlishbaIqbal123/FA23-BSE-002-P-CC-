@@ -18,7 +18,11 @@ desktop.ini
 
 # Build & local runtime outputs
 build/
-dist/
+dist/*
+!dist/LANShare/
+dist/LANShare/*
+!dist/LANShare/LANShare.exe
+!dist/LANShare/README.txt
 *.spec
 LANShare_Received/
 lanshare_history.json

@@ -2,6 +2,11 @@
 
 **LANShare** (`LAN_Transfer_LANShare/`) is a completely standalone, offline peer-to-peer file, video, and folder transfer application packaged into a single Windows executable (`LANShare.exe`) with zero `.bat` files and zero internet requirements.
 
+> ### Direct Download — Portable Windows App (`LANShare.exe`, 32.7 MB, No Python Needed)
+> - **[1-Click Direct Download (`LANShare.exe` for Windows 10/11)](https://github.com/AlishbaIqbal123/FA23-BSE-002-P-CC-/releases/latest/download/LANShare.exe)**
+> - **[View Official Release (`v1.0.0`) & Release Notes](https://github.com/AlishbaIqbal123/FA23-BSE-002-P-CC-/releases/tag/v1.0.0)**
+> - Also tracked in the repository at [`LAN_Transfer_LANShare/dist/LANShare/LANShare.exe`](https://github.com/AlishbaIqbal123/FA23-BSE-002-P-CC-/blob/main/LAN_Transfer_LANShare/dist/LANShare/LANShare.exe) — download, double-click on both PCs, and start sharing immediately over Wi-Fi or Direct LAN.
+
 ```text
   CLIENT / SENDER PC                                   SERVER / RECEIVER PC
   +-------------------------------------+              +-------------------------------------+
