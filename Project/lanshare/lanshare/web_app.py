@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import ctypes.wintypes
+import hashlib
 import json
 import os
 import socket
@@ -22,8 +23,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -32,6 +33,17 @@ from lanshare.protocol import FT_PING, LANSHARE_TCP_PORT, LANSHARE_UDP_PORT, dis
 from shared.netinfo import network_modes_status, same_subnet, valid_ipv4
 from shared.web_launcher import open_app_window, web_dir
 from tools.netsetup import is_admin, run_netsetup_action
+
+
+def ui_asset_hash(wdir: Path | None = None) -> str:
+    """Return deterministic hash of bundled UI HTML/CSS to bust stale browser caches on upgrade."""
+    d = wdir or web_dir()
+    h = hashlib.sha256()
+    for name in ("lanshare.html", "lanshare.css"):
+        p = d / name
+        if p.exists():
+            h.update(p.read_bytes())
+    return h.hexdigest()[:10]
 
 
 class SendBody(BaseModel):
@@ -352,8 +364,17 @@ def create_lanshare_ui_app(
 
     app = FastAPI(title="LANShare UI")
     wdir = web_dir()
+    ui_version = ui_asset_hash(wdir)
     app.mount("/static", StaticFiles(directory=str(wdir)), name="static")
     app.state.rx = rx
+
+    @app.middleware("http")
+    async def _no_cache_headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        resp.headers["Pragma"] = "no-cache"
+        resp.headers["Expires"] = "0"
+        return resp
 
     def _make_favicon_png() -> bytes:
         w, h = 16, 16
@@ -367,7 +388,10 @@ def create_lanshare_ui_app(
 
     @app.get("/")
     def index():
-        return FileResponse(wdir / "lanshare.html")
+        html = (wdir / "lanshare.html").read_text(encoding="utf-8")
+        html = html.replace("/static/lanshare.css", f"/static/lanshare.css?v={ui_version}")
+        html = html.replace("/favicon.ico", f"/favicon.ico?v={ui_version}")
+        return HTMLResponse(content=html)
 
     @app.get("/favicon.ico")
     def favicon():
@@ -646,6 +670,7 @@ def create_lanshare_ui_app(
         display_ip = mode_ip or fallback_ip or "127.0.0.1"
         ip_missing = not net[mode]["available"]
         return {
+            "ui_version": ui_version,
             "role": role_state["role"],
             "is_admin": is_admin(),
             "ip": display_ip,
@@ -698,7 +723,8 @@ def main() -> int:
     ui_port = args.ui_port or (8447 if args.role == "client" else 8446)
     app = create_lanshare_ui_app(auto_start_rx=(args.role != "client"), role=args.role)
     if not args.no_browser:
-        threading.Timer(0.8, lambda: open_app_window(f"http://127.0.0.1:{ui_port}")).start()
+        v_tag = ui_asset_hash()
+        threading.Timer(0.8, lambda: open_app_window(f"http://127.0.0.1:{ui_port}/?v={v_tag}")).start()
     uvicorn.run(app, host="127.0.0.1", port=ui_port, log_level="warning", log_config=None)
     return 0
 

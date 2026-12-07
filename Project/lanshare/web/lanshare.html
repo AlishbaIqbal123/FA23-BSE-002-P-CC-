@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <title>LANShare Browser — Wi-Fi &amp; Direct LAN File Transfer</title>
   <link rel="icon" href="/favicon.ico" />
   <link rel="stylesheet" href="/static/lanshare.css" />
@@ -18,13 +21,12 @@
   </script>
 </head>
 <body>
-  <!-- Browser Window Chrome -->
+  <!-- Clean 2-Bar Browser Window Chrome -->
   <header class="browser-chrome">
-    <!-- Tab Bar -->
+    <!-- Bar 1: Tab Bar + Theme + Listener + Activity -->
     <div class="browser-tabbar">
       <div class="tab-strip-left">
         <div class="win-brand">
-          <div class="win-dots"><i></i><i></i><i></i></div>
           <span class="brand-badge">LANShare</span>
           <select id="role-select" class="role-select" title="Switch Node Role" onchange="switchRole(this.value)">
             <option value="both">Dual Mode (Send &amp; Receive)</option>
@@ -50,12 +52,20 @@
       </div>
 
       <div class="tab-strip-right">
-        <button id="theme-btn" class="theme-btn" onclick="toggleTheme()" title="Switch Light / Dark Mode">&#9790; Dark Mode</button>
         <span id="rx-pill" class="pill warn">● Receiver Stopped</span>
+        <button class="dl-btn" onclick="toggleFlyout('dl-flyout')" title="Active Transfers &amp; Downloads">
+          <span id="dl-mini-ring" class="dl-mini-ring" style="--p:0;"><span>&#8681;</span></span>
+          <span id="dl-mini-lbl">Transfers</span>
+        </button>
+        <button class="icon-btn" onclick="toggleFlyout('notif-flyout')" title="Notifications">
+          <span>&#128276;</span>
+          <span id="bell-badge" class="bell-badge">0</span>
+        </button>
+        <button id="theme-btn" class="theme-btn" onclick="toggleTheme()" title="Switch Light / Dark Mode">&#9790; Dark Mode</button>
       </div>
     </div>
 
-    <!-- Navigation & Omnibox Toolbar -->
+    <!-- Bar 2: Navigation, Omnibox, Quick Mode Switch & Save Folder -->
     <div class="browser-toolbar">
       <div class="nav-controls">
         <button id="nav-back" class="icon-btn" title="Back" onclick="navBack()" disabled>&#8592;</button>
@@ -65,45 +75,26 @@
 
       <div class="omnibox">
         <span id="omni-mode-badge" class="omni-badge warn">● Checking...</span>
-        <input id="omni-url" class="omni-input" value="lanshare://lan/send" spellcheck="false"
+        <input id="omni-url" class="omni-input" value="lanshare://wifi/send" spellcheck="false"
                title="Enter peer IP or lanshare:// address and press Enter"
                onkeydown="if(event.key==='Enter') handleOmniboxSubmit()" />
         <button class="omni-action" onclick="copyLocalIp()" title="Copy my active IP">Copy IP</button>
         <button class="omni-action" onclick="testPeerConnection()" title="Test TCP connection to Receiver IP">Test Peer</button>
       </div>
 
-      <div class="toolbar-right">
-        <button class="dl-btn" onclick="toggleFlyout('dl-flyout')" title="Active Transfers &amp; Downloads">
-          <span id="dl-mini-ring" class="dl-mini-ring" style="--p:0;"><span>&#8681;</span></span>
-          <span id="dl-mini-lbl">Transfers</span>
-        </button>
-        <button class="icon-btn" onclick="toggleFlyout('notif-flyout')" title="Notifications">
-          <span>&#128276;</span>
-          <span id="bell-badge" class="bell-badge">0</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Bookmarks / Quick-Mode & Discovered Peers Bar -->
-    <div class="bookmarks-bar">
-      <div class="bm-group">
+      <div class="mode-switch-group" title="Switch Transport Mode">
         <button id="bm-mode-lan" class="bm-pill" onclick="selectMode('lan')">
           <span id="bm-dot-lan" class="bm-dot"></span>
-          <span>Through Direct LAN (Cable)</span>
+          <span>Direct LAN</span>
         </button>
         <button id="bm-mode-wifi" class="bm-pill" onclick="selectMode('wifi')">
           <span id="bm-dot-wifi" class="bm-dot"></span>
-          <span>Through Same Wi-Fi</span>
+          <span>Same Wi-Fi</span>
         </button>
-        <span class="bm-sep"></span>
-        <span class="metric-sub" style="font-size:0.76rem;">Peers:</span>
-        <div id="bm-peers" class="bm-group">
-          <span class="metric-sub" style="font-size:0.76rem;">None scanned yet</span>
-        </div>
       </div>
-      <div class="bm-group">
-        <button class="bm-pill" onclick="discoverPeers(true)">Scan Peers</button>
-        <button class="bm-pill" onclick="openSaveDir()">Open Save Folder</button>
+
+      <div class="toolbar-actions">
+        <button class="btn secondary sm" onclick="openSaveDir()">Open Save Folder</button>
       </div>
     </div>
   </header>
@@ -115,9 +106,9 @@
       <span id="infobar-msg"></span>
     </div>
     <div class="row" style="gap:8px;">
-      <button id="infobar-switch" class="btn secondary" style="display:none;padding:5px 11px;font-size:0.8rem;" onclick="switchSuggestedMode()"></button>
-      <button class="btn secondary" style="padding:5px 11px;font-size:0.8rem;" onclick="navigateTo('net')">Open LAN Setup</button>
-      <button class="btn secondary" style="padding:5px 11px;font-size:0.8rem;" onclick="refreshNetwork(true)">Re-check Network</button>
+      <button id="infobar-switch" class="btn secondary sm" style="display:none;" onclick="switchSuggestedMode()"></button>
+      <button class="btn secondary sm" onclick="navigateTo('net')">Open LAN Setup</button>
+      <button class="btn secondary sm" onclick="refreshNetwork(true)">Re-check Network</button>
     </div>
   </div>
 
@@ -150,306 +141,323 @@
 
   <!-- Main Browser Viewport -->
   <main class="browser-viewport">
-    <!-- TAB 1: Send & Discover -->
+    <!-- TAB 1: Send & Discover (2-Column Workspace) -->
     <section id="view-send" class="view active">
-      <!-- 2-Option Connection Mode Selector -->
-      <div class="card">
-        <div class="row" style="justify-content:space-between;">
-          <div>
-            <div class="card-title">1. Choose Connection Path (Same Wi-Fi or Direct LAN)</div>
-            <div id="role-title" class="metric-sub">Select whether to transfer through an Ethernet LAN cable or over the same Wi-Fi network.</div>
-          </div>
-          <button class="btn secondary" onclick="refreshNetwork(true)">Refresh Adapters</button>
-        </div>
-        <div class="mode-grid">
-          <div id="send-card-lan" class="mode-card" onclick="selectMode('lan')">
-            <div class="mode-card-head">
-              <div class="mode-name"><span>&#128268;</span> Through Direct LAN (Ethernet)</div>
-              <span id="send-lan-pill" class="pill warn">Checking...</span>
+      <div class="workspace-2col">
+        <!-- Left Column: Network Path, Peers & File Selection -->
+        <div class="col-stack">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">1. Connection Path (Same Wi-Fi or Direct LAN)</div>
+                <div id="role-title" class="metric-sub">Choose Ethernet cable or Same Wi-Fi for this transfer.</div>
+              </div>
+              <button class="btn secondary sm" onclick="refreshNetwork(true)">Refresh Adapters</button>
             </div>
-            <div id="send-lan-ip" class="mode-ip">--</div>
-            <div id="send-lan-sub" class="metric-sub">Checking Ethernet adapter...</div>
-          </div>
-          <div id="send-card-wifi" class="mode-card" onclick="selectMode('wifi')">
-            <div class="mode-card-head">
-              <div class="mode-name"><span>&#128246;</span> Through Same Wi-Fi</div>
-              <span id="send-wifi-pill" class="pill warn">Checking...</span>
-            </div>
-            <div id="send-wifi-ip" class="mode-ip">--</div>
-            <div id="send-wifi-sub" class="metric-sub">Checking Wi-Fi adapter...</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Discovered Peers -->
-      <div class="card">
-        <div class="row" style="justify-content:space-between;">
-          <div>
-            <div class="card-title">2. Discovered Receivers (<span id="scan-mode-lbl">Direct LAN</span>)</div>
-            <div class="metric-sub">Auto-scans UDP :37021 on the active network path.</div>
-          </div>
-          <button class="btn secondary" onclick="discoverPeers(true)">Scan Network</button>
-        </div>
-        <div id="peer-list" style="display:flex;flex-direction:column;gap:8px;">
-          <div class="metric-sub">Click "Scan Network" or enter the Receiver IP below.</div>
-        </div>
-      </div>
-
-      <!-- Target & File Picker -->
-      <div class="card">
-        <div class="card-title">3. Target Receiver &amp; Files to Send</div>
-        <div class="grid-2">
-          <label>Receiver IP
-            <input id="peer-ip" placeholder="e.g. 192.168.50.1 (LAN) or 192.168.1.x (Wi-Fi)" />
-          </label>
-          <label>TCP Port
-            <div class="row" style="gap:8px;">
-              <input id="peer-port" type="number" value="9443" style="flex:1;" />
-              <button class="btn secondary" onclick="testPeerConnection()">Test Connection</button>
-            </div>
-          </label>
-        </div>
-
-        <div id="dropzone" class="dropzone">
-          <div class="row" style="justify-content:space-between;">
-            <span class="metric-sub">Pick any file, video, or folder to send directly (SHA-256 verified per file).</span>
-            <div class="row" style="gap:8px;">
-              <button class="btn secondary" onclick="pickFile()">Browse File...</button>
-              <button class="btn secondary" onclick="pickFolder()">Browse Folder...</button>
+            <div class="mode-grid">
+              <div id="send-card-lan" class="mode-card" onclick="selectMode('lan')">
+                <div class="mode-card-head">
+                  <div class="mode-name"><span>&#128268;</span> Through Direct LAN</div>
+                  <span id="send-lan-pill" class="pill warn">Checking...</span>
+                </div>
+                <div id="send-lan-ip" class="mode-ip">--</div>
+                <div id="send-lan-sub" class="metric-sub">Checking Ethernet adapter...</div>
+              </div>
+              <div id="send-card-wifi" class="mode-card" onclick="selectMode('wifi')">
+                <div class="mode-card-head">
+                  <div class="mode-name"><span>&#128246;</span> Through Same Wi-Fi</div>
+                  <span id="send-wifi-pill" class="pill warn">Checking...</span>
+                </div>
+                <div id="send-wifi-ip" class="mode-ip">--</div>
+                <div id="send-wifi-sub" class="metric-sub">Checking Wi-Fi adapter...</div>
+              </div>
             </div>
           </div>
-          <input id="src-path" style="width:100%;" placeholder="C:\path\to\file_or_folder" />
-        </div>
 
-        <div class="row" style="justify-content:space-between;">
-          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
-            <input id="zip-chk" type="checkbox" /> Compress Folder Stream (.zip before transfer)
-          </label>
-          <button id="send-btn" class="btn ok" onclick="startSend()">Start Transfer</button>
-        </div>
-      </div>
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">2. Receiver &amp; Files (<span id="scan-mode-lbl">Same Wi-Fi</span>)</div>
+                <div class="metric-sub">Scan UDP :37021 / TCP :9443 peers or enter a Receiver IP directly.</div>
+              </div>
+              <button class="btn secondary sm" onclick="discoverPeers(true)">Scan Peers</button>
+            </div>
 
-      <!-- Client Synced Performance Monitor -->
-      <div class="card">
-        <div class="row" style="justify-content:space-between;">
-          <div>
-            <div class="card-title">Live Sender Performance (Synced with Server)</div>
-            <div id="tx-msg" class="metric-sub">Ready to transfer.</div>
-          </div>
-          <span id="tx-sync-pill" class="pill">Idle</span>
-        </div>
-        <div class="steps">
-          <span class="step" id="tx-s-conn"><span class="dot"></span>Connect</span>
-          <span class="step" id="tx-s-xfer"><span class="dot"></span>Transfer</span>
-          <span class="step" id="tx-s-verify"><span class="dot"></span>Verify SHA-256</span>
-          <span class="step" id="tx-s-done"><span class="dot"></span>Complete</span>
-        </div>
-        <div class="ring-wrap">
-          <div class="ring" id="tx-ring" style="--p:0;"><div class="inner"><b id="tx-pct">0%</b><span>sent</span></div></div>
-          <div style="flex:1;min-width:250px;display:flex;flex-direction:column;gap:12px;">
-            <div class="progress-wrap"><div id="tx-bar" class="progress-fill"></div></div>
-            <div class="stat-tiles">
-              <div class="stat-tile"><span class="k">Transferred</span><span class="v accent" id="tx-t-bytes">0.00 / 0.00 MB</span></div>
-              <div class="stat-tile"><span class="k">Remaining</span><span class="v" id="tx-t-rem">0.00 MB</span></div>
-              <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="tx-t-speed">0.00 MB/s</span></div>
-              <div class="stat-tile"><span class="k">ETA</span><span class="v" id="tx-t-eta">--</span></div>
-              <div class="stat-tile"><span class="k">Files</span><span class="v" id="tx-t-files">0 / 0</span></div>
+            <div class="sub-section">
+              <div class="row" style="justify-content:space-between;">
+                <span class="metric-sub" style="font-size:0.78rem;font-weight:600;">Discovered Receivers</span>
+                <div id="bm-peers" class="row" style="gap:6px;">
+                  <span class="metric-sub" style="font-size:0.75rem;">None scanned yet</span>
+                </div>
+              </div>
+              <div id="peer-list" style="display:flex;flex-direction:column;gap:7px;">
+                <div class="metric-sub">Click "Scan Peers" or enter the Receiver IP below.</div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <label>Receiver IP
+                <input id="peer-ip" placeholder="192.168.100.x or 192.168.50.1" />
+              </label>
+              <label>TCP Port &amp; Reachability
+                <div class="row" style="gap:8px;flex-wrap:nowrap;">
+                  <input id="peer-port" type="number" value="9443" style="flex:1;" />
+                  <button class="btn secondary sm" onclick="testPeerConnection()">Test</button>
+                </div>
+              </label>
+            </div>
+
+            <div id="dropzone" class="dropzone">
+              <div class="row" style="justify-content:space-between;">
+                <span class="metric-sub">Select any file, video, or nested folder (SHA-256 verified):</span>
+                <div class="row" style="gap:8px;">
+                  <button class="btn secondary sm" onclick="pickFile()">Browse File...</button>
+                  <button class="btn secondary sm" onclick="pickFolder()">Browse Folder...</button>
+                </div>
+              </div>
+              <input id="src-path" placeholder="C:\path\to\file_or_folder" />
+            </div>
+
+            <div class="row" style="justify-content:space-between;">
+              <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
+                <input id="zip-chk" type="checkbox" /> Compress Folder Stream (.zip)
+              </label>
+              <button id="send-btn" class="btn ok lg" onclick="startSend()">Start Transfer</button>
             </div>
           </div>
         </div>
-        <canvas id="tx-chart" class="speed-chart"></canvas>
+
+        <!-- Right Column: Live Synced Sender Performance (Always Visible Above the Fold) -->
+        <div class="col-stack sticky-col">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Live Sender Performance (Synced with Server)</div>
+                <div id="tx-msg" class="metric-sub">Ready to transfer.</div>
+              </div>
+              <span id="tx-sync-pill" class="pill">Idle</span>
+            </div>
+            <div class="steps">
+              <span class="step" id="tx-s-conn"><span class="dot"></span>Connect</span>
+              <span class="step" id="tx-s-xfer"><span class="dot"></span>Transfer</span>
+              <span class="step" id="tx-s-verify"><span class="dot"></span>Verify SHA-256</span>
+              <span class="step" id="tx-s-done"><span class="dot"></span>Complete</span>
+            </div>
+            <div class="ring-wrap">
+              <div class="ring" id="tx-ring" style="--p:0;"><div class="inner"><b id="tx-pct">0.0%</b><span>sent</span></div></div>
+              <div style="flex:1;min-width:210px;display:flex;flex-direction:column;gap:10px;">
+                <div class="progress-wrap"><div id="tx-bar" class="progress-fill"></div></div>
+                <div class="stat-tiles">
+                  <div class="stat-tile"><span class="k">Transferred</span><span class="v accent" id="tx-t-bytes">0.00 / 0.00 MB</span></div>
+                  <div class="stat-tile"><span class="k">Remaining</span><span class="v" id="tx-t-rem">0.00 MB</span></div>
+                  <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="tx-t-speed">0.00 MB/s</span></div>
+                  <div class="stat-tile"><span class="k">ETA</span><span class="v" id="tx-t-eta">--</span></div>
+                  <div class="stat-tile"><span class="k">Files</span><span class="v" id="tx-t-files">0 / 0</span></div>
+                </div>
+              </div>
+            </div>
+            <canvas id="tx-chart" class="speed-chart"></canvas>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- TAB 2: Receive Mode (Server) -->
+    <!-- TAB 2: Receive Mode (2-Column Workspace) -->
     <section id="view-recv" class="view">
-      <div class="card">
-        <div class="row" style="justify-content:space-between;">
-          <div>
-            <div class="card-title">Receiver Network Mode (Same Wi-Fi or Direct LAN)</div>
-            <div class="metric-sub">Share the IP below with the Sender PC for the connection method you are using.</div>
-          </div>
-          <button class="btn secondary" onclick="refreshNetwork(true)">Refresh Adapters</button>
-        </div>
-        <div class="mode-grid">
-          <div id="recv-card-lan" class="mode-card" onclick="selectMode('lan')">
-            <div class="mode-card-head">
-              <div class="mode-name"><span>&#128268;</span> Through Direct LAN (Ethernet)</div>
-              <span id="recv-lan-pill" class="pill warn">Checking...</span>
+      <div class="workspace-2col">
+        <!-- Left Column: Receiver Network Mode, Listener & Destination -->
+        <div class="col-stack">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">1. Receiver Network Mode</div>
+                <div class="metric-sub">Share your active IP below with the Sender PC.</div>
+              </div>
+              <button class="btn secondary sm" onclick="refreshNetwork(true)">Refresh Adapters</button>
             </div>
-            <div id="recv-lan-ip" class="mode-ip">--</div>
-            <div id="recv-lan-sub" class="metric-sub">Checking Ethernet adapter...</div>
-          </div>
-          <div id="recv-card-wifi" class="mode-card" onclick="selectMode('wifi')">
-            <div class="mode-card-head">
-              <div class="mode-name"><span>&#128246;</span> Through Same Wi-Fi</div>
-              <span id="recv-wifi-pill" class="pill warn">Checking...</span>
+            <div class="mode-grid">
+              <div id="recv-card-lan" class="mode-card" onclick="selectMode('lan')">
+                <div class="mode-card-head">
+                  <div class="mode-name"><span>&#128268;</span> Through Direct LAN</div>
+                  <span id="recv-lan-pill" class="pill warn">Checking...</span>
+                </div>
+                <div id="recv-lan-ip" class="mode-ip">--</div>
+                <div id="recv-lan-sub" class="metric-sub">Checking Ethernet adapter...</div>
+              </div>
+              <div id="recv-card-wifi" class="mode-card" onclick="selectMode('wifi')">
+                <div class="mode-card-head">
+                  <div class="mode-name"><span>&#128246;</span> Through Same Wi-Fi</div>
+                  <span id="recv-wifi-pill" class="pill warn">Checking...</span>
+                </div>
+                <div id="recv-wifi-ip" class="mode-ip">--</div>
+                <div id="recv-wifi-sub" class="metric-sub">Checking Wi-Fi adapter...</div>
+              </div>
             </div>
-            <div id="recv-wifi-ip" class="mode-ip">--</div>
-            <div id="recv-wifi-sub" class="metric-sub">Checking Wi-Fi adapter...</div>
           </div>
-        </div>
-      </div>
 
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-title">Receiver Listener</div>
-          <div id="rx-ip" class="metric-val">--</div>
-          <div id="rx-ip-note" class="metric-sub">TCP :9443 | UDP Discovery :37021</div>
-          <div class="row">
-            <button id="rx-btn" class="btn ok" onclick="toggleReceiver()">Start Receiver</button>
-            <button class="btn secondary" onclick="copyLocalIp()">Copy IP</button>
-            <button class="btn secondary" onclick="openSaveDir()">Open Save Folder</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">Save Destination Folder</div>
-          <div class="metric-sub">Incoming files and folders preserve their structure here.</div>
-          <div class="row">
-            <input id="save-dir" style="flex:1;" readonly />
-            <button class="btn secondary" onclick="pickSaveDir()">Change Folder...</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Server Synced Performance Monitor -->
-      <div class="card">
-        <div class="row" style="justify-content:space-between;">
-          <div>
-            <div class="card-title">Live Receiver Performance (Synced with Client)</div>
-            <div id="rx-file" class="metric-sub">Waiting for incoming files...</div>
-          </div>
-          <span id="rx-sync-pill" class="pill">Idle</span>
-        </div>
-        <div class="steps">
-          <span class="step" id="rx-s-conn"><span class="dot"></span>Connect</span>
-          <span class="step" id="rx-s-xfer"><span class="dot"></span>Transfer</span>
-          <span class="step" id="rx-s-verify"><span class="dot"></span>Verify SHA-256</span>
-          <span class="step" id="rx-s-done"><span class="dot"></span>Complete</span>
-        </div>
-        <div class="ring-wrap">
-          <div class="ring" id="rx-ring" style="--p:0;"><div class="inner"><b id="rx-pct">0%</b><span>received</span></div></div>
-          <div style="flex:1;min-width:250px;display:flex;flex-direction:column;gap:12px;">
-            <div class="progress-wrap"><div id="rx-bar" class="progress-fill"></div></div>
-            <div class="stat-tiles">
-              <div class="stat-tile"><span class="k">Received</span><span class="v accent" id="rx-t-bytes">0.00 / 0.00 MB</span></div>
-              <div class="stat-tile"><span class="k">Remaining</span><span class="v" id="rx-t-rem">0.00 MB</span></div>
-              <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="rx-t-speed">0.00 MB/s</span></div>
-              <div class="stat-tile"><span class="k">ETA</span><span class="v" id="rx-t-eta">--</span></div>
-              <div class="stat-tile"><span class="k">Files</span><span class="v" id="rx-t-files">0 / 0</span></div>
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">2. Receiver Listener &amp; Save Destination</div>
+                <div id="rx-ip-note" class="metric-sub">TCP :9443 | UDP Discovery :37021</div>
+              </div>
+              <div id="rx-ip" class="metric-val">--</div>
+            </div>
+            <div class="row">
+              <button id="rx-btn" class="btn ok" onclick="toggleReceiver()">Start Receiver</button>
+              <button class="btn secondary" onclick="copyLocalIp()">Copy IP</button>
+              <button class="btn secondary" onclick="openSaveDir()">Open Save Folder</button>
+            </div>
+            <div class="sub-section">
+              <span class="metric-sub" style="font-size:0.78rem;font-weight:600;">Save Destination Folder</span>
+              <div class="row" style="flex-wrap:nowrap;">
+                <input id="save-dir" style="flex:1;" readonly />
+                <button class="btn secondary sm" onclick="pickSaveDir()">Change Folder...</button>
+              </div>
             </div>
           </div>
         </div>
-        <canvas id="rx-chart" class="speed-chart"></canvas>
+
+        <!-- Right Column: Live Synced Receiver Performance -->
+        <div class="col-stack sticky-col">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Live Receiver Performance (Synced with Client)</div>
+                <div id="rx-file" class="metric-sub">Waiting for incoming files...</div>
+              </div>
+              <span id="rx-sync-pill" class="pill">Idle</span>
+            </div>
+            <div class="steps">
+              <span class="step" id="rx-s-conn"><span class="dot"></span>Connect</span>
+              <span class="step" id="rx-s-xfer"><span class="dot"></span>Transfer</span>
+              <span class="step" id="rx-s-verify"><span class="dot"></span>Verify SHA-256</span>
+              <span class="step" id="rx-s-done"><span class="dot"></span>Complete</span>
+            </div>
+            <div class="ring-wrap">
+              <div class="ring" id="rx-ring" style="--p:0;"><div class="inner"><b id="rx-pct">0.0%</b><span>received</span></div></div>
+              <div style="flex:1;min-width:210px;display:flex;flex-direction:column;gap:10px;">
+                <div class="progress-wrap"><div id="rx-bar" class="progress-fill"></div></div>
+                <div class="stat-tiles">
+                  <div class="stat-tile"><span class="k">Received</span><span class="v accent" id="rx-t-bytes">0.00 / 0.00 MB</span></div>
+                  <div class="stat-tile"><span class="k">Remaining</span><span class="v" id="rx-t-rem">0.00 MB</span></div>
+                  <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="rx-t-speed">0.00 MB/s</span></div>
+                  <div class="stat-tile"><span class="k">ETA</span><span class="v" id="rx-t-eta">--</span></div>
+                  <div class="stat-tile"><span class="k">Files</span><span class="v" id="rx-t-files">0 / 0</span></div>
+                </div>
+              </div>
+            </div>
+            <canvas id="rx-chart" class="speed-chart"></canvas>
+          </div>
+        </div>
       </div>
     </section>
 
     <!-- TAB 3: Transfer History -->
     <section id="view-history" class="view">
       <div class="card">
-        <div class="row" style="justify-content:space-between;">
+        <div class="card-head">
           <div class="card-title">Downloads &amp; Transfer History</div>
-          <div class="row">
-            <input id="hist-filter" placeholder="Filter by item, peer, or mode..." oninput="renderHistory()" />
-            <button class="btn secondary" onclick="refresh()">Refresh</button>
+          <div class="row" style="flex-wrap:nowrap;">
+            <input id="hist-filter" style="min-width:220px;" placeholder="Filter by item, peer, or mode..." oninput="renderHistory()" />
+            <button class="btn secondary sm" onclick="refresh()">Refresh</button>
           </div>
         </div>
-        <table>
-          <thead>
-            <tr><th>Time</th><th>Direction</th><th>Mode</th><th>Peer</th><th>Item</th><th>Files</th><th>Size (MB)</th><th>Speed</th><th>Status</th></tr>
-          </thead>
-          <tbody id="hist-body"></tbody>
-        </table>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Time</th><th>Direction</th><th>Mode</th><th>Peer</th><th>Item</th><th>Files</th><th>Size (MB)</th><th>Speed</th><th>Status</th></tr>
+            </thead>
+            <tbody id="hist-body"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
-    <!-- TAB 4: Network & LAN Setup -->
+    <!-- TAB 4: Network & LAN Setup (2-Column Controls + Log + Bottom Adapter Table) -->
     <section id="view-net" class="view">
-      <!-- One-Click LAN Setup Wizard -->
-      <div class="card">
-        <div class="row" style="justify-content:space-between;">
-          <div>
-            <div class="card-title">Direct LAN &amp; Firewall Setup Wizard (Built-In — No .bat Files Needed)</div>
-            <div class="metric-sub">Configure static direct-cable IPs (192.168.50.1 / 192.168.50.2) and Windows Firewall rules for both Direct LAN &amp; Same Wi-Fi. Wi-Fi internet keeps working.</div>
-          </div>
-          <span id="ns-admin-pill" class="pill warn">UAC Prompts on Apply</span>
-        </div>
-        <div class="row">
-          <button class="btn ok" onclick="runNetSetup('wizard', 'server')">Setup This PC as Server (192.168.50.1 + Firewall)</button>
-          <button class="btn" onclick="runNetSetup('wizard', 'client')">Setup This PC as Client (192.168.50.2 + Firewall)</button>
-          <button class="btn secondary" onclick="runNetSetup('firewall', 'server')">Open Firewall Ports Only</button>
-          <button class="btn danger" onclick="runNetSetup('revert', 'client')">Undo / Revert to DHCP</button>
-        </div>
-        <div class="row" style="justify-content:space-between;">
-          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
-            <input id="ns-dry-chk" type="checkbox" /> Preview Commands Only (Dry Run — no system changes)
-          </label>
-          <span class="metric-sub">Accept the Windows Administrator UAC prompt when applying changes.</span>
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <!-- Custom Static IP Config -->
-        <div class="card">
-          <div class="card-title">Custom Adapter IP Configuration</div>
-          <label>Network Adapter
-            <select id="ns-adapter">
-              <option value="">Auto-pick Physical Wired Ethernet</option>
-            </select>
-          </label>
-          <div class="grid-2">
-            <label>Static IPv4 Address
-              <input id="ns-ip" value="192.168.50.1" placeholder="192.168.50.1" />
-            </label>
-            <label>Subnet Prefix Length
-              <input id="ns-prefix" type="number" value="24" min="8" max="30" />
+      <div class="workspace-2col">
+        <div class="col-stack">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Direct LAN &amp; Firewall Setup Wizard</div>
+                <div class="metric-sub">Configure static cable IPs (192.168.50.1 / .2) and Windows Firewall rules for Direct LAN &amp; Same Wi-Fi without affecting Wi-Fi internet.</div>
+              </div>
+              <span id="ns-admin-pill" class="pill warn">UAC Prompts on Apply</span>
+            </div>
+            <div class="action-grid">
+              <button class="btn ok" onclick="runNetSetup('wizard', 'server')">Setup Server (192.168.50.1 + FW)</button>
+              <button class="btn" onclick="runNetSetup('wizard', 'client')">Setup Client (192.168.50.2 + FW)</button>
+              <button class="btn secondary" onclick="runNetSetup('firewall', 'server')">Open Firewall Ports Only</button>
+              <button class="btn danger" onclick="runNetSetup('revert', 'client')">Undo / Revert to DHCP</button>
+            </div>
+            <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
+              <input id="ns-dry-chk" type="checkbox" /> Preview Commands Only (Dry Run — no system changes)
             </label>
           </div>
-          <div class="row">
-            <button class="btn" onclick="runCustomSet()">Apply Static IP</button>
-            <button class="btn secondary" onclick="runNetSetup('revert', 'client', true)">Revert Adapter to DHCP</button>
+
+          <div class="card">
+            <div class="card-title">Custom Adapter IP Configuration</div>
+            <label>Network Adapter
+              <select id="ns-adapter">
+                <option value="">Auto-pick Physical Wired Ethernet</option>
+              </select>
+            </label>
+            <div class="grid-2">
+              <label>Static IPv4 Address
+                <input id="ns-ip" value="192.168.50.1" placeholder="192.168.50.1" />
+              </label>
+              <label>Subnet Prefix Length
+                <input id="ns-prefix" type="number" value="24" min="8" max="30" />
+              </label>
+            </div>
+            <div class="row">
+              <button class="btn" onclick="runCustomSet()">Apply Static IP</button>
+              <button class="btn secondary" onclick="runNetSetup('revert', 'client', true)">Revert Adapter to DHCP</button>
+            </div>
           </div>
         </div>
 
-        <!-- Peer Link Diagnostics -->
-        <div class="card">
-          <div class="card-title">Full Link Test (Subnet + Ping + TCP + Discovery)</div>
-          <div class="metric-sub">Verify reachability to the other PC over Direct LAN or Same Wi-Fi.</div>
-          <label>Peer IPv4 to Test
-            <input id="ns-peer" value="192.168.50.1" placeholder="192.168.50.1 or Wi-Fi IP" />
-          </label>
-          <div class="row">
-            <button class="btn secondary" onclick="runNetSetup('test', 'client')">Run Link Diagnostic Test</button>
-            <button class="btn secondary" onclick="runNetSetup('analyze', 'client')">Analyze All Adapters</button>
+        <div class="col-stack">
+          <div class="card">
+            <div class="card-title">Full Link Test (Subnet + Ping + TCP + Discovery)</div>
+            <div class="metric-sub">Verify reachability to the other PC over Direct LAN or Same Wi-Fi.</div>
+            <div class="row" style="align-items:flex-end;">
+              <label style="flex:1;">Peer IPv4 to Test
+                <input id="ns-peer" value="192.168.50.1" placeholder="192.168.50.1 or Wi-Fi IP" />
+              </label>
+              <button class="btn secondary" onclick="runNetSetup('test', 'client')">Run Link Test</button>
+              <button class="btn secondary" onclick="runNetSetup('analyze', 'client')">Analyze</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Network Setup &amp; Diagnostic Log</div>
+              <button class="btn secondary sm" onclick="document.getElementById('netsetup-log').textContent='Ready.'">Clear Log</button>
+            </div>
+            <pre id="netsetup-log" class="logbox">Click any setup or diagnostic action to view live output here.</pre>
           </div>
         </div>
       </div>
 
-      <!-- Setup Output Log -->
       <div class="card">
-        <div class="row" style="justify-content:space-between;">
-          <div class="card-title">Network Setup &amp; Diagnostic Log</div>
-          <button class="btn secondary" onclick="document.getElementById('netsetup-log').textContent='Ready.'">Clear Log</button>
-        </div>
-        <pre id="netsetup-log" class="logbox">Click any setup or diagnostic action above to view live output here.</pre>
-      </div>
-
-      <!-- Adapter Table -->
-      <div class="card">
-        <div class="row" style="justify-content:space-between;">
+        <div class="card-head">
           <div>
             <div class="card-title">Network Adapter &amp; Connectivity Inspector</div>
-            <div class="metric-sub">Live status of physical LAN, Wi-Fi, and virtual adapters on this PC.</div>
+            <div class="metric-sub">Live status of physical LAN, Wi-Fi, and filtered virtual adapters on this PC.</div>
           </div>
-          <button class="btn secondary" onclick="refreshNetwork(true)">Re-scan Adapters</button>
+          <button class="btn secondary sm" onclick="refreshNetwork(true)">Re-scan Adapters</button>
         </div>
-        <table>
-          <thead>
-            <tr><th>Adapter</th><th>Type</th><th>Status</th><th>IPv4 / Prefix</th><th>Link Speed</th><th>Class</th></tr>
-          </thead>
-          <tbody id="net-adapters-body"></tbody>
-        </table>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Adapter</th><th>Type</th><th>Status</th><th>IPv4 / Prefix</th><th>Link Speed</th><th>Class</th></tr>
+            </thead>
+            <tbody id="net-adapters-body"></tbody>
+          </table>
+        </div>
       </div>
     </section>
   </main>
@@ -593,13 +601,13 @@
       if (sel && sel.value !== role) sel.value = role;
       const titleEl = document.getElementById('role-title');
       if (role === 'server') {
-        if (titleEl) titleEl.textContent = 'Server / Receiver Mode — Listening for Incoming Files & Videos over Wi-Fi or LAN';
+        if (titleEl) titleEl.textContent = 'Server / Receiver Mode — Listening for Incoming Files & Videos';
         if (!roleApplied) { showView('recv', false); navStack = ['recv']; navIndex = 0; }
       } else if (role === 'client') {
-        if (titleEl) titleEl.textContent = 'Client / Sender Mode — Send Files, Videos & Folders over Same Wi-Fi or Direct LAN';
+        if (titleEl) titleEl.textContent = 'Client / Sender Mode — Send Files, Videos & Folders';
         if (!roleApplied) { showView('send', false); navStack = ['send']; navIndex = 0; }
       } else {
-        if (titleEl) titleEl.textContent = 'Select whether to transfer through an Ethernet LAN cable or over the same Wi-Fi network.';
+        if (titleEl) titleEl.textContent = 'Choose Ethernet cable or Same Wi-Fi for this transfer.';
       }
       roleApplied = true;
     }
@@ -670,7 +678,7 @@
 
     function updateOmnibox() {
       const inp = document.getElementById('omni-url');
-      if (document.activeElement === inp) return;
+      if (!inp || document.activeElement === inp) return;
       const ip = (lastStatus && lastStatus.mode_ip) ? lastStatus.mode_ip : 'no-ip';
       const port = (lastStatus && lastStatus.tcp_port) ? lastStatus.tcp_port : 9443;
       inp.value = `lanshare://${selectedMode}/${ip}:${port}/${currentTab}`;
@@ -770,11 +778,14 @@
         renderModeCard(p, net.wifi, selectedMode === 'wifi');
       });
 
-      document.getElementById('bm-mode-lan').classList.toggle('active', selectedMode === 'lan');
-      document.getElementById('bm-mode-wifi').classList.toggle('active', selectedMode === 'wifi');
-      document.getElementById('bm-dot-lan').className = 'bm-dot ' + (net.lan.available ? 'ok' : (net.lan.link_local ? 'warn' : 'err'));
-      document.getElementById('bm-dot-wifi').className = 'bm-dot ' + (net.wifi.available ? 'ok' : 'err');
-      document.getElementById('scan-mode-lbl').textContent = selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi';
+      document.getElementById('bm-mode-lan')?.classList.toggle('active', selectedMode === 'lan');
+      document.getElementById('bm-mode-wifi')?.classList.toggle('active', selectedMode === 'wifi');
+      const dl = document.getElementById('bm-dot-lan');
+      const dw = document.getElementById('bm-dot-wifi');
+      if (dl) dl.className = 'bm-dot ' + (net.lan.available ? 'ok' : (net.lan.link_local ? 'warn' : 'err'));
+      if (dw) dw.className = 'bm-dot ' + (net.wifi.available ? 'ok' : 'err');
+      const sml = document.getElementById('scan-mode-lbl');
+      if (sml) sml.textContent = selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi';
 
       const omniBadge = document.getElementById('omni-mode-badge');
       const cur = net[selectedMode];
@@ -836,7 +847,8 @@
 
     async function discoverPeers(userTriggered = false) {
       const box = document.getElementById('peer-list');
-      box.innerHTML = `<div class="metric-sub">Scanning ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'} (UDP 37021)...</div>`;
+      const bm = document.getElementById('bm-peers');
+      if (box) box.innerHTML = `<div class="metric-sub">Scanning ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}...</div>`;
       try {
         const r = await fetch(`/local/lanshare/discover?mode=${encodeURIComponent(selectedMode)}`);
         const d = await r.json();
@@ -844,27 +856,30 @@
         if (d.warning && userTriggered) {
           notify('Network Warning', d.warning, 'warn', 5000);
         }
-        const bm = document.getElementById('bm-peers');
         if (!items.length) {
-          box.innerHTML = `<div class="metric-sub">No ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'} receivers answered. Start Receiver Mode on the other PC or enter its IP manually.</div>`;
-          bm.innerHTML = '<span class="metric-sub" style="font-size:0.76rem;">No peers found</span>';
+          if (box) box.innerHTML = `<div class="metric-sub">No ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'} receivers answered. Start Receiver on the other PC (and click Open Firewall Ports Only if on Public Wi-Fi) or type its IP below.</div>`;
+          if (bm) bm.innerHTML = '<span class="metric-sub" style="font-size:0.75rem;">0 peers</span>';
           if (userTriggered && !d.warning) {
-            notify('No Peers Found', `No Receiver PC responded on ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}. Make sure Receiver Mode is started on the other PC.`, 'warn', 4500);
+            notify('No Peers Found', `No Receiver PC responded on ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}. Make sure Receiver Mode is running on the other PC.`, 'warn', 4500);
           }
           return;
         }
-        box.innerHTML = items.map(p => `
-          <div class="srv-item" onclick='selectPeer(${JSON.stringify(p)})'>
-            <div>
-              <strong>${esc(p.hostname)}</strong> — <span style="font-family:Consolas,monospace;">${esc(p.ip)}:${p.port}</span>
-              <span class="pill sync" style="margin-left:8px;">${p.transport === 'wifi' ? 'Same Wi-Fi' : 'Direct LAN'}</span>
-            </div>
-            <span class="pill ok">Ready to Receive</span>
-          </div>`).join('');
-        bm.innerHTML = items.map(p => `
-          <button class="bm-pill" onclick='selectPeer(${JSON.stringify(p)})'>
-            <span class="bm-dot ok"></span><span>${esc(p.hostname)} (${esc(p.ip)})</span>
-          </button>`).join('');
+        if (box) {
+          box.innerHTML = items.map(p => `
+            <div class="srv-item" onclick='selectPeer(${JSON.stringify(p)})'>
+              <div>
+                <strong>${esc(p.hostname)}</strong> — <span style="font-family:Consolas,monospace;">${esc(p.ip)}:${p.port}</span>
+                <span class="pill sync" style="margin-left:8px;">${p.transport === 'wifi' ? 'Same Wi-Fi' : 'Direct LAN'}</span>
+              </div>
+              <span class="pill ok">Ready</span>
+            </div>`).join('');
+        }
+        if (bm) {
+          bm.innerHTML = items.map(p => `
+            <button class="bm-pill" onclick='selectPeer(${JSON.stringify(p)})'>
+              <span class="bm-dot ok"></span><span>${esc(p.hostname)} (${esc(p.ip)})</span>
+            </button>`).join('');
+        }
         if (!document.getElementById('peer-ip').value.trim()) {
           selectPeer(items[0], false);
         }
@@ -872,7 +887,7 @@
           notify('Peers Discovered', `Found ${items.length} receiver(s) via ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}.`, 'ok', 3000);
         }
       } catch (e) {
-        box.innerHTML = '<div class="metric-sub">Discovery failed. Check local service.</div>';
+        if (box) box.innerHTML = '<div class="metric-sub">Discovery failed. Check local service.</div>';
       }
     }
 

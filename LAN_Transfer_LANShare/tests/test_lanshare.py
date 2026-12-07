@@ -135,8 +135,13 @@ def test_lanshare_offline_ui_endpoints_and_validation(tmp_path: Path, monkeypatc
 
     app = create_lanshare_ui_app(base_dir=tmp_path, auto_start_rx=False)
     c = TestClient(app)
-    assert c.get("/").status_code == 200
-    assert c.get("/static/lanshare.css").status_code == 200
+    root_resp = c.get("/")
+    assert root_resp.status_code == 200
+    assert "no-store" in root_resp.headers.get("cache-control", "").lower()
+    assert "/static/lanshare.css?v=" in root_resp.text
+    css_resp = c.get("/static/lanshare.css")
+    assert css_resp.status_code == 200
+    assert "no-store" in css_resp.headers.get("cache-control", "").lower()
     fav = c.get("/favicon.ico")
     assert fav.status_code == 200 and fav.headers["content-type"].startswith("image/png")
 
@@ -147,7 +152,7 @@ def test_lanshare_offline_ui_endpoints_and_validation(tmp_path: Path, monkeypatc
     st = c.get("/local/lanshare/status")
     assert st.status_code == 200
     sj = st.json()
-    assert sj["role"] == "both" and "network" in sj and "network_alert" in sj
+    assert sj["role"] == "both" and "network" in sj and "network_alert" in sj and sj.get("ui_version")
 
     # Mode toggle
     assert c.post("/local/lanshare/mode", json={"mode": "wifi"}).status_code == 200
