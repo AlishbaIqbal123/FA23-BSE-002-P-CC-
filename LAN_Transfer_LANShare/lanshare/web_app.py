@@ -32,7 +32,7 @@ from lanshare.engine import LanShareReceiver, read_history, send_chat_message, s
 from lanshare.protocol import FT_PING, LANSHARE_TCP_PORT, LANSHARE_UDP_PORT, discover_peers, send_frame
 from shared.netinfo import network_modes_status, same_subnet, valid_ipv4
 from shared.web_launcher import open_app_window, web_dir
-from tools.netsetup import is_admin, run_netsetup_action
+from tools.netsetup import firewall_rules_present, is_admin, run_netsetup_action
 
 
 def ui_asset_hash(wdir: Path | None = None) -> str:
@@ -281,6 +281,12 @@ def create_lanshare_ui_app(
             pass
 
     role_state = {"role": role}
+    fw_state = {"ok": True}
+
+    def _refresh_fw_state() -> None:
+        fw_state["ok"] = firewall_rules_present()
+
+    threading.Thread(target=_refresh_fw_state, daemon=True).start()
     tx_state: dict[str, Any] = {
         "active": False,
         "stage": "idle",
@@ -476,6 +482,8 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/network/refresh")
     def refresh_network():
+        if body.action in ("firewall", "wizard") and not body.dry_run:
+            fw_state["ok"] = firewall_rules_present()
         _refresh_net(force=True)
         mode = net_cache["selected_mode"]
         net = net_cache["net"]
@@ -764,6 +772,8 @@ def create_lanshare_ui_app(
                 dry_run=body.dry_run,
                 force=body.force,
             )
+        if body.action in ("firewall", "wizard") and not body.dry_run:
+            fw_state["ok"] = firewall_rules_present()
         _refresh_net(force=True)
         net = net_cache["net"]
         mode = net_cache["selected_mode"]
@@ -788,6 +798,7 @@ def create_lanshare_ui_app(
             "ui_version": ui_version,
             "role": role_state["role"],
             "is_admin": is_admin(),
+            "firewall_ok": fw_state["ok"],
             "ip": display_ip,
             "mode_ip": mode_ip,
             "ip_missing": ip_missing,
@@ -842,6 +853,14 @@ def main() -> int:
     if not args.no_browser:
         v_tag = ui_asset_hash()
         threading.Timer(0.8, lambda: open_app_window(f"http://127.0.0.1:{ui_port}/?v={v_tag}")).start()
+        if os.name == "nt":
+            def _auto_firewall() -> None:
+                if not firewall_rules_present():
+                    if is_admin():
+                        run_netsetup_action(action="firewall", role="both")
+                    else:
+                        _run_elevated_netsetup({"action": "firewall", "role": "both"})
+            threading.Thread(target=_auto_firewall, daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=ui_port, log_level="warning", log_config=None)
     return 0
 

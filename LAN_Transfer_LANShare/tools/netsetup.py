@@ -193,6 +193,27 @@ def cmd_revert(args) -> int:
 
 
 # --------------------------------------------------------------- firewall
+def firewall_rules_present() -> bool:
+    """Return True if LANShare inbound TCP and UDP firewall rules already exist."""
+    if os.name != "nt":
+        return True
+    kw: dict = {"capture_output": True, "text": True}
+    if hasattr(subprocess, "CREATE_NO_WINDOW"):
+        kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+    for rule_name in ("LANShare TCP", "LANShare Discovery"):
+        try:
+            res = subprocess.run(
+                ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
+                timeout=3,
+                **kw,
+            )
+            if res.returncode != 0:
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+    return True
+
+
 def cmd_firewall(args) -> int:
     require_admin(args.dry_run)
     remote_scope = f"{C.CABLE_SUBNET},LocalSubnet"
@@ -210,6 +231,12 @@ def cmd_firewall(args) -> int:
         if port:
             cmd.append(f"localport={port}")
         run(cmd, args.dry_run, check=True)
+    if getattr(sys, "frozen", False):
+        run(["netsh", "advfirewall", "firewall", "delete", "rule", "name=LANShare App"], args.dry_run)
+        run([
+            "netsh", "advfirewall", "firewall", "add", "rule", "name=LANShare App",
+            "dir=in", "action=allow", f"program={sys.executable}", "profile=any",
+        ], args.dry_run, check=False)
     print(f"Firewall rules active for {args.role} ({remote_scope}, profile=any).")
     return 0
 

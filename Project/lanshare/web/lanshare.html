@@ -332,6 +332,10 @@
                 <button class="btn secondary sm" onclick="clearChatHistory()">Clear Chat</button>
               </div>
 
+              <div id="chat-fw-banner" class="alert warn" style="display:none;margin-bottom:10px;align-items:center;justify-content:space-between;gap:10px;">
+                <span>Windows Firewall rules for LANShare are not active yet. Enable them to receive messages and files.</span>
+                <button class="btn sm ok" onclick="enableFirewallUI()">Allow LANShare in Firewall</button>
+              </div>
               <div id="chat-messages" class="chat-box">
                 <div class="chat-empty">Select a recipient on the left and send a message across your local Wi-Fi or Direct LAN.</div>
               </div>
@@ -1020,6 +1024,25 @@
       refresh();
     }
 
+    async function enableFirewallUI() {
+      try {
+        const r = await fetch('/local/lanshare/netsetup', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ action: 'firewall', role: 'both' }),
+        });
+        const d = await r.json();
+        if (d.ok) {
+          notify('Firewall Enabled', 'LANShare TCP 9443 and UDP 37021 are now allowed.', 'ok', 4000);
+        } else {
+          notify('Firewall Setup', d.log || 'Please accept the Windows UAC prompt to allow LANShare.', 'warn', 5000);
+        }
+        await refresh();
+      } catch (e) {
+        notify('Firewall Setup', 'Could not apply firewall rules.', 'err', 4000);
+      }
+    }
+
     /* ---- Network Setup, Modes & Transfer ---- */
     async function runNetSetup(action, role = 'client', useSelectedAdapter = false, customIp = '', customPrefix = 24) {
       const dryRun = document.getElementById('ns-dry-chk')?.checked || false;
@@ -1566,6 +1589,8 @@
           }
         });
         if (learnedPeer) renderPeersUI();
+        const fwBanner = document.getElementById('chat-fw-banner');
+        if (fwBanner) fwBanner.style.display = (d.firewall_ok === false) ? 'flex' : 'none';
         chatInitialized = true;
         renderMessages(msgs);
 
