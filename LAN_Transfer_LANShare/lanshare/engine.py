@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -10,37 +11,67 @@ import socket
 import tempfile
 import threading
 import time
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
 from shared.netinfo import ip_for_peer, network_modes_status, primary_lan_ip
 from .protocol import (
-    CHUNK_SIZE, FT_ACK, FT_BATCH_END, FT_FILE_DATA, FT_FILE_END, FT_FILE_HDR, FT_META, FT_PING, FT_PROGRESS,
+    CHUNK_SIZE, FT_ACK, FT_BATCH_END, FT_CHAT, FT_FILE_DATA, FT_FILE_END, FT_FILE_HDR,
+    FT_META, FT_PING, FT_PROGRESS,
     LANSHARE_TCP_PORT, LANSHARE_UDP_PORT, PeerDiscoveryResponder,
     recv_frame, recv_initial_frame, safe_rel_path, send_frame, sha256_file,
 )
 
+_HISTORY_LOCK = threading.Lock()
+_MSG_LOCK = threading.Lock()
+
 
 def append_history(history_file: Path, entry: dict[str, Any]) -> None:
-    history_file.parent.mkdir(parents=True, exist_ok=True)
-    items: list[dict[str, Any]] = []
-    if history_file.exists():
-        try:
-            items = json.loads(history_file.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            items = []
-    items.insert(0, entry)
-    history_file.write_text(json.dumps(items[:100], indent=2), encoding="utf-8")
+    with _HISTORY_LOCK:
+        history_file.parent.mkdir(parents=True, exist_ok=True)
+        items: list[dict[str, Any]] = []
+        if history_file.exists():
+            try:
+                items = json.loads(history_file.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                items = []
+        items.insert(0, entry)
+        history_file.write_text(json.dumps(items[:100], indent=2), encoding="utf-8")
 
 
 def read_history(history_file: Path) -> list[dict[str, Any]]:
-    if not history_file.exists():
-        return []
-    try:
-        return json.loads(history_file.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return []
+    with _HISTORY_LOCK:
+        if not history_file.exists():
+            return []
+        try:
+            return json.loads(history_file.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return []
+
+
+def append_message(msg_file: Path, entry: dict[str, Any]) -> None:
+    with _MSG_LOCK:
+        msg_file.parent.mkdir(parents=True, exist_ok=True)
+        items: list[dict[str, Any]] = []
+        if msg_file.exists():
+            try:
+                items = json.loads(msg_file.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                items = []
+        items.append(entry)
+        msg_file.write_text(json.dumps(items[-200:], indent=2), encoding="utf-8")
+
+
+def read_messages(msg_file: Path) -> list[dict[str, Any]]:
+    with _MSG_LOCK:
+        if not msg_file.exists():
+            return []
+        try:
+            return json.loads(msg_file.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return []
 
 
 class LanShareReceiver:
@@ -52,9 +83,11 @@ class LanShareReceiver:
         history_file: Path,
         tcp_port: int = LANSHARE_TCP_PORT,
         udp_port: int = LANSHARE_UDP_PORT,
+        msg_file: Path | None = None,
     ) -> None:
         self.save_dir = save_dir
         self.history_file = history_file
+        self.msg_file = msg_file or history_file.with_name("lanshare_messages.json")
         self.tcp_port = tcp_port
         self.udp_port = udp_port
         self._sock: socket.socket | None = None
@@ -81,6 +114,17 @@ class LanShareReceiver:
             "ok": True,
             "synced": True,
         }
+
+    def get_messages(self) -> list[dict[str, Any]]:
+        return read_messages(self.msg_file)
+
+    def record_message(self, entry: dict[str, Any]) -> None:
+        append_message(self.msg_file, entry)
+
+    def clear_messages(self) -> None:
+        with _MSG_LOCK:
+            self.msg_file.parent.mkdir(parents=True, exist_ok=True)
+            self.msg_file.write_text("[]", encoding="utf-8")
 
     def start(self) -> None:
         if self.running:
@@ -182,6 +226,29 @@ class LanShareReceiver:
                     except OSError:
                         pass
                     return
+                if ft == FT_CHAT:
+                    chat = json.loads(payload.decode("utf-8"))
+                    msg_id = str(chat.get("id") or uuid.uuid4().hex[:12])
+                    entry = {
+                        "id": msg_id,
+                        "direction": "in",
+                        "peer": addr[0],
+                        "sender_name": str(chat.get("sender_name") or addr[0]),
+                        "text": str(chat.get("text") or ""),
+                        "ts": str(chat.get("ts") or time.strftime("%H:%M:%S")),
+                        "mode": str(chat.get("mode") or "wifi"),
+                        "ok": True,
+                    }
+                    self.record_message(entry)
+                    try:
+                        send_frame(conn, FT_ACK, json.dumps({
+                            "ok": True,
+                            "id": msg_id,
+                            "receiver_name": socket.gethostname(),
+                        }).encode("utf-8"))
+                    except OSError:
+                        pass
+                    return
                 if ft != FT_META:
                     raise ValueError("Expected FT_META")
                 meta = json.loads(payload.decode("utf-8"))
@@ -250,7 +317,7 @@ class LanShareReceiver:
                         hdr = json.loads(payload.decode("utf-8"))
                         rel = safe_rel_path(hdr["rel_path"])
                         cur_rel = str(rel)
-                        cur_dst = (self.save_dir / rel) if not compressed else (Path(tempfile.gettempdir()) / f"lanshare_{os.getpid()}_{rel.name}")
+                        cur_dst = (self.save_dir / rel) if not compressed else (Path(tempfile.gettempdir()) / f"lanshare_{os.getpid()}_{threading.get_ident()}_{rel.name}")
                         cur_dst.parent.mkdir(parents=True, exist_ok=True)
                         cur_tmp = cur_dst.with_suffix(cur_dst.suffix + ".part")
                         cur_file = cur_tmp.open("wb")
@@ -403,7 +470,7 @@ def send_path(
                 "total_files": 1,
                 "synced": False,
             })
-            tmp_zip = Path(tempfile.gettempdir()) / f"lanshare_send_{os.getpid()}_{root_name}.zip"
+            tmp_zip = Path(tempfile.gettempdir()) / f"lanshare_send_{os.getpid()}_{uuid.uuid4().hex[:8]}_{root_name}.zip"
             with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 for p in sorted(source_path.rglob("*")):
                     if p.is_file():
@@ -578,3 +645,264 @@ def send_path(
     finally:
         if tmp_zip:
             tmp_zip.unlink(missing_ok=True)
+
+
+def send_chat_message(
+    targets: list[tuple[str, int]],
+    text: str,
+    msg_file: Path,
+    mode: str = "wifi",
+) -> dict[str, Any]:
+    """Send a chat / broadcast message concurrently to one or more receivers over TCP FT_CHAT."""
+    clean_text = text.strip()
+    if not clean_text:
+        raise ValueError("Message text cannot be empty")
+    uniq: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    for ip, port in targets:
+        k = (ip.strip(), int(port))
+        if k[0] and k not in seen:
+            seen.add(k)
+            uniq.append(k)
+    if not uniq:
+        raise ValueError("No target devices selected")
+
+    msg_id = uuid.uuid4().hex[:12]
+    ts = time.strftime("%H:%M:%S")
+    sender_name = socket.gethostname()
+    frame_payload = json.dumps({
+        "id": msg_id,
+        "sender_name": sender_name,
+        "text": clean_text,
+        "ts": ts,
+        "mode": mode,
+    }).encode("utf-8")
+
+    def _deliver(target: tuple[str, int]) -> tuple[bool, dict[str, Any]]:
+        ip, port = target
+        try:
+            with socket.create_connection((ip, port), timeout=4.0) as sock:
+                sock.settimeout(4.0)
+                send_frame(sock, FT_CHAT, frame_payload)
+                ft, ack_raw = recv_frame(sock)
+                if ft == FT_ACK:
+                    ack = json.loads(ack_raw.decode("utf-8"))
+                    if ack.get("ok"):
+                        return True, {"ip": ip, "port": port, "hostname": str(ack.get("receiver_name") or ip)}
+                    return False, {"ip": ip, "port": port, "error": str(ack.get("error") or "Rejected")}
+                return False, {"ip": ip, "port": port, "error": "Unexpected response"}
+        except Exception as exc:  # noqa: BLE001
+            return False, {"ip": ip, "port": port, "error": str(exc)}
+
+    delivered: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(uniq))) as pool:
+        for ok, info in pool.map(_deliver, uniq):
+            if ok:
+                delivered.append(info)
+            else:
+                failed.append(info)
+
+    entry = {
+        "id": msg_id,
+        "direction": "out",
+        "peer": ", ".join(ip for ip, _ in uniq),
+        "sender_name": sender_name,
+        "text": clean_text,
+        "ts": ts,
+        "mode": mode,
+        "targets": [{"ip": ip, "port": port} for ip, port in uniq],
+        "delivered": delivered,
+        "failed": failed,
+        "ok": bool(delivered),
+    }
+    append_message(msg_file, entry)
+    return entry
+
+
+def send_path_multi(
+    targets: list[tuple[str, int]],
+    source_path: Path,
+    history_file: Path,
+    compress: bool = False,
+    mode: str = "lan",
+    progress_detail_cb: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Send a file or folder to 1 or more devices in parallel with aggregated + per-device progress."""
+    uniq: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    for ip, port in targets:
+        k = (ip.strip(), int(port))
+        if k[0] and k not in seen:
+            seen.add(k)
+            uniq.append(k)
+    if not uniq:
+        raise ValueError("No target devices selected")
+
+    if len(uniq) == 1:
+        ip, port = uniq[0]
+
+        def _single_cb(info: dict[str, Any]) -> None:
+            if not progress_detail_cb:
+                return
+            enriched = dict(info)
+            enriched["peers"] = [{
+                "ip": ip,
+                "port": port,
+                "stage": info.get("stage", "transferring"),
+                "percent": float(info.get("percent", 0.0)),
+                "mbps": float(info.get("mbps", 0.0)),
+                "sent_bytes": int(info.get("sent_bytes", 0)),
+                "total_bytes": int(info.get("total_bytes", 1)),
+                "synced": bool(info.get("synced", False)),
+                "ok": True,
+                "error": "",
+            }]
+            progress_detail_cb(enriched)
+
+        res = send_path(
+            ip, source_path, history_file, port=port,
+            compress=compress, mode=mode, progress_detail_cb=_single_cb,
+        )
+        res["all_ok"] = True
+        res["succeeded"] = [f"{ip}:{port}"]
+        res["failed"] = []
+        res["peers"] = [{
+            "ip": ip, "port": port, "stage": "complete", "percent": 100.0,
+            "mbps": res["mbps"], "ok": True, "error": "", "synced": True,
+        }]
+        return res
+
+    # Multi-device parallel transfer
+    resolved = source_path.resolve()
+    if not resolved.exists():
+        raise FileNotFoundError(resolved)
+
+    t0 = time.perf_counter()
+    agg_lock = threading.Lock()
+    peers_map: dict[str, dict[str, Any]] = {
+        f"{ip}:{port}": {
+            "ip": ip, "port": port, "stage": "connecting", "percent": 0.0,
+            "mbps": 0.0, "sent_bytes": 0, "total_bytes": 1, "synced": False, "ok": True, "error": "",
+        }
+        for ip, port in uniq
+    }
+
+    def _emit_agg(stage_override: str | None = None) -> None:
+        if not progress_detail_cb:
+            return
+        with agg_lock:
+            plist = [dict(v) for v in peers_map.values()]
+        total_b = sum(max(1, int(p.get("total_bytes", 1))) for p in plist)
+        sent_b = sum(int(p.get("sent_bytes", 0)) for p in plist)
+        rem_b = max(0, total_b - sent_b)
+        pct = round(sum(float(p.get("percent", 0.0)) for p in plist) / max(1, len(plist)), 1)
+        mbps_sum = round(sum(float(p.get("mbps", 0.0)) for p in plist if p.get("stage") != "error"), 2)
+        eta_max = max((int(p.get("eta_s", 0)) for p in plist if p.get("stage") not in ("complete", "error")), default=0)
+        done_files = sum(int(p.get("files_done", 0)) for p in plist)
+        tot_files = sum(int(p.get("total_files", 0)) for p in plist)
+        any_synced = any(bool(p.get("synced")) for p in plist)
+        if stage_override:
+            stage = stage_override
+        elif all(p.get("stage") in ("complete", "error") for p in plist):
+            stage = "complete" if any(p.get("ok") for p in plist) else "error"
+        else:
+            stage = "transferring"
+        progress_detail_cb({
+            "stage": stage,
+            "file": f"{resolved.name} ({len(uniq)} devices)",
+            "sent_bytes": sent_b,
+            "total_bytes": total_b,
+            "remaining_bytes": rem_b,
+            "percent": pct,
+            "mbps": mbps_sum,
+            "eta_s": eta_max,
+            "files_done": done_files,
+            "total_files": tot_files,
+            "synced": any_synced,
+            "peers": plist,
+        })
+
+    def _send_one(target: tuple[str, int]) -> tuple[str, dict[str, Any] | None, str]:
+        ip, port = target
+        key = f"{ip}:{port}"
+
+        def _peer_cb(info: dict[str, Any]) -> None:
+            with agg_lock:
+                peers_map[key].update({
+                    "stage": info.get("stage", "transferring"),
+                    "percent": float(info.get("percent", 0.0)),
+                    "mbps": float(info.get("mbps", 0.0)),
+                    "sent_bytes": int(info.get("sent_bytes", 0)),
+                    "total_bytes": int(info.get("total_bytes", 1)),
+                    "eta_s": int(info.get("eta_s", 0)),
+                    "files_done": int(info.get("files_done", 0)),
+                    "total_files": int(info.get("total_files", 0)),
+                    "synced": bool(info.get("synced", False)),
+                })
+            _emit_agg()
+
+        try:
+            res = send_path(
+                ip, resolved, history_file, port=port,
+                compress=compress, mode=mode, progress_detail_cb=_peer_cb,
+            )
+            with agg_lock:
+                peers_map[key].update({
+                    "stage": "complete",
+                    "percent": 100.0,
+                    "mbps": float(res["mbps"]),
+                    "sent_bytes": int(res["total_bytes"]),
+                    "total_bytes": max(1, int(res["total_bytes"])),
+                    "eta_s": 0,
+                    "files_done": int(res["files"]),
+                    "total_files": int(res["files"]),
+                    "synced": True,
+                    "ok": True,
+                    "error": "",
+                })
+            _emit_agg()
+            return key, res, ""
+        except Exception as exc:  # noqa: BLE001
+            with agg_lock:
+                peers_map[key].update({
+                    "stage": "error",
+                    "ok": False,
+                    "error": str(exc),
+                })
+            _emit_agg()
+            return key, None, str(exc)
+
+    succeeded: list[str] = []
+    failed: list[dict[str, str]] = []
+    sample_res: dict[str, Any] | None = None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(uniq))) as pool:
+        for key, res, err in pool.map(_send_one, uniq):
+            if res is not None:
+                succeeded.append(key)
+                if sample_res is None:
+                    sample_res = res
+            else:
+                failed.append({"target": key, "error": err})
+
+    if not succeeded:
+        errs = "; ".join(f"{f['target']}: {f['error']}" for f in failed)
+        raise RuntimeError(f"All transfers failed ({errs})")
+
+    dt = max(1e-3, time.perf_counter() - t0)
+    assert sample_res is not None
+    per_peer_bytes = int(sample_res["total_bytes"])
+    total_delivered_bytes = per_peer_bytes * len(succeeded)
+    agg_mbps = round((total_delivered_bytes / (1024 * 1024)) / dt, 2)
+    return {
+        "ok": True,
+        "all_ok": len(failed) == 0,
+        "item": sample_res["item"],
+        "files": sample_res["files"],
+        "total_bytes": total_delivered_bytes,
+        "mbps": agg_mbps,
+        "elapsed_s": round(dt, 2),
+        "succeeded": succeeded,
+        "failed": failed,
+        "peers": [dict(v) for v in peers_map.values()],
+    }

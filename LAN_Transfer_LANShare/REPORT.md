@@ -13,7 +13,7 @@
 | **Peer Discovery** | Interface-bound UDP broadcast + `/24` unicast probes (`UDP :37021`, `LANSHARE_DISCOVER_V1` / `LANSHARE_PEER_V1`) plus ARP-cached TCP `FT_PING` (`:9443`) fallback, self-IP exclusion, and deduplication |
 | **Browser-Style Offline UI** | Pure local `web/lanshare.html` + `web/lanshare.css` (zero external URLs): **Light Mode** default + Dark Mode toggle, tab strip, navigation history, `lanshare://` omnibox, downloads ring flyout, bookmarks bar, InfoBar, toast stack, `/favicon.ico`, and foreground Windows Explorer launch (`_open_folder_windows`) |
 | **Built-In UAC Network Setup** | `tools/netsetup.py` integrated via `/local/lanshare/netsetup` and `--netsetup-exec` self-elevation (`ShellExecuteExW` `runas`) |
-| **Packaging & Verification** | Single `dist/LANShare/LANShare.exe` via `tools/build_exe.py`; **5/5** automated pytest tests + isolated standalone `.exe` verification |
+| **Packaging & Verification** | Single `dist/LANShare/LANShare.exe` via `tools/build_exe.py`; **6/6** automated pytest tests (including multi-device parallel transfer, `FT_CHAT` messaging, and `no-store` UI cache checks) + isolated standalone `.exe` verification |
 
 ---
 
@@ -38,6 +38,6 @@
 
 ## 3. Verification Summary
 
-- `cd LAN_Transfer_LANShare; python -m pytest tests -v -p no:cacheprovider`: **5 passed** (`test_lanshare.py` [3] + `test_netsetup.py` [2]).
+- `cd LAN_Transfer_LANShare; python -m pytest tests -v -p no:cacheprovider`: **6 passed** (`test_lanshare.py` [4] + `test_netsetup.py` [2]).
 - `python tools/build_exe.py` (`LAN_Transfer_LANShare/`): Produces standalone `LAN_Transfer_LANShare/dist/LANShare/LANShare.exe`.
 - Isolated standalone `.exe` verification: Verified `LANShare.exe` launched from an empty temporary directory serves `/` (`data-theme="light"`), `/static/lanshare.css` (`[data-theme="dark"]`), `/favicon.ico`, `/local/lanshare/status` (steady Wi-Fi without false LAN), `/local/lanshare/mode`, `/local/lanshare/role`, `/local/lanshare/test-peer`, and `/local/lanshare/netsetup` dry-runs.

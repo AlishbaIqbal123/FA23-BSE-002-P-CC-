@@ -2,7 +2,7 @@ import socket
 from pathlib import Path
 from fastapi.testclient import TestClient
 
-from lanshare.engine import LanShareReceiver, read_history, send_path
+from lanshare.engine import LanShareReceiver, read_history, send_path, send_path_multi
 from lanshare.protocol import discover_peers, sha256_file
 import lanshare.web_app as lanshare_web_app
 from lanshare.web_app import create_lanshare_ui_app
@@ -130,6 +130,8 @@ def test_lanshare_offline_ui_endpoints_and_validation(tmp_path: Path, monkeypatc
     html = (web_dir / "lanshare.html").read_text(encoding="utf-8")
     css = (web_dir / "lanshare.css").read_text(encoding="utf-8")
     assert "applyRole" in html and "Through Same Wi-Fi" in html and "Through Direct LAN" in html
+    assert "manual-ip-fold" in html and "Select File or Folder" in html
+    assert html.index("Select File or Folder") < html.index("Choose Device(s) on Same Network")
     assert 'data-theme="light"' in html and "toggleTheme" in html
     assert '[data-theme="light"]' in css and '[data-theme="dark"]' in css
 
@@ -153,6 +155,7 @@ def test_lanshare_offline_ui_endpoints_and_validation(tmp_path: Path, monkeypatc
     assert st.status_code == 200
     sj = st.json()
     assert sj["role"] == "both" and "network" in sj and "network_alert" in sj and sj.get("ui_version")
+    assert isinstance(sj.get("peers"), list)
 
     # Mode toggle
     assert c.post("/local/lanshare/mode", json={"mode": "wifi"}).status_code == 200
@@ -188,5 +191,67 @@ def test_lanshare_offline_ui_endpoints_and_validation(tmp_path: Path, monkeypatc
 
     ns_an = c.post("/local/lanshare/netsetup", json={"action": "analyze", "dry_run": True})
     assert ns_an.status_code == 200 and "Host:" in ns_an.json()["log"]
+
+
+def test_lanshare_multi_device_transfer_and_chat(tmp_path: Path):
+    src = tmp_path / "broadcast_pkg"
+    (src / "nested").mkdir(parents=True)
+    (src / "note.txt").write_bytes(b"multi-device-payload" * 400)
+    (src / "nested" / "clip.bin").write_bytes(bytes(range(128)) * 300)
+
+    rx1 = LanShareReceiver(
+        save_dir=tmp_path / "rx1_save",
+        history_file=tmp_path / "rx1_hist.json",
+        tcp_port=_free_port(socket.SOCK_STREAM),
+        udp_port=_free_port(socket.SOCK_DGRAM),
+    )
+    rx2 = LanShareReceiver(
+        save_dir=tmp_path / "rx2_save",
+        history_file=tmp_path / "rx2_hist.json",
+        tcp_port=_free_port(socket.SOCK_STREAM),
+        udp_port=_free_port(socket.SOCK_DGRAM),
+    )
+    rx1.start()
+    rx2.start()
+    try:
+        agg_events: list[dict] = []
+        res = send_path_multi(
+            [("127.0.0.1", rx1.tcp_port), ("127.0.0.1", rx2.tcp_port)],
+            src,
+            tmp_path / "tx_multi_hist.json",
+            mode="wifi",
+            progress_detail_cb=lambda info: agg_events.append(dict(info)),
+        )
+        assert res["ok"] and res["all_ok"] and len(res["succeeded"]) == 2
+        assert sha256_file(rx1.save_dir / "broadcast_pkg" / "note.txt") == sha256_file(src / "note.txt")
+        assert sha256_file(rx2.save_dir / "broadcast_pkg" / "nested" / "clip.bin") == sha256_file(src / "nested" / "clip.bin")
+        assert agg_events and len(agg_events[-1].get("peers", [])) == 2
+
+        ui_app = create_lanshare_ui_app(base_dir=tmp_path / "ui_chat", auto_start_rx=False)
+        c = TestClient(ui_app)
+
+        # Validation on /local/lanshare/chat/send
+        assert c.post("/local/lanshare/chat/send", json={"target_ip": "127.0.0.1", "text": "   "}).status_code == 400
+        assert c.post("/local/lanshare/chat/send", json={"target_ip": "", "text": "hello"}).status_code == 400
+
+        chat_resp = c.post("/local/lanshare/chat/send", json={
+            "targets": [{"ip": "127.0.0.1", "port": rx1.tcp_port}, {"ip": "127.0.0.1", "port": rx2.tcp_port}],
+            "text": "Hey team, files incoming!",
+            "mode": "wifi",
+        })
+        assert chat_resp.status_code == 200
+        cj = chat_resp.json()
+        assert cj["ok"] is True and len(cj["delivered"]) == 2 and len(cj["failed"]) == 0
+        assert rx1.get_messages()[-1]["text"] == "Hey team, files incoming!"
+        assert rx2.get_messages()[-1]["text"] == "Hey team, files incoming!"
+        assert rx1.progress["stage"] != "error" and rx2.progress["stage"] != "error"
+
+        st = c.get("/local/lanshare/status").json()
+        assert len(st["messages"]) == 1 and st["messages"][0]["text"] == "Hey team, files incoming!"
+        assert c.post("/local/lanshare/chat/clear").status_code == 200
+        assert c.get("/local/lanshare/status").json()["messages"] == []
+    finally:
+        rx1.stop()
+        rx2.stop()
 
     assert c.post("/local/lanshare/netsetup", json={"action": "bogus"}).status_code == 400

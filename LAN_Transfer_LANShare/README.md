@@ -54,11 +54,11 @@ Both recordings are synchronized frame-for-frame to demonstrate real-time **`FT_
 2. **Real-Time Client ↔ Server Performance & Percentage Sync (`FT_PROGRESS`)**
    - Receiver streams `FT_PROGRESS` frames over the active TCP connection (at every integer percentage milestone, every 120 ms, and on `verifying`/`extracting`/`complete` transitions).
    - Client updates its progress ring, percentage readout, `MB/s` speed, ETA, stage chips, and live `<canvas>` throughput waveform directly from server-confirmed bytes.
-3. **Missing-IP & Disconnected-Network Notifications**
-   - Top browser InfoBar alerts immediately when Ethernet is unplugged, Wi-Fi is disconnected, only a `169.254.x.x` link-local IP is present, or no active IP exists (with a one-click mode-switch button when the alternate interface is up).
-   - Validates IPv4 addresses, adapter readiness, and local paths before transfer, plus a **Test Peer** TCP reachability check and toast Notification Center.
-4. **Browser-Style Offline UI With Light & Dark Mode (`web/lanshare.html` + `web/lanshare.css`)**
-   - Chromium-inspired tab strip (`Send & Discover`, `Receive Mode`, `Downloads & History`, `Network & LAN Setup`, `+` quick-transfer), Back/Forward/Reload navigation, interactive `lanshare://` omnibox, downloads activity ring flyout, bookmarks/quick-peers bar, and a **Light Mode** default with an instant Dark/Light theme toggle.
+3. **Missing-IP, Disconnected-Network & LAN/Wi-Fi Messaging (`FT_CHAT`)**
+   - Includes a dedicated **Messages** tab supporting 1-to-1 and broadcast messaging (`FT_CHAT`) across peers on the same Wi-Fi or Direct LAN, with live incoming toasts, unread badges, and delivery confirmation.
+   - Multi-device file/folder transfer (`send_path_multi`) lets you select multiple devices on the same network and send concurrently with per-device progress bars.
+4. **Modern Reactive Offline UI With Light & Dark Mode (`web/lanshare.html` + `web/lanshare.css`)**
+   - Sidebar-driven SPA shell (`Send Files`, `Messages`, `Receive Mode`, `History`, `LAN Setup`, `+ New Quick Transfer`), navigation controls, interactive `lanshare://` omnibox, downloads activity ring flyout, Light Mode default with Dark Mode toggle, and 4-layer `no-store` cache busting.
    - 100% offline assets with zero external URLs.
 5. **Single-EXE All-in-One Packaging & Built-In UAC Network Setup**
    - `LANShare.exe` includes the role switcher (`Dual Mode`, `Server / Receiver`, `Client / Sender`) and the full **Network & LAN Setup** tab (`192.168.50.1` / `192.168.50.2` wizard, custom IP, firewall rules, link diagnostics, and DHCP revert) using self-elevation via Windows UAC (`--netsetup-exec`), removing all `.bat` launchers.
@@ -74,7 +74,7 @@ LAN_Transfer_LANShare/
   shared/                    constants.py (ports 9443/37021, cable subnet), netinfo.py, web_launcher.py
   web/                       Offline browser-style UI (lanshare.html, lanshare.css)
   tools/                     netsetup.py (Ethernet/Wi-Fi IP & firewall setup), build_exe.py (single LANShare.exe bundler)
-  tests/                     5 automated tests (test_lanshare.py, test_netsetup.py)
+  tests/                     6 automated tests (test_lanshare.py, test_netsetup.py)
   docs/                      PRD, Architecture, Protocol, Network, and Testing specifications
   Screenshot and recording/  Live screenshots, Top/Bottom LinkedIn comparison MP4, animated GIF, raw recordings
 ```
@@ -93,7 +93,7 @@ LAN_Transfer_LANShare/
 cd LAN_Transfer_LANShare
 pip install -r requirements.txt
 python lanshare/web_app.py                     # Dual mode UI on http://127.0.0.1:8446
-python -m pytest tests -v -p no:cacheprovider  # Run all 5 LANShare tests
+python -m pytest tests -v -p no:cacheprovider  # Run all 6 LANShare tests
 ```
 
 ---
@@ -108,4 +108,4 @@ python -m pytest tests -v -p no:cacheprovider  # Run all 5 LANShare tests
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Module map, full-duplex TCP progress sync, and UAC self-elevation design |
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | Binary TCP frames (`:9443`), UDP discovery (`:37021`), and local HTTP `/local/lanshare/*` API |
 | [`docs/NETWORK.md`](docs/NETWORK.md) | Direct Ethernet (`192.168.50.x`), Same Wi-Fi setup, Windows Firewall rules, and troubleshooting |
-| [`docs/TESTING.md`](docs/TESTING.md) | Automated `pytest` breakdown (**5 tests**) and isolated standalone `LANShare.exe` verification |
+| [`docs/TESTING.md`](docs/TESTING.md) | Automated `pytest` breakdown (**6 tests**) and isolated standalone `LANShare.exe` verification |

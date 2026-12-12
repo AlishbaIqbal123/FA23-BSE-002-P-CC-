@@ -22,4 +22,5 @@ dist/
 *.spec
 LANShare_Received/
 lanshare_history.json
+lanshare_messages.json
 .netsetup_backup.json

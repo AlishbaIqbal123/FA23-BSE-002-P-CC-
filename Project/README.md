@@ -13,7 +13,7 @@ This workspace is cleanly separated into two independent applications plus the l
 ## Quick Verification Commands
 
 ```powershell
-# 1. LANShare standalone suite (5 tests)
+# 1. LANShare standalone suite (6 tests)
 cd lanshare
 python -m pytest tests -v -p no:cacheprovider
 

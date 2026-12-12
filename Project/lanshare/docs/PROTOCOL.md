@@ -31,6 +31,7 @@ Every frame is prefixed with a 5-byte big-endian header: `>BI` (`1-byte msg_type
 | `6` | `FT_ACK` | Receiver → Sender | JSON `{ok, saved_count, total_bytes, mbps, elapsed_s, error}` (or `{ok: true, pong: true, ...}` for `FT_PING`) |
 | `7` | `FT_PROGRESS` | Receiver → Sender | JSON `{active, stage, file, received_bytes, total_bytes, remaining_bytes, percent, mbps, eta_s, files_done, total_files, peer, mode, synced}` |
 | `8` | `FT_PING` | Sender/Probe → Receiver | Empty (`b""`); lightweight reachability / peer-info check without modifying transfer state or history |
+| `9` | `FT_CHAT` | Sender → Receiver(s) | JSON `{id, sender_name, text, ts, mode}`; 1-to-1 or multi-device LAN/Wi-Fi chat message acknowledged via `FT_ACK` |
 
 ---
 
@@ -42,13 +43,14 @@ Every frame is prefixed with a 5-byte big-endian header: `>BI` (`1-byte msg_type
 | `/static/lanshare.css` | `GET` | Serves offline `web/lanshare.css` |
 | `/favicon.ico` | `GET` | Serves locally generated PNG window icon (`200 OK`) |
 | `/.well-known/appspecific/com.chrome.devtools.json` | `GET` | Returns `{}` cleanly for Chromium/Edge DevTools |
-| `/local/lanshare/status` | `GET` | Returns `role`, `is_admin`, `ip`, `mode_ip`, `ip_missing`, `selected_mode`, `network`, `network_alert`, `receiver_running`, `rx_progress`, `tx_progress`, `history` |
+| `/local/lanshare/status` | `GET` | Returns `ui_version`, `role`, `is_admin`, `ip`, `mode_ip`, `ip_missing`, `selected_mode`, `network`, `network_alert`, `receiver_running`, `rx_progress`, `tx_progress`, `history`, `messages` |
 | `/local/lanshare/discover?mode=lan\|wifi\|all` | `GET` | Runs bound UDP `:37021` + ARP TCP `FT_PING` peer discovery scoped to the selected transport |
 | `/local/lanshare/mode` | `POST` | Sets active transport mode (`{"mode": "lan" \| "wifi"}`) |
 | `/local/lanshare/role` | `POST` | Switches node role (`{"role": "both" \| "server" \| "client"}`) and auto-starts receiver for `both`/`server` |
 | `/local/lanshare/network/refresh` | `POST` | Forces fresh `list_adapters(use_cache=False)` adapter scan |
 | `/local/lanshare/test-peer` | `POST` | Validates IPv4 & local interface readiness; sends `FT_PING` probe to measure TCP latency and receiver readiness |
-| `/local/lanshare/send` | `POST` | Validates target IP, path, and active mode link; starts background `send_path()` |
+| `/local/lanshare/send` | `POST` | Validates target IP(s) (`target_ip` / `targets`), path, and active mode link; starts parallel `send_path_multi()` |
+| `/local/lanshare/chat/send`, `/local/lanshare/chat/clear` | `POST` | Sends a `FT_CHAT` message to 1 or multiple devices (`send_chat_message`) or clears chat history |
 | `/local/lanshare/receiver/toggle` | `POST` | Starts or stops `LanShareReceiver` |
 | `/local/lanshare/pick-file`, `/local/lanshare/pick-folder` | `POST` | Top-most native Windows file/folder picker dialogs |
 | `/local/lanshare/save-dir`, `/local/lanshare/open-save` | `POST` | Updates or opens the received-files folder in foreground Windows Explorer (`_open_folder_windows`) |

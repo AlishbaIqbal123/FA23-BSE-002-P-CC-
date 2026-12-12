@@ -57,9 +57,10 @@ FT_BATCH_END = 5  # end of transfer session
 FT_ACK = 6        # JSON {ok, error, saved_count, total_bytes}
 FT_PROGRESS = 7   # JSON live receiver->sender progress sync
 FT_PING = 8       # Lightweight reachability / peer-info probe
+FT_CHAT = 9       # Peer-to-peer chat / broadcast message JSON
 
 VALID_FRAME_TYPES = {
-    FT_META, FT_FILE_HDR, FT_FILE_DATA, FT_FILE_END, FT_BATCH_END, FT_ACK, FT_PROGRESS, FT_PING,
+    FT_META, FT_FILE_HDR, FT_FILE_DATA, FT_FILE_END, FT_BATCH_END, FT_ACK, FT_PROGRESS, FT_PING, FT_CHAT,
 }
 
 

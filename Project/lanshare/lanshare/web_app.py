@@ -28,7 +28,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from lanshare.engine import LanShareReceiver, read_history, send_path
+from lanshare.engine import LanShareReceiver, read_history, send_chat_message, send_path_multi
 from lanshare.protocol import FT_PING, LANSHARE_TCP_PORT, LANSHARE_UDP_PORT, discover_peers, send_frame
 from shared.netinfo import network_modes_status, same_subnet, valid_ipv4
 from shared.web_launcher import open_app_window, web_dir
@@ -47,11 +47,22 @@ def ui_asset_hash(wdir: Path | None = None) -> str:
 
 
 class SendBody(BaseModel):
-    target_ip: str
+    target_ip: str = ""
+    target_ips: list[str] = []
+    targets: list[dict[str, Any]] = []
     port: int = LANSHARE_TCP_PORT
     path: str
     compress: bool = False
     mode: str = "lan"
+
+
+class ChatSendBody(BaseModel):
+    target_ip: str = ""
+    target_ips: list[str] = []
+    targets: list[dict[str, Any]] = []
+    port: int = LANSHARE_TCP_PORT
+    text: str
+    mode: str = "wifi"
 
 
 class ModeBody(BaseModel):
@@ -250,15 +261,19 @@ def create_lanshare_ui_app(
     base_dir: Path | None = None,
     auto_start_rx: bool | None = True,
     role: str = "both",
+    enable_bg_discovery: bool | None = None,
 ) -> FastAPI:
     role = role if role in ("both", "server", "client") else "both"
     if auto_start_rx is None:
         auto_start_rx = role in ("both", "server")
+    if enable_bg_discovery is None:
+        enable_bg_discovery = bool(auto_start_rx)
     base = base_dir or (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT)
     save_dir = base / "LANShare_Received"
     history_file = base / "lanshare_history.json"
+    msg_file = base / "lanshare_messages.json"
 
-    rx = LanShareReceiver(save_dir=save_dir, history_file=history_file)
+    rx = LanShareReceiver(save_dir=save_dir, history_file=history_file, msg_file=msg_file)
     if auto_start_rx:
         try:
             rx.start()
@@ -282,6 +297,7 @@ def create_lanshare_ui_app(
         "synced": False,
         "done_msg": "",
         "ok": True,
+        "peers": [],
     }
     init_net = network_modes_status()
     init_rec = init_net.get("recommended_mode", "none")
@@ -294,6 +310,11 @@ def create_lanshare_ui_app(
         "user_picked": False,
         "refreshing": False,
         "ready": True,
+    }
+    peer_cache: dict[str, Any] = {
+        "peers": [],
+        "ts": 0.0,
+        "scanning": False,
     }
 
     def _compute_alert(mode: str, net: dict[str, Any]) -> dict[str, str]:
@@ -360,7 +381,32 @@ def create_lanshare_ui_app(
         finally:
             net_cache["refreshing"] = False
 
+    def _refresh_peers(mode_norm: str = "all") -> list[dict[str, Any]]:
+        if peer_cache["scanning"]:
+            return list(peer_cache["peers"])
+        peer_cache["scanning"] = True
+        try:
+            peers = discover_peers(timeout=1.4, port=LANSHARE_UDP_PORT, mode=mode_norm)
+            peer_cache["peers"] = peers
+            peer_cache["ts"] = time.monotonic()
+            return peers
+        except Exception:
+            return list(peer_cache["peers"])
+        finally:
+            peer_cache["scanning"] = False
+
+    def _bg_peer_loop() -> None:
+        while True:
+            try:
+                if not tx_state["active"]:
+                    _refresh_peers(net_cache.get("selected_mode", "all"))
+            except Exception:
+                pass
+            time.sleep(5.0)
+
     threading.Thread(target=_refresh_net, daemon=True).start()
+    if enable_bg_discovery:
+        threading.Thread(target=_bg_peer_loop, daemon=True).start()
 
     app = FastAPI(title="LANShare UI")
     wdir = web_dir()
@@ -407,6 +453,8 @@ def create_lanshare_ui_app(
         _refresh_net(force=False)
         net = net_cache["net"]
         peers = discover_peers(timeout=2.0, port=LANSHARE_UDP_PORT, mode=mode_norm)
+        peer_cache["peers"] = peers
+        peer_cache["ts"] = time.monotonic()
         warning = ""
         if mode_norm in ("lan", "wifi") and not net[mode_norm]["available"]:
             warning = net[mode_norm]["issue"]
@@ -529,14 +577,40 @@ def create_lanshare_ui_app(
                 ) from exc
         return {"running": rx.running}
 
+    def _parse_targets(
+        target_ip: str = "",
+        target_ips: list[str] | None = None,
+        targets: list[dict[str, Any]] | None = None,
+        default_port: int = LANSHARE_TCP_PORT,
+    ) -> list[tuple[str, int]]:
+        raw: list[tuple[str, int]] = []
+        for item in targets or []:
+            ip = str(item.get("ip", "")).strip()
+            pt = int(item.get("port") or default_port)
+            if ip:
+                raw.append((ip, pt))
+        for ip in target_ips or []:
+            s = str(ip).strip()
+            if s:
+                raw.append((s, int(default_port)))
+        if target_ip.strip():
+            raw.append((target_ip.strip(), int(default_port)))
+        if not raw:
+            raise HTTPException(status_code=400, detail="Receiver IP is missing. Scan for peers or enter a valid IPv4 address.")
+        out: list[tuple[str, int]] = []
+        seen: set[tuple[str, int]] = set()
+        for ip, pt in raw:
+            if not valid_ipv4(ip):
+                raise HTTPException(status_code=400, detail=f"Invalid Receiver IPv4 address: {ip!r}")
+            if (ip, pt) not in seen:
+                seen.add((ip, pt))
+                out.append((ip, pt))
+        return out
+
     @app.post("/local/lanshare/send")
     def start_send(body: SendBody):
-        target_ip = body.target_ip.strip()
+        resolved_targets = _parse_targets(body.target_ip, body.target_ips, body.targets, body.port)
         mode = body.mode if body.mode in ("lan", "wifi") else net_cache["selected_mode"]
-        if not target_ip:
-            raise HTTPException(status_code=400, detail="Receiver IP is missing. Scan for peers or enter a valid IPv4 address.")
-        if not valid_ipv4(target_ip):
-            raise HTTPException(status_code=400, detail=f"Invalid Receiver IPv4 address: {target_ip!r}")
 
         src = Path(body.path.strip())
         if not body.path.strip() or not src.exists():
@@ -544,7 +618,7 @@ def create_lanshare_ui_app(
 
         _refresh_net(force=False)
         net = net_cache["net"]
-        if not target_ip.startswith("127.") and not net[mode]["available"]:
+        if any(not ip.startswith("127.") for ip, _ in resolved_targets) and not net[mode]["available"]:
             raise HTTPException(status_code=400, detail=net[mode]["issue"])
 
         if tx_state["active"]:
@@ -561,17 +635,24 @@ def create_lanshare_ui_app(
             "eta_s": 0,
             "files_done": 0,
             "total_files": 0,
-            "file": src.name,
+            "file": src.name if len(resolved_targets) == 1 else f"{src.name} ({len(resolved_targets)} devices)",
             "mode": mode,
             "synced": False,
             "done_msg": "",
             "ok": True,
+            "peers": [
+                {
+                    "ip": ip, "port": pt, "stage": "connecting", "percent": 0.0,
+                    "mbps": 0.0, "sent_bytes": 0, "total_bytes": 1, "synced": False, "ok": True, "error": "",
+                }
+                for ip, pt in resolved_targets
+            ],
         })
 
         def _worker() -> None:
             try:
                 def _detail(info: dict[str, Any]) -> None:
-                    tx_state.update({
+                    upd: dict[str, Any] = {
                         "stage": info.get("stage", "transferring"),
                         "sent_bytes": info.get("sent_bytes", 0),
                         "total_bytes": info.get("total_bytes", 1),
@@ -583,16 +664,25 @@ def create_lanshare_ui_app(
                         "total_files": info.get("total_files", 0),
                         "file": info.get("file", src.name),
                         "synced": bool(info.get("synced", False)),
-                    })
+                    }
+                    if "peers" in info:
+                        upd["peers"] = info["peers"]
+                    tx_state.update(upd)
 
-                res = send_path(
-                    target_ip,
+                res = send_path_multi(
+                    resolved_targets,
                     src,
                     history_file,
-                    port=body.port,
                     compress=body.compress,
                     mode=mode,
                     progress_detail_cb=_detail,
+                )
+                n_ok = len(res.get("succeeded", []))
+                n_tot = len(resolved_targets)
+                done_prefix = (
+                    f"Sent {res['item']}"
+                    if n_tot == 1
+                    else f"Sent {res['item']} to {n_ok}/{n_tot} devices"
                 )
                 tx_state.update({
                     "active": False,
@@ -600,10 +690,11 @@ def create_lanshare_ui_app(
                     "percent": 100.0,
                     "remaining_bytes": 0,
                     "eta_s": 0,
-                    "ok": True,
+                    "ok": bool(res.get("all_ok", True)),
                     "synced": True,
+                    "peers": res.get("peers", tx_state["peers"]),
                     "done_msg": (
-                        f"Sent {res['item']} ({res['files']} files, "
+                        f"{done_prefix} ({res['files']} files, "
                         f"{res['total_bytes']/(1024*1024):.2f} MB) @ {res['mbps']} MB/s in {res['elapsed_s']}s"
                     ),
                 })
@@ -616,7 +707,31 @@ def create_lanshare_ui_app(
                 })
 
         threading.Thread(target=_worker, daemon=True).start()
-        return {"started": True, "mode": mode}
+        return {"started": True, "mode": mode, "target_count": len(resolved_targets)}
+
+    @app.post("/local/lanshare/chat/send")
+    def chat_send(body: ChatSendBody):
+        clean_text = body.text.strip()
+        if not clean_text:
+            raise HTTPException(status_code=400, detail="Message text cannot be empty.")
+        resolved_targets = _parse_targets(body.target_ip, body.target_ips, body.targets, body.port)
+        mode = body.mode if body.mode in ("lan", "wifi") else net_cache["selected_mode"]
+        _refresh_net(force=False)
+        net = net_cache["net"]
+        if any(not ip.startswith("127.") for ip, _ in resolved_targets) and not net[mode]["available"]:
+            raise HTTPException(status_code=400, detail=net[mode]["issue"])
+        entry = send_chat_message(resolved_targets, clean_text, msg_file, mode=mode)
+        return {
+            "ok": entry["ok"],
+            "message": entry,
+            "delivered": entry.get("delivered", []),
+            "failed": entry.get("failed", []),
+        }
+
+    @app.post("/local/lanshare/chat/clear")
+    def chat_clear():
+        rx.clear_messages()
+        return {"ok": True}
 
     @app.post("/local/lanshare/role")
     def set_role(body: RoleBody):
@@ -686,6 +801,8 @@ def create_lanshare_ui_app(
             "rx_progress": rx.progress,
             "tx_progress": tx_state,
             "history": read_history(history_file),
+            "messages": rx.get_messages(),
+            "peers": list(peer_cache["peers"]),
         }
 
     return app
