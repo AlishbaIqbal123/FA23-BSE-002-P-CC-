@@ -578,6 +578,8 @@
     let chatUnread = 0;
     let chatInitialized = false;
     const seenMsgIds = new Set();
+    const renderedMsgIds = new Set();
+    let lastRenderedMsgSig = '';
 
     function applyTheme(theme) {
       const t = theme === 'dark' ? 'dark' : 'light';
@@ -671,6 +673,7 @@
       if (id === 'chat') {
         chatUnread = 0;
         updateChatBadge();
+        if (!knownPeers.length) discoverPeers(false);
         const box = document.getElementById('chat-messages');
         if (box) box.scrollTop = box.scrollHeight;
       }
@@ -870,10 +873,12 @@
     }
 
     function mergeDiscoveredPeers(items) {
-      const manuals = knownPeers.filter(p => p.manual);
+      const preserved = knownPeers.filter(p => p.manual || p.learned);
       const merged = [...(items || [])];
-      manuals.forEach(m => {
-        if (!merged.some(x => x.ip === m.ip && Number(x.port) === Number(m.port))) merged.push(m);
+      preserved.forEach(m => {
+        if (!merged.some(x => x.ip === m.ip && Number(x.port || 9443) === Number(m.port || 9443))) {
+          merged.push(m);
+        }
       });
       knownPeers = merged;
 
@@ -931,18 +936,29 @@
     function renderMessages(msgs) {
       const box = document.getElementById('chat-messages');
       if (!box) return;
+      const list = msgs || [];
+      const sig = JSON.stringify(list.map(m => [
+        m.id, m.direction, m.ok, m.text, m.ts,
+        (m.delivered || []).length, (m.failed || []).length,
+      ]));
+      if (sig === lastRenderedMsgSig) return;
+      lastRenderedMsgSig = sig;
+
       const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 80;
-      if (!msgs || !msgs.length) {
+      if (!list.length) {
+        renderedMsgIds.clear();
         box.innerHTML = '<div class="chat-empty">Select one or more devices on the left and send an instant message over LAN or Wi-Fi.</div>';
         return;
       }
-      box.innerHTML = msgs.map(m => {
+      const animateNew = renderedMsgIds.size > 0;
+      box.innerHTML = list.map(m => {
         const isOut = m.direction === 'out';
+        const isNew = animateNew && !renderedMsgIds.has(m.id);
         const deliv = isOut && m.delivered ? `✓ Sent to ${m.delivered.length}/${(m.targets || []).length || m.delivered.length}` : '';
         const fail = isOut && m.failed && m.failed.length ? ` (${m.failed.length} failed)` : '';
         const who = isOut ? `You → ${esc(m.peer)}` : `${esc(m.sender_name || m.peer)} (${esc(m.peer)})`;
         return `
-          <div class="msg-row ${isOut ? 'out' : 'in'}">
+          <div class="msg-row ${isOut ? 'out' : 'in'}${isNew ? ' msg-new' : ''}">
             <div class="msg-meta">
               <strong>${who}</strong>
               <span>${esc(m.ts || '')}</span>
@@ -951,6 +967,7 @@
             <div class="msg-bubble">${esc(m.text)}</div>
           </div>`;
       }).join('');
+      list.forEach(m => renderedMsgIds.add(m.id));
       if (nearBottom) box.scrollTop = box.scrollHeight;
     }
 
@@ -1519,7 +1536,24 @@
 
         // Messages & incoming alert detection
         const msgs = d.messages || [];
+        let learnedPeer = false;
         msgs.forEach(m => {
+          if (m.direction === 'in' && m.peer) {
+            if (!knownPeers.some(p => p.ip === m.peer)) {
+              const peerObj = {
+                ip: m.peer,
+                port: 9443,
+                hostname: m.sender_name || m.peer,
+                transport: m.mode || 'wifi',
+                learned: true,
+              };
+              knownPeers.push(peerObj);
+              if (!chatTargets.length) {
+                chatTargets.push({ ip: peerObj.ip, port: peerObj.port, hostname: peerObj.hostname });
+              }
+              learnedPeer = true;
+            }
+          }
           if (!seenMsgIds.has(m.id)) {
             seenMsgIds.add(m.id);
             if (chatInitialized && m.direction === 'in') {
@@ -1531,6 +1565,7 @@
             }
           }
         });
+        if (learnedPeer) renderPeersUI();
         chatInitialized = true;
         renderMessages(msgs);
 

@@ -838,7 +838,7 @@ def main() -> int:
         return 0 if res.get("ok") else 1
 
     ui_port = args.ui_port or (8447 if args.role == "client" else 8446)
-    app = create_lanshare_ui_app(auto_start_rx=(args.role != "client"), role=args.role)
+    app = create_lanshare_ui_app(auto_start_rx=True, role=args.role)
     if not args.no_browser:
         v_tag = ui_asset_hash()
         threading.Timer(0.8, lambda: open_app_window(f"http://127.0.0.1:{ui_port}/?v={v_tag}")).start()

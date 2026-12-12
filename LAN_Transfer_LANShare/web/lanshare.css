@@ -782,6 +782,8 @@ main.browser-viewport {
   flex-direction: column;
   max-width: 82%;
   gap: 3px;
+}
+.msg-row.msg-new {
   animation: slideIn 0.18s ease;
 }
 .msg-row.out { align-self: flex-end; align-items: flex-end; }
