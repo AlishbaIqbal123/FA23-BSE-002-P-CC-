@@ -26,10 +26,10 @@
     <div class="browser-toolbar">
       <div class="brand-cluster">
         <span class="brand-badge">LANShare</span>
-        <select id="role-select" class="role-select" title="Switch Node Role" onchange="switchRole(this.value)">
-          <option value="both">Dual Mode (Send &amp; Receive)</option>
-          <option value="server">Server / Receiver</option>
-          <option value="client">Client / Sender</option>
+        <select id="role-select" class="role-select" title="Switch Role" onchange="switchRole(this.value)">
+          <option value="both">Dual Mode</option>
+          <option value="server">Receiver</option>
+          <option value="client">Sender</option>
         </select>
         <div class="nav-controls">
           <button id="nav-back" class="icon-btn" title="Back" onclick="navBack()" disabled>&#8592;</button>
@@ -114,17 +114,17 @@
   <div class="app-shell">
     <aside class="sidebar">
       <div>
-        <div class="sidebar-label">Workspace</div>
+        <div class="sidebar-label">Menu</div>
         <nav class="sidebar-nav" role="tablist">
           <button class="b-tab active" data-tab="send" onclick="navigateTo('send')">
-            <span class="b-tab-left"><span class="tab-dot"></span><span>Send Files</span></span>
+            <span class="b-tab-left"><span class="tab-dot"></span><span>Send</span></span>
           </button>
           <button class="b-tab" data-tab="chat" onclick="navigateTo('chat')">
             <span class="b-tab-left"><span class="tab-dot"></span><span>Messages</span></span>
             <span id="chat-unread-badge" class="nav-badge">0</span>
           </button>
           <button class="b-tab" data-tab="recv" onclick="navigateTo('recv')">
-            <span class="b-tab-left"><span class="tab-dot"></span><span>Receive Mode</span></span>
+            <span class="b-tab-left"><span class="tab-dot"></span><span>Receive</span></span>
           </button>
           <button class="b-tab" data-tab="history" onclick="navigateTo('history')">
             <span class="b-tab-left"><span class="tab-dot"></span><span>History</span></span>
@@ -133,7 +133,7 @@
             <span class="b-tab-left"><span class="tab-dot"></span><span>LAN Setup</span></span>
           </button>
         </nav>
-        <button class="sidebar-new-btn" onclick="quickNewTransfer()">+ New Quick Transfer</button>
+        <button class="sidebar-new-btn" onclick="quickNewTransfer()">+ New Transfer</button>
       </div>
 
       <div class="sidebar-foot">
@@ -150,52 +150,41 @@
           <div class="col-stack">
             <div class="card">
               <div class="card-head">
-                <div>
-                  <div class="card-title"><span class="step-num">1</span>Select File or Folder to Share</div>
-                  <div class="metric-sub">Pick any file, video, or folder first — verified end-to-end with SHA-256 on every target.</div>
+                <div class="card-title"><span class="step-num">1</span>Select File or Folder</div>
+                <div class="row" style="gap:8px;">
+                  <button class="btn secondary sm" onclick="pickFile()">Browse File</button>
+                  <button class="btn secondary sm" onclick="pickFolder()">Browse Folder</button>
                 </div>
               </div>
 
               <div id="dropzone" class="dropzone">
-                <div class="row" style="justify-content:space-between;">
-                  <span class="metric-sub">Choose what to share across your local network:</span>
-                  <div class="row" style="gap:8px;">
-                    <button class="btn secondary sm" onclick="pickFile()">Browse File...</button>
-                    <button class="btn secondary sm" onclick="pickFolder()">Browse Folder...</button>
-                  </div>
-                </div>
-                <input id="src-path" placeholder="C:\path\to\file_or_folder" />
+                <input id="src-path" placeholder="Choose a file or folder, or paste a path..." />
               </div>
 
-              <div class="row" style="justify-content:space-between;">
-                <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
-                  <input id="zip-chk" type="checkbox" /> Compress Folder Stream (.zip)
-                </label>
-              </div>
+              <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
+                <input id="zip-chk" type="checkbox" /> Compress folder (.zip)
+              </label>
             </div>
 
             <div class="card">
               <div class="card-head">
-                <div>
-                  <div class="card-title"><span class="step-num">2</span>Choose Device(s) on Same Network (<span id="scan-mode-lbl">Same Wi-Fi</span>)</div>
-                  <div class="metric-sub">Devices running LANShare appear automatically. Tap 1 or multiple devices to send simultaneously.</div>
-                </div>
+                <div class="card-title"><span class="step-num">2</span>Choose Device(s) on Same Network (<span id="scan-mode-lbl">Same Wi-Fi</span>)</div>
                 <div class="row" style="gap:6px;">
                   <button class="btn secondary sm" onclick="discoverPeers(true)">Refresh</button>
-                  <button class="btn secondary sm" onclick="selectAllSendTargets()">Select All</button>
+                  <button class="btn secondary sm" onclick="selectAllSendTargets()">All</button>
                   <button class="btn secondary sm" onclick="clearSendTargets()">Clear</button>
                 </div>
               </div>
 
               <div class="sub-section">
                 <div class="row" style="justify-content:space-between;">
-                  <span class="metric-sub" style="font-size:0.78rem;font-weight:700;">Selected Recipients (<span id="selected-count">0</span>)</span>
+                  <span class="metric-sub" style="font-size:0.78rem;font-weight:700;">Selected (<span id="selected-count">0</span>)</span>
                   <div id="selected-targets-chips" class="chips-wrap">
-                    <span class="metric-sub" style="font-size:0.76rem;">Tap any available device below</span>
+                    <span class="metric-sub" style="font-size:0.76rem;">Tap a device below</span>
                   </div>
                 </div>
                 <div id="peer-list" style="display:flex;flex-direction:column;gap:7px;">
-                  <div class="metric-sub">Scanning same network automatically...</div>
+                  <div class="metric-sub">Scanning network...</div>
                 </div>
               </div>
 
@@ -204,15 +193,15 @@
               </div>
 
               <details class="manual-ip-fold">
-                <summary>Device not listed? Connect by IP (optional)</summary>
+                <summary>Add device by IP</summary>
                 <div class="manual-ip-body">
-                  <label style="flex:1;min-width:165px;">Device IPv4
-                    <input id="peer-ip" placeholder="192.168.100.x or 192.168.50.1" />
+                  <label style="flex:1;min-width:165px;">IPv4
+                    <input id="peer-ip" placeholder="192.168.x.x" />
                   </label>
                   <label style="width:92px;">Port
                     <input id="peer-port" type="number" value="9443" />
                   </label>
-                  <button class="btn secondary" onclick="addManualTarget('send')">+ Add Device</button>
+                  <button class="btn secondary" onclick="addManualTarget('send')">+ Add</button>
                   <button class="btn secondary" onclick="testPeerConnection()">Test</button>
                 </div>
               </details>
@@ -221,10 +210,10 @@
             <div class="card">
               <div class="card-head">
                 <div>
-                  <div class="card-title">Connection Path (Same Wi-Fi or Direct LAN)</div>
-                  <div id="role-title" class="metric-sub">Active network transport used for discovery and transfers.</div>
+                  <div class="card-title">Connection Path</div>
+                  <div id="role-title" class="metric-sub" style="display:none;"></div>
                 </div>
-                <button class="btn secondary sm" onclick="refreshNetwork(true)">Refresh Adapters</button>
+                <button class="btn secondary sm" onclick="refreshNetwork(true)">Refresh</button>
               </div>
               <div class="mode-grid">
                 <div id="send-card-lan" class="mode-card" onclick="selectMode('lan')">
@@ -252,7 +241,7 @@
             <div class="card">
               <div class="card-head">
                 <div>
-                  <div class="card-title">Live Sender Performance (Synced with Receivers)</div>
+                  <div class="card-title">Transfer Progress</div>
                   <div id="tx-msg" class="metric-sub">Ready to transfer.</div>
                 </div>
                 <span id="tx-sync-pill" class="pill">Idle</span>
@@ -292,24 +281,21 @@
           <div class="col-stack">
             <div class="card">
               <div class="card-head">
-                <div>
-                  <div class="card-title">Available Devices on Network</div>
-                  <div class="metric-sub">Devices running LANShare appear automatically. Tap 1 device for direct chat or Select All to broadcast.</div>
-                </div>
+                <div class="card-title">Devices</div>
                 <div class="row" style="gap:6px;">
                   <button class="btn secondary sm" onclick="discoverPeers(true)">Refresh</button>
-                  <button class="btn secondary sm" onclick="selectAllChatTargets()">Select All</button>
+                  <button class="btn secondary sm" onclick="selectAllChatTargets()">All</button>
                   <button class="btn secondary sm" onclick="clearChatTargets()">Clear</button>
                 </div>
               </div>
               <div id="chat-peer-list" style="display:flex;flex-direction:column;gap:7px;">
-                <div class="metric-sub">Scanning same network automatically...</div>
+                <div class="metric-sub">Scanning network...</div>
               </div>
               <details class="manual-ip-fold">
-                <summary>Device not listed? Add by IP (optional)</summary>
+                <summary>Add device by IP</summary>
                 <div class="manual-ip-body">
-                  <label style="flex:1;min-width:150px;">Recipient IPv4
-                    <input id="chat-manual-ip" placeholder="e.g. 192.168.100.27" />
+                  <label style="flex:1;min-width:150px;">IPv4
+                    <input id="chat-manual-ip" placeholder="192.168.x.x" />
                   </label>
                   <label style="width:90px;">Port
                     <input id="chat-manual-port" type="number" value="9443" />
@@ -324,33 +310,32 @@
             <div class="card">
               <div class="card-head">
                 <div>
-                  <div class="card-title">LAN &amp; Wi-Fi Live Messages</div>
+                  <div class="card-title">Messages</div>
                   <div id="chat-targets-chips" class="chips-wrap" style="margin-top:6px;">
-                    <span class="metric-sub" style="font-size:0.76rem;">No recipient selected</span>
+                    <span class="metric-sub" style="font-size:0.76rem;">No device selected</span>
                   </div>
                 </div>
-                <button class="btn secondary sm" onclick="clearChatHistory()">Clear Chat</button>
+                <button class="btn secondary sm" onclick="clearChatHistory()">Clear</button>
               </div>
 
               <div id="chat-fw-banner" class="alert warn" style="display:none;margin-bottom:10px;align-items:center;justify-content:space-between;gap:10px;">
-                <span>Windows Firewall rules for LANShare are not active yet. Enable them to receive messages and files.</span>
-                <button class="btn sm ok" onclick="enableFirewallUI()">Allow LANShare in Firewall</button>
+                <span>Firewall is blocking incoming messages.</span>
+                <button class="btn sm ok" onclick="enableFirewallUI()">Allow Firewall</button>
               </div>
               <div id="chat-messages" class="chat-box">
-                <div class="chat-empty">Select a recipient on the left and send a message across your local Wi-Fi or Direct LAN.</div>
+                <div class="chat-empty">Select a device on the left to start chatting.</div>
               </div>
 
               <div class="quick-msg-row">
-                <button class="quick-chip" onclick="useQuickMsg('Ready to receive files!')">Ready to receive files</button>
-                <button class="quick-chip" onclick="useQuickMsg('Sending files now!')">Sending files now!</button>
-                <button class="quick-chip" onclick="useQuickMsg('Transfer received cleanly, thank you!')">Received cleanly</button>
-                <button class="quick-chip" onclick="useQuickMsg('Please start Receiver Mode or open Firewall ports.')">Check Receiver / Firewall</button>
+                <button class="quick-chip" onclick="useQuickMsg('Ready to receive files!')">Ready to receive</button>
+                <button class="quick-chip" onclick="useQuickMsg('Sending files now!')">Sending now</button>
+                <button class="quick-chip" onclick="useQuickMsg('Transfer received cleanly, thank you!')">Received &#10003;</button>
               </div>
 
               <div class="row" style="align-items:stretch;">
-                <input id="chat-input" style="flex:1;" placeholder="Type a message and press Enter..."
+                <input id="chat-input" style="flex:1;" placeholder="Type a message..."
                        onkeydown="if(event.key==='Enter'){ event.preventDefault(); sendChatMessageUI(); }" />
-                <button id="chat-send-btn" class="btn ok" onclick="sendChatMessageUI()">Send Message</button>
+                <button id="chat-send-btn" class="btn ok" onclick="sendChatMessageUI()">Send</button>
               </div>
             </div>
           </div>
@@ -363,11 +348,8 @@
           <div class="col-stack">
             <div class="card">
               <div class="card-head">
-                <div>
-                  <div class="card-title">1. Receiver Network Mode</div>
-                  <div class="metric-sub">Share your active IP below with the Sender PC.</div>
-                </div>
-                <button class="btn secondary sm" onclick="refreshNetwork(true)">Refresh Adapters</button>
+                <div class="card-title">Network Mode</div>
+                <button class="btn secondary sm" onclick="refreshNetwork(true)">Refresh</button>
               </div>
               <div class="mode-grid">
                 <div id="recv-card-lan" class="mode-card" onclick="selectMode('lan')">
@@ -392,21 +374,21 @@
             <div class="card">
               <div class="card-head">
                 <div>
-                  <div class="card-title">2. Receiver Listener &amp; Save Destination</div>
-                  <div id="rx-ip-note" class="metric-sub">TCP :9443 | UDP Discovery :37021</div>
+                  <div class="card-title">Receiver &amp; Save Folder</div>
+                  <div id="rx-ip-note" class="metric-sub">Port 9443</div>
                 </div>
                 <div id="rx-ip" class="metric-val">--</div>
               </div>
               <div class="row">
                 <button id="rx-btn" class="btn ok" onclick="toggleReceiver()">Start Receiver</button>
                 <button class="btn secondary" onclick="copyLocalIp()">Copy IP</button>
-                <button class="btn secondary" onclick="openSaveDir()">Open Save Folder</button>
+                <button class="btn secondary" onclick="openSaveDir()">Open Folder</button>
               </div>
               <div class="sub-section">
-                <span class="metric-sub" style="font-size:0.78rem;font-weight:700;">Save Destination Folder</span>
+                <span class="metric-sub" style="font-size:0.78rem;font-weight:700;">Save To</span>
                 <div class="row" style="flex-wrap:nowrap;">
                   <input id="save-dir" style="flex:1;" readonly />
-                  <button class="btn secondary sm" onclick="pickSaveDir()">Change Folder...</button>
+                  <button class="btn secondary sm" onclick="pickSaveDir()">Change</button>
                 </div>
               </div>
             </div>
@@ -416,8 +398,8 @@
             <div class="card">
               <div class="card-head">
                 <div>
-                  <div class="card-title">Live Receiver Performance (Synced with Client)</div>
-                  <div id="rx-file" class="metric-sub">Waiting for incoming files...</div>
+                  <div class="card-title">Incoming Transfer</div>
+                  <div id="rx-file" class="metric-sub">Waiting for files...</div>
                 </div>
                 <span id="rx-sync-pill" class="pill">Idle</span>
               </div>
@@ -450,9 +432,9 @@
       <section id="view-history" class="view">
         <div class="card">
           <div class="card-head">
-            <div class="card-title">Downloads &amp; Transfer History</div>
+            <div class="card-title">Transfer History</div>
             <div class="row" style="flex-wrap:nowrap;">
-              <input id="hist-filter" style="min-width:220px;" placeholder="Filter by item, peer, or mode..." oninput="renderHistory()" />
+              <input id="hist-filter" style="min-width:200px;" placeholder="Search..." oninput="renderHistory()" />
               <button class="btn secondary sm" onclick="refresh()">Refresh</button>
             </div>
           </div>
@@ -474,84 +456,87 @@
             <div class="card">
               <div class="card-head">
                 <div>
-                  <div class="card-title">Direct LAN &amp; Firewall Setup Wizard</div>
-                  <div class="metric-sub">Configure static cable IPs (192.168.50.1 / .2) and Windows Firewall rules for Direct LAN &amp; Same Wi-Fi without affecting Wi-Fi internet.</div>
+                  <div class="card-title">Quick LAN &amp; Firewall Setup</div>
+                  <div class="metric-sub">1-click setup for direct Ethernet cable or Windows Firewall.</div>
                 </div>
-                <span id="ns-admin-pill" class="pill warn">UAC Prompts on Apply</span>
+                <span id="ns-admin-pill" class="pill warn">UAC on Apply</span>
               </div>
               <div class="action-grid">
-                <button class="btn ok" onclick="runNetSetup('wizard', 'server')">Setup Server (192.168.50.1 + FW)</button>
-                <button class="btn" onclick="runNetSetup('wizard', 'client')">Setup Client (192.168.50.2 + FW)</button>
-                <button class="btn secondary" onclick="runNetSetup('firewall', 'server')">Open Firewall Ports Only</button>
-                <button class="btn danger" onclick="runNetSetup('revert', 'client')">Undo / Revert to DHCP</button>
+                <button class="btn ok" onclick="runNetSetup('wizard', 'server')">Server (192.168.50.1)</button>
+                <button class="btn" onclick="runNetSetup('wizard', 'client')">Client (192.168.50.2)</button>
+                <button class="btn secondary" onclick="runNetSetup('firewall', 'server')">Allow Firewall</button>
+                <button class="btn danger" onclick="runNetSetup('revert', 'client')">Reset DHCP</button>
               </div>
-              <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
-                <input id="ns-dry-chk" type="checkbox" /> Preview Commands Only (Dry Run — no system changes)
-              </label>
             </div>
 
             <div class="card">
-              <div class="card-title">Custom Adapter IP Configuration</div>
-              <label>Network Adapter
-                <select id="ns-adapter">
-                  <option value="">Auto-pick Physical Wired Ethernet</option>
-                </select>
-              </label>
-              <div class="grid-2">
-                <label>Static IPv4 Address
-                  <input id="ns-ip" value="192.168.50.1" placeholder="192.168.50.1" />
+              <div class="card-title">Link Check</div>
+              <div class="row" style="align-items:flex-end;">
+                <label style="flex:1;">Peer IP
+                  <input id="ns-peer" value="192.168.50.1" placeholder="192.168.x.x" />
                 </label>
-                <label>Subnet Prefix Length
-                  <input id="ns-prefix" type="number" value="24" min="8" max="30" />
-                </label>
-              </div>
-              <div class="row">
-                <button class="btn" onclick="runCustomSet()">Apply Static IP</button>
-                <button class="btn secondary" onclick="runNetSetup('revert', 'client', true)">Revert Adapter to DHCP</button>
+                <button class="btn secondary" onclick="runNetSetup('test', 'client')">Test Link</button>
+                <button class="btn secondary" onclick="runNetSetup('analyze', 'client')">Analyze</button>
               </div>
             </div>
           </div>
 
           <div class="col-stack">
             <div class="card">
-              <div class="card-title">Full Link Test (Subnet + Ping + TCP + Discovery)</div>
-              <div class="metric-sub">Verify reachability to another PC over Direct LAN or Same Wi-Fi.</div>
-              <div class="row" style="align-items:flex-end;">
-                <label style="flex:1;">Peer IPv4 to Test
-                  <input id="ns-peer" value="192.168.50.1" placeholder="192.168.50.1 or Wi-Fi IP" />
+              <div class="card-head">
+                <div class="card-title">Setup Log</div>
+                <button class="btn secondary sm" onclick="document.getElementById('netsetup-log').textContent='Ready.'">Clear</button>
+              </div>
+              <pre id="netsetup-log" class="logbox">Ready.</pre>
+            </div>
+          </div>
+        </div>
+
+        <details class="manual-ip-fold">
+          <summary>Advanced: Custom IP &amp; Network Adapters</summary>
+          <div class="col-stack" style="margin-top:12px;">
+            <div class="card">
+              <div class="card-title">Custom Adapter IP</div>
+              <label>Adapter
+                <select id="ns-adapter">
+                  <option value="">Auto-pick Wired Ethernet</option>
+                </select>
+              </label>
+              <div class="grid-2">
+                <label>IPv4 Address
+                  <input id="ns-ip" value="192.168.50.1" placeholder="192.168.50.1" />
                 </label>
-                <button class="btn secondary" onclick="runNetSetup('test', 'client')">Run Link Test</button>
-                <button class="btn secondary" onclick="runNetSetup('analyze', 'client')">Analyze</button>
+                <label>Prefix Length
+                  <input id="ns-prefix" type="number" value="24" min="8" max="30" />
+                </label>
+              </div>
+              <div class="row" style="justify-content:space-between;align-items:center;">
+                <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
+                  <input id="ns-dry-chk" type="checkbox" /> Dry Run
+                </label>
+                <div class="row">
+                  <button class="btn" onclick="runCustomSet()">Apply IP</button>
+                  <button class="btn secondary" onclick="runNetSetup('revert', 'client', true)">Revert DHCP</button>
+                </div>
               </div>
             </div>
 
             <div class="card">
               <div class="card-head">
-                <div class="card-title">Network Setup &amp; Diagnostic Log</div>
-                <button class="btn secondary sm" onclick="document.getElementById('netsetup-log').textContent='Ready.'">Clear Log</button>
+                <div class="card-title">Network Adapters</div>
+                <button class="btn secondary sm" onclick="refreshNetwork(true)">Re-scan</button>
               </div>
-              <pre id="netsetup-log" class="logbox">Click any setup or diagnostic action to view live output here.</pre>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Adapter</th><th>Type</th><th>Status</th><th>IPv4 / Prefix</th><th>Link Speed</th><th>Class</th></tr>
+                  </thead>
+                  <tbody id="net-adapters-body"></tbody>
+                </table>
+              </div>
             </div>
           </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <div class="card-title">Network Adapter &amp; Connectivity Inspector</div>
-              <div class="metric-sub">Live status of physical LAN, Wi-Fi, and filtered virtual adapters on this PC.</div>
-            </div>
-            <button class="btn secondary sm" onclick="refreshNetwork(true)">Re-scan Adapters</button>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Adapter</th><th>Type</th><th>Status</th><th>IPv4 / Prefix</th><th>Link Speed</th><th>Class</th></tr>
-              </thead>
-              <tbody id="net-adapters-body"></tbody>
-            </table>
-          </div>
-        </div>
+        </details>
       </section>
     </main>
   </div>
@@ -828,7 +813,7 @@
               <span class="target-chip">${esc(t.hostname)} (${esc(t.ip)})
                 <button onclick="removeTarget('send', '${esc(t.ip)}', ${t.port})" title="Remove">&times;</button>
               </span>`).join('')
-          : '<span class="metric-sub" style="font-size:0.76rem;">Click devices below or add an IP</span>';
+          : '<span class="metric-sub" style="font-size:0.76rem;">Tap a device below</span>';
       }
       if (chipsChat) {
         chipsChat.innerHTML = chatTargets.length
@@ -836,10 +821,10 @@
               <span class="target-chip">${esc(t.hostname)} (${esc(t.ip)})
                 <button onclick="removeTarget('chat', '${esc(t.ip)}', ${t.port})" title="Remove">&times;</button>
               </span>`).join('')
-          : '<span class="metric-sub" style="font-size:0.76rem;">No recipient selected</span>';
+          : '<span class="metric-sub" style="font-size:0.76rem;">No device selected</span>';
       }
 
-      const emptyMsg = `<div class="metric-sub">Scanning same network automatically... Start LANShare on another PC or expand Connect by IP below.</div>`;
+      const emptyMsg = `<div class="metric-sub">No devices found yet. Open LANShare on another PC or add by IP below.</div>`;
       if (sBox) {
         sBox.innerHTML = knownPeers.length ? knownPeers.map(p => {
           const on = isSelected(sendTargets, p.ip, p.port);
