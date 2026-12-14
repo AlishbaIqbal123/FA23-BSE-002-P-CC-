@@ -91,6 +91,23 @@
     </div>
   </div>
 
+  <!-- Rename Contact Modal (Local Alias e.g. "Ali my son") -->
+  <div id="contact-modal" class="modal-backdrop" onclick="if(event.target===this) closeContactModal()">
+    <div class="modal-card">
+      <div class="card-head">
+        <div class="card-title">Rename Contact</div>
+        <button class="icon-btn" onclick="closeContactModal()">&#10005;</button>
+      </div>
+      <div id="contact-modal-sub" class="metric-sub">Save a custom nickname on this device (leave blank to use their device name).</div>
+      <input id="contact-name-input" maxlength="40" placeholder="e.g. Ali my son"
+             onkeydown="if(event.key==='Enter') saveContactName()" />
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn secondary" onclick="closeContactModal()">Cancel</button>
+        <button class="btn" onclick="saveContactName()">Save</button>
+      </div>
+    </div>
+  </div>
+
   <div class="wa-app">
     <!-- 1. Far-Left Slim Icon Rail -->
     <aside class="wa-rail">
@@ -239,7 +256,12 @@
             <div class="chat-peer-info">
               <span id="active-peer-avatar" class="avatar-circle">PC</span>
               <div style="min-width:0;">
-                <div id="active-peer-name" style="font-weight:700;font-size:0.98rem;">Device</div>
+                <div class="row" style="gap:6px;flex-wrap:nowrap;">
+                  <div id="active-peer-name" style="font-weight:700;font-size:0.98rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Device</div>
+                  <button id="hdr-rename-btn" class="icon-btn" style="width:26px;height:26px;" title="Rename Contact" onclick="openContactModal()">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                  </button>
+                </div>
                 <div id="active-peer-sub" class="metric-sub" style="font-family:Consolas,monospace;font-size:0.75rem;">--</div>
               </div>
             </div>
@@ -488,6 +510,8 @@
     let lastRenderedMsgSig = '';
     let lastTxDone = '';
     let lastRxDone = '';
+    let lastTxState = {};
+    let lastRxState = {};
     let pollTimer = null;
     let pollMs = 1000;
 
@@ -795,13 +819,16 @@
         if (av) av.textContent = initials(p.hostname);
         if (nm) nm.textContent = p.hostname;
         if (sb) {
+          const aliasNote = (p.custom_name && p.remote_name && p.custom_name !== p.remote_name) ? ` (~${p.remote_name})` : '';
           sb.textContent = p.online === false
-            ? `This device is offline · Last seen ${p.last_seen || '--'}`
-            : `${p.ip}:${p.port} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}`;
+            ? `This device is offline · Last seen ${p.last_seen || '--'}${aliasNote}`
+            : `${p.ip}:${p.port} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}${aliasNote}`;
         }
         if (btn) btn.textContent = 'Send File';
+        const rb = document.getElementById('hdr-rename-btn');
         const ab = document.getElementById('hdr-archive-btn');
         const lb = document.getElementById('hdr-lock-btn');
+        if (rb) rb.style.display = 'inline-flex';
         if (ab) { ab.style.display = 'inline-flex'; ab.textContent = p.archived ? 'Unarchive' : 'Archive'; }
         if (lb) { lb.style.display = 'inline-flex'; lb.textContent = p.locked ? 'Unlock' : 'Lock'; }
       } else {
@@ -809,10 +836,44 @@
         if (nm) nm.textContent = `Broadcast (${selectedPeers.length} Devices)`;
         if (sb) sb.textContent = selectedPeers.map(p => p.hostname).join(', ');
         if (btn) btn.textContent = `Send to ${selectedPeers.length}`;
+        const rb = document.getElementById('hdr-rename-btn');
         const ab = document.getElementById('hdr-archive-btn');
         const lb = document.getElementById('hdr-lock-btn');
+        if (rb) rb.style.display = 'none';
         if (ab) ab.style.display = 'none';
         if (lb) lb.style.display = 'none';
+      }
+    }
+
+    function openContactModal() {
+      if (selectedPeers.length !== 1) return;
+      const p = knownPeers.find(x => x.ip === selectedPeers[0].ip) || selectedPeers[0];
+      const inp = document.getElementById('contact-name-input');
+      if (inp) { inp.value = p.custom_name || ''; setTimeout(() => inp.focus(), 50); }
+      document.getElementById('contact-modal')?.classList.add('open');
+    }
+    function closeContactModal() {
+      document.getElementById('contact-modal')?.classList.remove('open');
+    }
+    async function saveContactName() {
+      if (selectedPeers.length !== 1) return;
+      const p = knownPeers.find(x => x.ip === selectedPeers[0].ip) || selectedPeers[0];
+      const custom_name = (document.getElementById('contact-name-input')?.value || '').trim();
+      const r = await fetch('/local/lanshare/peer/state', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ ip: p.ip, hostname: p.remote_name || p.hostname, port: p.port || 9443, custom_name }),
+      });
+      if (r.ok) {
+        const d = await r.json();
+        if (d.peer) {
+          p.custom_name = d.peer.custom_name || '';
+          p.hostname = d.peer.hostname || p.hostname;
+        }
+        closeContactModal();
+        renderDeviceList();
+        updateActiveHeader();
+        notify('Contact Updated', p.custom_name ? `Saved as "${p.custom_name}".` : `Using device name "${p.hostname}".`, 'ok', 3000);
       }
     }
 
@@ -920,18 +981,24 @@
         if (peerSet.has(m.peer)) return true;
         return (m.targets || []).some(t => peerSet.has(t.ip));
       });
-      const sig = JSON.stringify(list.map(m => [m.id, m.direction, m.kind, m.ok, m.text, m.edited, m.ts, Boolean(m.voice_b64), (m.delivered || []).length]));
+      const activeProg = lastTxState.active
+        ? { dir: 'out', file: lastTxState.file, stage: lastTxState.stage, pct: Number(lastTxState.percent || 0), mbps: lastTxState.mbps || 0, eta: lastTxState.eta_s || 0 }
+        : (lastRxState.active && (!peerSet.size || peerSet.has(lastRxState.peer))
+          ? { dir: 'in', file: lastRxState.file, stage: lastRxState.stage, pct: Number(lastRxState.percent || 0), mbps: lastRxState.mbps || 0, eta: lastRxState.eta_s || 0 }
+          : null);
+      const progSig = activeProg ? [activeProg.dir, activeProg.file, activeProg.stage, Math.round(activeProg.pct)] : null;
+      const sig = JSON.stringify({ m: list.map(m => [m.id, m.direction, m.kind, m.ok, m.text, m.edited, m.ts, Boolean(m.voice_b64), (m.delivered || []).length]), p: progSig });
       if (sig === lastRenderedMsgSig) return;
       lastRenderedMsgSig = sig;
 
       const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 80;
-      if (!list.length) {
+      if (!list.length && !activeProg) {
         renderedMsgIds.clear();
         box.innerHTML = '<div class="metric-sub" style="margin:auto;">No messages yet. Say hello or send a file!</div>';
         return;
       }
       const animateNew = renderedMsgIds.size > 0;
-      box.innerHTML = list.map(m => {
+      let html = list.map(m => {
         const isOut = m.direction === 'out';
         const isNew = animateNew && !renderedMsgIds.has(m.id);
         const who = isOut ? 'You' : esc(m.sender_name || m.peer);
@@ -974,6 +1041,23 @@
             </div>
           </div>`;
       }).join('');
+      if (activeProg) {
+        html += `
+          <div class="msg-row ${activeProg.dir}">
+            <div class="msg-bubble">
+              <div class="file-card-msg">
+                <div class="wa-ring-sm" style="--p:${activeProg.pct.toFixed(1)};"><span>${activeProg.pct.toFixed(0)}%</span></div>
+                <div style="flex:1;min-width:0;">
+                  <div style="font-weight:700;font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(activeProg.file || 'Transferring...')}</div>
+                  <div class="metric-sub" style="font-size:0.74rem;">${esc(activeProg.stage)} &middot; ${activeProg.mbps} MB/s &middot; ETA ${activeProg.eta}s</div>
+                  <div class="progress-wrap" style="margin-top:4px;height:5px;"><div class="progress-fill" style="width:${activeProg.pct.toFixed(1)}%;"></div></div>
+                </div>
+              </div>
+            </div>
+            <div class="msg-meta"><span>${activeProg.dir === 'out' ? 'Sending...' : 'Receiving...'}</span></div>
+          </div>`;
+      }
+      box.innerHTML = html;
       list.forEach(m => renderedMsgIds.add(m.id));
       if (nearBottom) box.scrollTop = box.scrollHeight;
     }
@@ -1499,6 +1583,8 @@
 
         const txp = d.tx_progress || {};
         const rxp = d.rx_progress || {};
+        lastTxState = txp;
+        lastRxState = rxp;
         setPollInterval((txp.active || rxp.active) ? 250 : 1000);
 
         const txBox = document.getElementById('tx-progress-box');
@@ -1575,10 +1661,7 @@
           if (m.direction === 'in' && m.peer) {
             const existing = knownPeers.find(p => p.ip === m.peer);
             if (!existing) {
-              knownPeers.push({ ip: m.peer, port: 9443, hostname: m.sender_name || m.peer, transport: m.mode || 'wifi', learned: true });
-              learned = true;
-            } else if (m.sender_name && existing.hostname !== m.sender_name) {
-              existing.hostname = m.sender_name;
+              knownPeers.push({ ip: m.peer, port: 9443, hostname: m.sender_name || m.peer, remote_name: m.sender_name || m.peer, custom_name: '', transport: m.mode || 'wifi', learned: true });
               learned = true;
             }
           }

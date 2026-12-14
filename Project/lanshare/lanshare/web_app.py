@@ -89,6 +89,7 @@ class PeerStateBody(BaseModel):
     ip: str
     archived: bool | None = None
     locked: bool | None = None
+    custom_name: str | None = None
     hostname: str = ""
     port: int = LANSHARE_TCP_PORT
 
@@ -482,10 +483,17 @@ def create_lanshare_ui_app(
                 if not ip:
                     continue
                 cur = saved_peers.get(ip, {})
+                live_host = str(p.get("hostname") or "").strip()
+                prev_remote = str(cur.get("remote_name") or cur.get("hostname") or "").strip()
+                # Never overwrite a real remote name with a raw IP
+                remote_name = live_host if (live_host and live_host != ip) else (prev_remote or ip)
+                custom_name = str(cur.get("custom_name") or "").strip()
                 saved_peers[ip] = {
                     "ip": ip,
                     "port": int(p.get("port") or LANSHARE_TCP_PORT),
-                    "hostname": str(p.get("hostname") or cur.get("hostname") or ip),
+                    "remote_name": remote_name,
+                    "custom_name": custom_name,
+                    "hostname": custom_name or remote_name or ip,
                     "transport": str(p.get("transport") or cur.get("transport") or "wifi"),
                     "last_seen": now_str,
                     "archived": bool(cur.get("archived", False)),
@@ -502,9 +510,15 @@ def create_lanshare_ui_app(
             for ip in all_ips:
                 lp = live_map.get(ip)
                 sp = saved_peers.get(ip, {})
+                custom_name = str(sp.get("custom_name") or "").strip()
+                remote_name = str((lp or {}).get("hostname") or sp.get("remote_name") or sp.get("hostname") or ip).strip()
+                disp = custom_name or remote_name or ip
                 if lp:
                     out.append({
                         **lp,
+                        "hostname": disp,
+                        "remote_name": remote_name,
+                        "custom_name": custom_name,
                         "online": True,
                         "last_seen": sp.get("last_seen") or time.strftime("%H:%M"),
                         "archived": bool(sp.get("archived", False)),
@@ -513,6 +527,9 @@ def create_lanshare_ui_app(
                 elif sp:
                     out.append({
                         **sp,
+                        "hostname": disp,
+                        "remote_name": remote_name,
+                        "custom_name": custom_name,
                         "online": False,
                     })
         return out
@@ -816,6 +833,7 @@ def create_lanshare_ui_app(
                     compress=body.compress,
                     mode=mode,
                     progress_detail_cb=_detail,
+                    sender_name=profile_state["display_name"],
                 )
                 n_ok = len(res.get("succeeded", []))
                 n_tot = len(resolved_targets)
@@ -976,8 +994,11 @@ def create_lanshare_ui_app(
                 cur["archived"] = bool(body.archived)
             if body.locked is not None:
                 cur["locked"] = bool(body.locked)
-            if body.hostname:
-                cur["hostname"] = body.hostname
+            if body.custom_name is not None:
+                cur["custom_name"] = body.custom_name.strip()[:40]
+            if body.hostname and not cur.get("remote_name"):
+                cur["remote_name"] = body.hostname
+            cur["hostname"] = cur.get("custom_name") or cur.get("remote_name") or ip
             saved_peers[ip] = cur
             _persist_peers()
         return {"ok": True, "peer": cur}

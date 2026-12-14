@@ -198,15 +198,16 @@ def test_lanshare_offline_ui_endpoints_and_validation(tmp_path: Path, monkeypatc
     assert c.get("/local/lanshare/status").json()["display_name"] == "Alishba Laptop"
     assert c.post("/local/lanshare/profile", json={"display_name": "   "}).status_code == 400
 
-    # Peer archive / lock state & Lock PIN persistence
-    ps = c.post("/local/lanshare/peer/state", json={"ip": "192.168.1.55", "hostname": "Peer55", "archived": True, "locked": True})
+    # Peer archive / lock state, custom contact nickname & Lock PIN persistence
+    ps = c.post("/local/lanshare/peer/state", json={"ip": "192.168.1.55", "hostname": "Ali", "archived": True, "locked": True, "custom_name": "Ali my son"})
     assert ps.status_code == 200 and ps.json()["peer"]["archived"] is True and ps.json()["peer"]["locked"] is True
+    assert ps.json()["peer"]["hostname"] == "Ali my son" and ps.json()["peer"]["remote_name"] == "Ali"
     assert c.post("/local/lanshare/lock-pin", json={"pin": "2468"}).status_code == 200
     assert c.post("/local/lanshare/unlock", json={"pin": "2468"}).status_code == 200
     assert c.post("/local/lanshare/unlock", json={"pin": "0000"}).status_code == 403
     reloaded = TestClient(create_lanshare_ui_app(base_dir=tmp_path, auto_start_rx=False)).get("/local/lanshare/status").json()
     assert reloaded["display_name"] == "Alishba Laptop" and reloaded["has_lock_pin"] is True
-    assert any(p["ip"] == "192.168.1.55" and p["online"] is False and p["archived"] and p["locked"] for p in reloaded["peers"])
+    assert any(p["ip"] == "192.168.1.55" and p["hostname"] == "Ali my son" and p["online"] is False and p["archived"] and p["locked"] for p in reloaded["peers"])
 
     # Built-in Network LAN Setup endpoints (dry-run preview + analyze)
     ns_fw = c.post("/local/lanshare/netsetup", json={"action": "firewall", "role": "server", "dry_run": True})

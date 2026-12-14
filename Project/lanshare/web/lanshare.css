@@ -627,6 +627,29 @@ html, body {
   flex-shrink: 0;
 }
 
+.wa-ring-sm {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: conic-gradient(var(--wa-green) calc(var(--p, 0) * 1%), var(--surface-3) 0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.wa-ring-sm > span {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.68rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .reply-preview-bar {
   display: none;
   align-items: center;

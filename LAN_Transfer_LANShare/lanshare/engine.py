@@ -522,6 +522,7 @@ def send_path(
     progress_cb: Callable[[int, int, float, str], None] | None = None,
     mode: str = "lan",
     progress_detail_cb: Callable[[dict[str, Any]], None] | None = None,
+    sender_name: str = "",
 ) -> dict[str, Any]:
     """Send a single file or an entire folder over a direct TCP socket with server-synced progress."""
     source_path = source_path.resolve()
@@ -661,6 +662,7 @@ def send_path(
                 "root_name": root_name,
                 "compressed": compress,
                 "is_file": source_path.is_file(),
+                "sender_name": sender_name.strip() or socket.gethostname(),
                 "total_bytes": total_bytes,
                 "file_count": total_files,
                 "mode": mode,
@@ -878,6 +880,7 @@ def send_path_multi(
     compress: bool = False,
     mode: str = "lan",
     progress_detail_cb: Callable[[dict[str, Any]], None] | None = None,
+    sender_name: str = "",
 ) -> dict[str, Any]:
     """Send a file or folder to 1 or more devices in parallel with aggregated + per-device progress."""
     uniq: list[tuple[str, int]] = []
@@ -914,6 +917,7 @@ def send_path_multi(
         res = send_path(
             ip, source_path, history_file, port=port,
             compress=compress, mode=mode, progress_detail_cb=_single_cb,
+            sender_name=sender_name,
         )
         res["all_ok"] = True
         res["succeeded"] = [f"{ip}:{port}"]
@@ -997,6 +1001,7 @@ def send_path_multi(
             res = send_path(
                 ip, resolved, history_file, port=port,
                 compress=compress, mode=mode, progress_detail_cb=_peer_cb,
+                sender_name=sender_name,
             )
             with agg_lock:
                 peers_map[key].update({
