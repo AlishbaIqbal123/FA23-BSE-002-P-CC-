@@ -74,6 +74,23 @@
     </div>
   </div>
 
+  <!-- Lock Folder PIN Modal -->
+  <div id="pin-modal" class="modal-backdrop" onclick="if(event.target===this) closePinModal()">
+    <div class="modal-card">
+      <div class="card-head">
+        <div id="pin-modal-title" class="card-title">Locked Chats</div>
+        <button class="icon-btn" onclick="closePinModal()">&#10005;</button>
+      </div>
+      <div id="pin-modal-sub" class="metric-sub">Enter your PIN to open locked chats.</div>
+      <input id="pin-input" type="password" maxlength="12" placeholder="Enter PIN (e.g. 1234)"
+             onkeydown="if(event.key==='Enter') submitPinModal()" />
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn secondary" onclick="closePinModal()">Cancel</button>
+        <button class="btn" onclick="submitPinModal()">Confirm</button>
+      </div>
+    </div>
+  </div>
+
   <div class="wa-app">
     <!-- 1. Far-Left Slim Icon Rail -->
     <aside class="wa-rail">
@@ -138,8 +155,10 @@
       </div>
 
       <div class="filter-pills">
-        <button id="fp-wifi" class="f-pill active" onclick="selectMode('wifi')">Through Same Wi-Fi</button>
-        <button id="fp-lan" class="f-pill" onclick="selectMode('lan')">Through Direct LAN</button>
+        <button id="fp-wifi" class="f-pill active" onclick="setListFilter('wifi')">Through Same Wi-Fi</button>
+        <button id="fp-lan" class="f-pill" onclick="setListFilter('lan')">Through Direct LAN</button>
+        <button id="fp-archived" class="f-pill" onclick="setListFilter('archived')">Archived (<span id="cnt-archived">0</span>)</button>
+        <button id="fp-locked" class="f-pill" onclick="setListFilter('locked')">Locked (<span id="cnt-locked">0</span>)</button>
       </div>
 
       <div id="device-list" class="chat-list-scroll">
@@ -228,6 +247,8 @@
               <button class="btn secondary sm" onclick="pickFile()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg> File</button>
               <button class="btn secondary sm" onclick="pickFolder()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Folder</button>
               <button class="btn secondary sm" onclick="testPeerConnection()">Test</button>
+              <button id="hdr-archive-btn" class="btn secondary sm" onclick="toggleActiveArchive()">Archive</button>
+              <button id="hdr-lock-btn" class="btn secondary sm" onclick="toggleActiveLock()">Lock</button>
             </div>
           </header>
 
@@ -624,12 +645,120 @@
       closeAddIpModal();
     }
 
+    let listFilter = 'wifi'; // 'wifi' | 'lan' | 'archived' | 'locked'
+    let hasLockPin = false;
+    let lockedUnlocked = false;
+    let pinModalPurpose = 'unlock'; // 'unlock' | 'set_and_lock'
+    let pendingLockPeer = null;
+
+    function setListFilter(f) {
+      if (f === 'locked' && hasLockPin && !lockedUnlocked) {
+        pinModalPurpose = 'unlock';
+        openPinModal('Unlock Locked Chats', 'Enter your PIN to view locked chats.');
+        return;
+      }
+      listFilter = f;
+      document.getElementById('fp-wifi')?.classList.toggle('active', f === 'wifi');
+      document.getElementById('fp-lan')?.classList.toggle('active', f === 'lan');
+      document.getElementById('fp-archived')?.classList.toggle('active', f === 'archived');
+      document.getElementById('fp-locked')?.classList.toggle('active', f === 'locked');
+      if (f === 'wifi' || f === 'lan') {
+        selectMode(f);
+      }
+      renderDeviceList();
+    }
+
+    function openPinModal(title, sub) {
+      document.getElementById('pin-modal-title').textContent = title;
+      document.getElementById('pin-modal-sub').textContent = sub;
+      const inp = document.getElementById('pin-input');
+      if (inp) { inp.value = ''; setTimeout(() => inp.focus(), 50); }
+      document.getElementById('pin-modal')?.classList.add('open');
+    }
+    function closePinModal() {
+      pendingLockPeer = null;
+      document.getElementById('pin-modal')?.classList.remove('open');
+    }
+    async function submitPinModal() {
+      const pin = (document.getElementById('pin-input')?.value || '').trim();
+      if (!pin) return notify('PIN Required', 'Please enter a PIN.', 'warn');
+      if (pinModalPurpose === 'set_and_lock') {
+        const r = await fetch('/local/lanshare/lock-pin', {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ pin }),
+        });
+        if (!r.ok) return notify('Error', 'Could not save PIN.', 'err');
+        hasLockPin = true;
+        lockedUnlocked = true;
+        const p = pendingLockPeer;
+        closePinModal();
+        if (p) await applyPeerState(p, { locked: true });
+        return;
+      }
+      const r = await fetch('/local/lanshare/unlock', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ pin }),
+      });
+      if (!r.ok) return notify('Incorrect PIN', 'The PIN you entered is incorrect.', 'err');
+      lockedUnlocked = true;
+      closePinModal();
+      setListFilter('locked');
+    }
+
+    async function applyPeerState(peer, patch) {
+      const r = await fetch('/local/lanshare/peer/state', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ ip: peer.ip, hostname: peer.hostname, port: peer.port || 9443, ...patch }),
+      });
+      if (r.ok) {
+        const d = await r.json();
+        const k = knownPeers.find(x => x.ip === peer.ip);
+        if (k && d.peer) {
+          k.archived = Boolean(d.peer.archived);
+          k.locked = Boolean(d.peer.locked);
+        }
+        selectedPeers = selectedPeers.map(s => s.ip === peer.ip ? { ...s, archived: Boolean(d.peer?.archived), locked: Boolean(d.peer?.locked) } : s);
+        renderDeviceList();
+        updateActiveHeader();
+      }
+    }
+
+    async function toggleActiveArchive() {
+      if (selectedPeers.length !== 1) return;
+      const p = knownPeers.find(x => x.ip === selectedPeers[0].ip) || selectedPeers[0];
+      const next = !p.archived;
+      await applyPeerState(p, { archived: next });
+      notify(next ? 'Archived' : 'Unarchived', `${p.hostname} ${next ? 'moved to Archived' : 'restored to chats'}.`, 'ok', 2500);
+    }
+
+    async function toggleActiveLock() {
+      if (selectedPeers.length !== 1) return;
+      const p = knownPeers.find(x => x.ip === selectedPeers[0].ip) || selectedPeers[0];
+      const next = !p.locked;
+      if (next && !hasLockPin) {
+        pinModalPurpose = 'set_and_lock';
+        pendingLockPeer = p;
+        openPinModal('Set Lock PIN', 'Create a PIN to protect your Locked folder.');
+        return;
+      }
+      await applyPeerState(p, { locked: next });
+      notify(next ? 'Locked' : 'Unlocked', `${p.hostname} ${next ? 'moved to Locked' : 'unlocked'}.`, 'ok', 2500);
+    }
+
     function selectSingleDevice(peer) {
       const tr = peer.transport || selectedMode;
-      if (!peer.manual && (tr === 'lan' || tr === 'wifi') && tr !== selectedMode) {
+      if (!peer.manual && (tr === 'lan' || tr === 'wifi') && tr !== selectedMode && (listFilter === 'wifi' || listFilter === 'lan')) {
         selectMode(tr);
       }
-      selectedPeers = [{ ip: peer.ip, port: Number(peer.port || 9443), hostname: peer.hostname || peer.ip, transport: tr }];
+      selectedPeers = [{
+        ip: peer.ip,
+        port: Number(peer.port || 9443),
+        hostname: peer.hostname || peer.ip,
+        transport: tr,
+        online: peer.online !== false,
+        last_seen: peer.last_seen || '',
+        archived: Boolean(peer.archived),
+        locked: Boolean(peer.locked),
+      }];
       showMainView('chats');
       renderDeviceList();
       updateActiveHeader();
@@ -662,16 +791,28 @@
       const btn = document.getElementById('send-btn');
 
       if (selectedPeers.length === 1) {
-        const p = selectedPeers[0];
+        const p = knownPeers.find(x => x.ip === selectedPeers[0].ip) || selectedPeers[0];
         if (av) av.textContent = initials(p.hostname);
         if (nm) nm.textContent = p.hostname;
-        if (sb) sb.textContent = `${p.ip}:${p.port} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}`;
+        if (sb) {
+          sb.textContent = p.online === false
+            ? `This device is offline · Last seen ${p.last_seen || '--'}`
+            : `${p.ip}:${p.port} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}`;
+        }
         if (btn) btn.textContent = 'Send File';
+        const ab = document.getElementById('hdr-archive-btn');
+        const lb = document.getElementById('hdr-lock-btn');
+        if (ab) { ab.style.display = 'inline-flex'; ab.textContent = p.archived ? 'Unarchive' : 'Archive'; }
+        if (lb) { lb.style.display = 'inline-flex'; lb.textContent = p.locked ? 'Unlock' : 'Lock'; }
       } else {
         if (av) av.textContent = String(selectedPeers.length);
         if (nm) nm.textContent = `Broadcast (${selectedPeers.length} Devices)`;
         if (sb) sb.textContent = selectedPeers.map(p => p.hostname).join(', ');
         if (btn) btn.textContent = `Send to ${selectedPeers.length}`;
+        const ab = document.getElementById('hdr-archive-btn');
+        const lb = document.getElementById('hdr-lock-btn');
+        if (ab) ab.style.display = 'none';
+        if (lb) lb.style.display = 'none';
       }
     }
 
@@ -686,24 +827,42 @@
     function renderDeviceList() {
       const box = document.getElementById('device-list');
       if (!box) return;
+      const archCnt = knownPeers.filter(p => p.archived && !p.locked).length;
+      const lockCnt = knownPeers.filter(p => p.locked).length;
+      if (document.getElementById('cnt-archived')) document.getElementById('cnt-archived').textContent = String(archCnt);
+      if (document.getElementById('cnt-locked')) document.getElementById('cnt-locked').textContent = String(lockCnt);
+
       const q = (document.getElementById('peer-search')?.value || '').trim().toLowerCase();
-      const filtered = knownPeers.filter(p =>
-        !q || (p.hostname || '').toLowerCase().includes(q) || (p.ip || '').includes(q)
-      );
+      const filtered = knownPeers.filter(p => {
+        if (listFilter === 'archived') {
+          if (!p.archived || p.locked) return false;
+        } else if (listFilter === 'locked') {
+          if (!p.locked) return false;
+        } else {
+          if (p.archived || p.locked) return false;
+        }
+        return !q || (p.hostname || '').toLowerCase().includes(q) || (p.ip || '').includes(q);
+      });
       if (!filtered.length) {
-        box.innerHTML = `<div class="metric-sub" style="padding:16px;text-align:center;">No devices found yet.<br/>Open LANShare on another PC or click <b>+</b> above.</div>`;
+        const emptyTxt = listFilter === 'archived'
+          ? 'No archived chats.'
+          : (listFilter === 'locked' ? 'No locked chats.' : 'No devices found yet.<br/>Open LANShare on another PC or click <b>+</b> above.');
+        box.innerHTML = `<div class="metric-sub" style="padding:16px;text-align:center;">${emptyTxt}</div>`;
         return;
       }
       box.innerHTML = filtered.map(p => {
         const on = selectedPeers.some(s => s.ip === p.ip && Number(s.port) === Number(p.port || 9443));
         const lm = lastMsgForPeer(p.ip);
-        const sub = lm ? (lm.direction === 'out' ? `You: ${lm.text}` : lm.text) : `${p.ip} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}`;
-        const tm = lm ? lm.ts : (p.transport === 'lan' ? 'LAN' : 'Wi-Fi');
+        const isOffline = p.online === false;
+        const sub = isOffline
+          ? `This device is offline · Last seen ${p.last_seen || '--'}`
+          : (lm ? (lm.direction === 'out' ? `You: ${lm.text}` : lm.text) : `${p.ip} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}`);
+        const tm = lm ? lm.ts : (isOffline ? (p.last_seen || 'Offline') : (p.transport === 'lan' ? 'LAN' : 'Wi-Fi'));
         return `
           <div class="chat-row ${on ? 'selected' : ''}" onclick='selectSingleDevice(${JSON.stringify(p)})'>
             <div class="chat-row-avatar">
               <span class="avatar-circle">${esc(initials(p.hostname))}</span>
-              ${p.manual ? '' : '<span class="online-dot"></span>'}
+              ${(p.manual || isOffline) ? '' : '<span class="online-dot"></span>'}
             </div>
             <div class="chat-row-body">
               <div class="chat-row-top">
@@ -725,12 +884,12 @@
         }
       });
       knownPeers = merged;
-      // Keep selectedPeers hostnames fresh
+      // Keep selectedPeers hostnames and online/last_seen fresh
       selectedPeers = selectedPeers.map(s => {
         const fresh = knownPeers.find(k => k.ip === s.ip);
-        return fresh ? { ...s, hostname: fresh.hostname || s.hostname } : s;
+        return fresh ? { ...s, hostname: fresh.hostname || s.hostname, online: fresh.online, last_seen: fresh.last_seen, archived: fresh.archived, locked: fresh.locked } : s;
       });
-      if (!selectedPeers.length && knownPeers.length === 1) {
+      if (!selectedPeers.length && knownPeers.length === 1 && !knownPeers[0].archived && !knownPeers[0].locked) {
         selectSingleDevice(knownPeers[0]);
       } else {
         renderDeviceList();
@@ -1308,6 +1467,7 @@
         const r = await fetch('/local/lanshare/status');
         const d = await r.json();
         if (!roleApplied && d.role) { roleApplied = true; applyRole(d.role); }
+        hasLockPin = Boolean(d.has_lock_pin);
         if (d.display_name && d.display_name !== myDisplayName) {
           myDisplayName = d.display_name;
           updateProfileUI();

@@ -85,6 +85,18 @@ class ChatDeleteBody(BaseModel):
     targets: list[dict[str, Any]] = []
 
 
+class PeerStateBody(BaseModel):
+    ip: str
+    archived: bool | None = None
+    locked: bool | None = None
+    hostname: str = ""
+    port: int = LANSHARE_TCP_PORT
+
+
+class LockPinBody(BaseModel):
+    pin: str = ""
+
+
 class ModeBody(BaseModel):
     mode: str
 
@@ -294,26 +306,32 @@ def create_lanshare_ui_app(
         enable_bg_discovery = bool(auto_start_rx)
     base = base_dir or (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT)
     save_dir = base / "LANShare_Received"
-    history_file = base / "lanshare_history.json"
-    msg_file = base / "lanshare_messages.json"
     if base_dir is not None:
-        profile_file = base / "lanshare_profile.json"
+        data_dir = base
     else:
-        appdata = Path(os.environ.get("LOCALAPPDATA") or Path.home())
-        profile_file = appdata / "LANShare" / "lanshare_profile.json"
+        data_dir = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "LANShare"
+        data_dir.mkdir(parents=True, exist_ok=True)
+    history_file = data_dir / "lanshare_history.json"
+    msg_file = data_dir / "lanshare_messages.json"
+    peers_file = data_dir / "lanshare_peers.json"
+    profile_file = data_dir / "lanshare_profile.json"
     legacy_profile = base / "lanshare_profile.json"
 
     default_name = socket.gethostname()
+    saved_pin = ""
     for pf in (profile_file, legacy_profile):
         try:
             if pf.exists():
                 pdata = json.loads(pf.read_text(encoding="utf-8"))
-                if isinstance(pdata, dict) and str(pdata.get("display_name", "")).strip():
-                    default_name = str(pdata["display_name"]).strip()[:40]
+                if isinstance(pdata, dict):
+                    if str(pdata.get("display_name", "")).strip():
+                        default_name = str(pdata["display_name"]).strip()[:40]
+                    if str(pdata.get("lock_pin", "")).strip():
+                        saved_pin = str(pdata["lock_pin"]).strip()[:12]
                     break
         except Exception:  # noqa: BLE001
             pass
-    profile_state = {"display_name": default_name}
+    profile_state = {"display_name": default_name, "lock_pin": saved_pin}
 
     rx = LanShareReceiver(
         save_dir=save_dir,
@@ -434,6 +452,71 @@ def create_lanshare_ui_app(
         finally:
             net_cache["refreshing"] = False
 
+    peers_lock = threading.Lock()
+
+    def _load_saved_peers() -> dict[str, dict[str, Any]]:
+        if not peers_file.exists():
+            return {}
+        try:
+            raw = json.loads(peers_file.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return {str(k): dict(v) for k, v in raw.items() if isinstance(v, dict)}
+        except Exception:  # noqa: BLE001
+            pass
+        return {}
+
+    saved_peers: dict[str, dict[str, Any]] = _load_saved_peers()
+
+    def _persist_peers() -> None:
+        try:
+            peers_file.parent.mkdir(parents=True, exist_ok=True)
+            peers_file.write_text(json.dumps(saved_peers, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _update_live_peers(live_list: list[dict[str, Any]]) -> None:
+        now_str = time.strftime("%H:%M")
+        with peers_lock:
+            for p in live_list:
+                ip = str(p.get("ip", "")).strip()
+                if not ip:
+                    continue
+                cur = saved_peers.get(ip, {})
+                saved_peers[ip] = {
+                    "ip": ip,
+                    "port": int(p.get("port") or LANSHARE_TCP_PORT),
+                    "hostname": str(p.get("hostname") or cur.get("hostname") or ip),
+                    "transport": str(p.get("transport") or cur.get("transport") or "wifi"),
+                    "last_seen": now_str,
+                    "archived": bool(cur.get("archived", False)),
+                    "locked": bool(cur.get("locked", False)),
+                }
+            if live_list:
+                _persist_peers()
+
+    def _merged_peers_list() -> list[dict[str, Any]]:
+        live_map = {str(p.get("ip", "")).strip(): p for p in peer_cache.get("peers", []) if p.get("ip")}
+        out: list[dict[str, Any]] = []
+        with peers_lock:
+            all_ips = list(live_map.keys()) + [ip for ip in saved_peers.keys() if ip not in live_map]
+            for ip in all_ips:
+                lp = live_map.get(ip)
+                sp = saved_peers.get(ip, {})
+                if lp:
+                    out.append({
+                        **lp,
+                        "online": True,
+                        "last_seen": sp.get("last_seen") or time.strftime("%H:%M"),
+                        "archived": bool(sp.get("archived", False)),
+                        "locked": bool(sp.get("locked", False)),
+                    })
+                elif sp:
+                    out.append({
+                        **sp,
+                        "online": False,
+                    })
+        return out
+
     def _refresh_peers(mode_norm: str = "all") -> list[dict[str, Any]]:
         if peer_cache["scanning"]:
             return list(peer_cache["peers"])
@@ -442,6 +525,7 @@ def create_lanshare_ui_app(
             peers = discover_peers(timeout=1.4, port=LANSHARE_UDP_PORT, mode=mode_norm)
             peer_cache["peers"] = peers
             peer_cache["ts"] = time.monotonic()
+            _update_live_peers(peers)
             return peers
         except Exception:
             return list(peer_cache["peers"])
@@ -508,10 +592,11 @@ def create_lanshare_ui_app(
         peers = discover_peers(timeout=2.0, port=LANSHARE_UDP_PORT, mode=mode_norm)
         peer_cache["peers"] = peers
         peer_cache["ts"] = time.monotonic()
+        _update_live_peers(peers)
         warning = ""
         if mode_norm in ("lan", "wifi") and not net[mode_norm]["available"]:
             warning = net[mode_norm]["issue"]
-        return {"mode": mode_norm, "peers": peers, "network": net, "warning": warning}
+        return {"mode": mode_norm, "peers": _merged_peers_list(), "network": net, "warning": warning}
 
     @app.post("/local/lanshare/mode")
     def set_mode(body: ModeBody):
@@ -864,10 +949,61 @@ def create_lanshare_ui_app(
         profile_state["display_name"] = clean
         try:
             profile_file.parent.mkdir(parents=True, exist_ok=True)
-            profile_file.write_text(json.dumps({"display_name": clean}), encoding="utf-8")
+            profile_file.write_text(
+                json.dumps({"display_name": clean, "lock_pin": profile_state.get("lock_pin", "")}),
+                encoding="utf-8",
+            )
         except OSError:
             pass
         return {"ok": True, "display_name": clean}
+
+    @app.post("/local/lanshare/peer/state")
+    def set_peer_state(body: PeerStateBody):
+        ip = body.ip.strip()
+        if not ip:
+            raise HTTPException(status_code=400, detail="Peer IP is required.")
+        with peers_lock:
+            cur = saved_peers.get(ip, {
+                "ip": ip,
+                "port": int(body.port or LANSHARE_TCP_PORT),
+                "hostname": body.hostname or ip,
+                "transport": net_cache.get("selected_mode", "wifi"),
+                "last_seen": time.strftime("%H:%M"),
+                "archived": False,
+                "locked": False,
+            })
+            if body.archived is not None:
+                cur["archived"] = bool(body.archived)
+            if body.locked is not None:
+                cur["locked"] = bool(body.locked)
+            if body.hostname:
+                cur["hostname"] = body.hostname
+            saved_peers[ip] = cur
+            _persist_peers()
+        return {"ok": True, "peer": cur}
+
+    @app.post("/local/lanshare/lock-pin")
+    def set_lock_pin(body: LockPinBody):
+        pin = body.pin.strip()[:12]
+        if not pin:
+            raise HTTPException(status_code=400, detail="PIN cannot be empty.")
+        profile_state["lock_pin"] = pin
+        try:
+            profile_file.parent.mkdir(parents=True, exist_ok=True)
+            profile_file.write_text(
+                json.dumps({"display_name": profile_state["display_name"], "lock_pin": pin}),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+        return {"ok": True, "has_lock_pin": True}
+
+    @app.post("/local/lanshare/unlock")
+    def verify_lock_pin(body: LockPinBody):
+        saved = profile_state.get("lock_pin", "")
+        if not saved or body.pin.strip() == saved:
+            return {"ok": True}
+        raise HTTPException(status_code=403, detail="Incorrect PIN.")
 
     @app.post("/local/lanshare/netsetup")
     def netsetup_endpoint(body: NetSetupBody):
@@ -914,6 +1050,7 @@ def create_lanshare_ui_app(
             "ui_version": ui_version,
             "role": role_state["role"],
             "display_name": profile_state["display_name"],
+            "has_lock_pin": bool(profile_state.get("lock_pin")),
             "is_admin": is_admin(),
             "firewall_ok": fw_state["ok"],
             "ip": display_ip,
@@ -930,7 +1067,7 @@ def create_lanshare_ui_app(
             "tx_progress": tx_state,
             "history": read_history(history_file),
             "messages": rx.get_messages(),
-            "peers": list(peer_cache["peers"]),
+            "peers": _merged_peers_list(),
         }
 
     return app

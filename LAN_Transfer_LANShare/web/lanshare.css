@@ -163,6 +163,8 @@ html, body {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .list-header {
@@ -274,11 +276,27 @@ html, body {
 
 .chat-list-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
   padding: 4px 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.chat-list-scroll::-webkit-scrollbar,
+.chat-stream::-webkit-scrollbar {
+  width: 7px;
+}
+.chat-list-scroll::-webkit-scrollbar-thumb,
+.chat-stream::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+.chat-list-scroll::-webkit-scrollbar-track,
+.chat-stream::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .chat-row {
@@ -370,9 +388,11 @@ html, body {
 .wa-main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
+  overflow: hidden;
   background: var(--chat-bg);
   position: relative;
 }
@@ -381,9 +401,16 @@ html, body {
   display: none;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
   width: 100%;
 }
 .view-panel.active { display: flex; }
+
+#chat-active {
+  min-height: 0;
+  overflow: hidden;
+}
 
 /* Welcome Empty State (WhatsApp style) */
 .wa-welcome {
@@ -521,7 +548,10 @@ html, body {
 /* Chat Messages Stream */
 .chat-stream {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
   padding: 18px 24px;
   display: flex;
   flex-direction: column;
