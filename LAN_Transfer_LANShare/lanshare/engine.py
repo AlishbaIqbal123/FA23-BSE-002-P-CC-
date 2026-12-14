@@ -64,6 +64,48 @@ def append_message(msg_file: Path, entry: dict[str, Any]) -> None:
         msg_file.write_text(json.dumps(items[-200:], indent=2), encoding="utf-8")
 
 
+def edit_message(msg_file: Path, msg_id: str, new_text: str) -> bool:
+    """Update a message's text in place by ID and mark it edited."""
+    clean = new_text.strip()
+    if not clean or not msg_id:
+        return False
+    with _MSG_LOCK:
+        if not msg_file.exists():
+            return False
+        try:
+            rows = json.loads(msg_file.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return False
+        changed = False
+        for row in rows:
+            if row.get("id") == msg_id:
+                row["text"] = clean
+                row["edited"] = True
+                changed = True
+                break
+        if changed:
+            msg_file.write_text(json.dumps(rows, indent=2), encoding="utf-8")
+        return changed
+
+
+def delete_message(msg_file: Path, msg_id: str) -> bool:
+    """Delete a message or file entry by ID from the message store."""
+    if not msg_id:
+        return False
+    with _MSG_LOCK:
+        if not msg_file.exists():
+            return False
+        try:
+            rows = json.loads(msg_file.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return False
+        kept = [r for r in rows if r.get("id") != msg_id]
+        if len(kept) == len(rows):
+            return False
+        msg_file.write_text(json.dumps(kept, indent=2), encoding="utf-8")
+        return True
+
+
 def read_messages(msg_file: Path) -> list[dict[str, Any]]:
     with _MSG_LOCK:
         if not msg_file.exists():
@@ -230,12 +272,28 @@ class LanShareReceiver:
                     return
                 if ft == FT_CHAT:
                     chat = json.loads(payload.decode("utf-8"))
+                    action = str(chat.get("action") or "msg")
+                    if action == "edit":
+                        edit_message(self.msg_file, str(chat.get("target_id") or ""), str(chat.get("text") or ""))
+                        try:
+                            send_frame(conn, FT_ACK, json.dumps({"ok": True}).encode("utf-8"))
+                        except OSError:
+                            pass
+                        return
+                    if action == "delete":
+                        delete_message(self.msg_file, str(chat.get("target_id") or ""))
+                        try:
+                            send_frame(conn, FT_ACK, json.dumps({"ok": True}).encode("utf-8"))
+                        except OSError:
+                            pass
+                        return
                     msg_id = str(chat.get("id") or uuid.uuid4().hex[:12])
                     voice_b64 = str(chat.get("voice_b64") or "")
                     voice_mime = str(chat.get("voice_mime") or "audio/webm") if voice_b64 else ""
                     voice_sec = float(chat.get("voice_sec") or 0.0) if voice_b64 else 0.0
                     entry = {
                         "id": msg_id,
+                        "kind": str(chat.get("kind") or "text"),
                         "direction": "in",
                         "peer": addr[0],
                         "sender_name": str(chat.get("sender_name") or addr[0]),
@@ -243,6 +301,7 @@ class LanShareReceiver:
                         "voice_b64": voice_b64,
                         "voice_mime": voice_mime,
                         "voice_sec": voice_sec,
+                        "reply_to": chat.get("reply_to") if isinstance(chat.get("reply_to"), dict) else None,
                         "ts": str(chat.get("ts") or time.strftime("%H:%M:%S")),
                         "mode": str(chat.get("mode") or "wifi"),
                         "ok": True,
@@ -411,6 +470,22 @@ class LanShareReceiver:
                     "bytes": total_bytes_received,
                     "mbps": mbps,
                     "status": "OK",
+                })
+                self.record_message({
+                    "id": uuid.uuid4().hex[:12],
+                    "kind": "file",
+                    "direction": "in",
+                    "peer": addr[0],
+                    "sender_name": str(meta.get("sender_name") or addr[0]),
+                    "text": f"Sent file: {root_name}",
+                    "file_name": root_name,
+                    "file_count": saved_count,
+                    "total_bytes": total_bytes_received,
+                    "mbps": mbps,
+                    "save_path": str(self.save_dir / root_name),
+                    "ts": time.strftime("%H:%M:%S"),
+                    "mode": mode or "wifi",
+                    "ok": True,
                 })
         except Exception as exc:  # noqa: BLE001
             self.progress.update({
@@ -664,6 +739,7 @@ def send_chat_message(
     voice_b64: str = "",
     voice_mime: str = "audio/webm",
     voice_sec: float = 0.0,
+    reply_to: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Send a chat / broadcast or voice message concurrently to receivers over TCP FT_CHAT."""
     clean_text = text.strip()
@@ -687,11 +763,13 @@ def send_chat_message(
     sender_name = sender_name.strip() or socket.gethostname()
     frame_payload = json.dumps({
         "id": msg_id,
+        "action": "msg",
         "sender_name": sender_name,
         "text": clean_text,
         "voice_b64": clean_voice,
         "voice_mime": voice_mime if clean_voice else "",
         "voice_sec": float(voice_sec) if clean_voice else 0.0,
+        "reply_to": reply_to if isinstance(reply_to, dict) else None,
         "ts": ts,
         "mode": mode,
     }).encode("utf-8")
@@ -723,6 +801,7 @@ def send_chat_message(
 
     entry = {
         "id": msg_id,
+        "kind": "voice" if clean_voice else "text",
         "direction": "out",
         "peer": ", ".join(ip for ip, _ in uniq),
         "sender_name": sender_name,
@@ -730,6 +809,7 @@ def send_chat_message(
         "voice_b64": clean_voice,
         "voice_mime": voice_mime if clean_voice else "",
         "voice_sec": float(voice_sec) if clean_voice else 0.0,
+        "reply_to": reply_to if isinstance(reply_to, dict) else None,
         "ts": ts,
         "mode": mode,
         "targets": [{"ip": ip, "port": port} for ip, port in uniq],
@@ -739,6 +819,34 @@ def send_chat_message(
     }
     append_message(msg_file, entry)
     return entry
+
+
+def send_chat_control(
+    targets: list[tuple[str, int]],
+    action: str,
+    target_id: str,
+    text: str = "",
+) -> None:
+    """Best-effort broadcast of edit/delete control frames over FT_CHAT."""
+    if not targets or action not in ("edit", "delete") or not target_id:
+        return
+    frame_payload = json.dumps({
+        "action": action,
+        "target_id": target_id,
+        "text": text,
+    }).encode("utf-8")
+
+    def _send(t: tuple[str, int]) -> None:
+        try:
+            with socket.create_connection((t[0], int(t[1])), timeout=2.5) as sock:
+                sock.settimeout(2.5)
+                send_frame(sock, FT_CHAT, frame_payload)
+                recv_frame(sock)
+        except Exception:  # noqa: BLE001
+            pass
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+        list(pool.map(_send, targets))
 
 
 def send_path_multi(

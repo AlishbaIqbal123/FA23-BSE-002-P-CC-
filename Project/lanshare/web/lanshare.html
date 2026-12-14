@@ -62,6 +62,18 @@
     </div>
   </div>
 
+  <!-- Forward Message / File Modal -->
+  <div id="forward-modal" class="modal-backdrop" onclick="if(event.target===this) closeForwardModal()">
+    <div class="modal-card">
+      <div class="card-head">
+        <div class="card-title">Forward To Device</div>
+        <button class="icon-btn" onclick="closeForwardModal()">&#10005;</button>
+      </div>
+      <div id="forward-preview" class="metric-sub" style="font-style:italic;"></div>
+      <div id="forward-peer-list" style="display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;"></div>
+    </div>
+  </div>
+
   <div class="wa-app">
     <!-- 1. Far-Left Slim Icon Rail -->
     <aside class="wa-rail">
@@ -235,6 +247,13 @@
 
           <!-- WhatsApp-Style Composer -->
           <div class="composer-wrap">
+            <div id="reply-preview-bar" class="reply-preview-bar">
+              <div style="min-width:0;">
+                <div id="reply-preview-who" style="font-weight:700;color:var(--wa-green);font-size:0.75rem;"></div>
+                <div id="reply-preview-txt" class="metric-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px;"></div>
+              </div>
+              <button class="icon-btn" style="width:24px;height:24px;" onclick="cancelReplyOrEdit()">&#10005;</button>
+            </div>
             <div class="quick-chips">
               <button class="quick-chip" onclick="useQuickMsg('Ready to receive files!')">Ready to receive</button>
               <button class="quick-chip" onclick="useQuickMsg('Sending files now!')">Sending now</button>
@@ -727,7 +746,7 @@
         if (peerSet.has(m.peer)) return true;
         return (m.targets || []).some(t => peerSet.has(t.ip));
       });
-      const sig = JSON.stringify(list.map(m => [m.id, m.direction, m.ok, m.text, m.ts, Boolean(m.voice_b64), (m.delivered || []).length]));
+      const sig = JSON.stringify(list.map(m => [m.id, m.direction, m.kind, m.ok, m.text, m.edited, m.ts, Boolean(m.voice_b64), (m.delivered || []).length]));
       if (sig === lastRenderedMsgSig) return;
       lastRenderedMsgSig = sig;
 
@@ -743,14 +762,42 @@
         const isNew = animateNew && !renderedMsgIds.has(m.id);
         const who = isOut ? 'You' : esc(m.sender_name || m.peer);
         const check = isOut ? (m.ok ? ' &#10003;&#10003;' : ' !') : '';
+        const editedTag = m.edited ? ' (edited)' : '';
+        const replyHtml = m.reply_to
+          ? `<div class="reply-quote" onclick="scrollToMessage('${esc(m.reply_to.id || '')}')">
+               <div class="reply-quote-who">${esc(m.reply_to.sender || 'Message')}</div>
+               <div class="reply-quote-txt">${esc(m.reply_to.text || '')}</div>
+             </div>`
+          : '';
         const mime = /^audio\/[a-z0-9.+-]+$/i.test(m.voice_mime || '') ? m.voice_mime : 'audio/webm';
         const audioHtml = m.voice_b64
           ? `<audio controls preload="metadata" class="voice-audio" src="data:${mime};base64,${m.voice_b64}"></audio>`
           : '';
+        let bodyHtml = esc(m.text) + audioHtml;
+        if (m.kind === 'file') {
+          const mb = ((Number(m.total_bytes || 0)) / (1024 * 1024)).toFixed(2);
+          const fcnt = Number(m.file_count || 1);
+          bodyHtml = `
+            <div class="file-card-msg">
+              <div class="file-card-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
+              <div style="flex:1;min-width:0;">
+                <div style="font-weight:700;font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(m.file_name || m.text)}</div>
+                <div class="metric-sub" style="font-size:0.74rem;">${fcnt} file(s) &middot; ${mb} MB &middot; SHA-256 &#10003;</div>
+              </div>
+              ${!isOut ? '<button class="btn secondary sm" onclick="openSaveDir()">Open</button>' : ''}
+            </div>`;
+        }
+        const canEdit = isOut && m.kind !== 'file' && !m.voice_b64;
         return `
-          <div class="msg-row ${isOut ? 'out' : 'in'}${isNew ? ' msg-new' : ''}">
-            <div class="msg-bubble">${esc(m.text)}${audioHtml}</div>
-            <div class="msg-meta"><span>${who}</span><span>${esc(m.ts || '')}${check}</span></div>
+          <div class="msg-row ${isOut ? 'out' : 'in'}${isNew ? ' msg-new' : ''}" data-msg-id="${esc(m.id)}">
+            <div class="msg-bubble">${replyHtml}${bodyHtml}</div>
+            <div class="msg-meta"><span>${who}</span><span>${esc(m.ts || '')}${editedTag}${check}</span></div>
+            <div class="msg-actions">
+              <button class="msg-act-btn" onclick="startReply('${esc(m.id)}')">Reply</button>
+              <button class="msg-act-btn" onclick="openForwardModal('${esc(m.id)}')">Forward</button>
+              ${canEdit ? `<button class="msg-act-btn" onclick="startEdit('${esc(m.id)}')">Edit</button>` : ''}
+              <button class="msg-act-btn del" onclick="deleteMsgUI('${esc(m.id)}')">Delete</button>
+            </div>
           </div>`;
       }).join('');
       list.forEach(m => renderedMsgIds.add(m.id));
@@ -901,11 +948,152 @@
       await refresh();
     }
 
+    let replyToMsg = null;
+    let editingMsgId = null;
+    let forwardMsgObj = null;
+
+    function findMsgById(id) {
+      return allMessages.find(m => m.id === id) || null;
+    }
+
+    function scrollToMessage(id) {
+      if (!id) return;
+      const el = document.querySelector(`.msg-row[data-msg-id="${CSS.escape(id)}"]`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('msg-highlight');
+      setTimeout(() => el.classList.remove('msg-highlight'), 1400);
+    }
+
+    function startReply(id) {
+      const m = findMsgById(id);
+      if (!m) return;
+      editingMsgId = null;
+      const sender = m.direction === 'out' ? 'You' : (m.sender_name || m.peer);
+      const snippet = m.kind === 'file' ? (m.file_name || m.text) : m.text;
+      replyToMsg = { id: m.id, sender, text: String(snippet || '').slice(0, 120) };
+      document.getElementById('reply-preview-who').textContent = `Replying to ${sender}`;
+      document.getElementById('reply-preview-txt').textContent = replyToMsg.text;
+      document.getElementById('reply-preview-bar').classList.add('active');
+      document.getElementById('chat-input')?.focus();
+    }
+
+    function startEdit(id) {
+      const m = findMsgById(id);
+      if (!m) return;
+      replyToMsg = null;
+      editingMsgId = m.id;
+      document.getElementById('reply-preview-who').textContent = 'Editing message';
+      document.getElementById('reply-preview-txt').textContent = m.text || '';
+      document.getElementById('reply-preview-bar').classList.add('active');
+      const inp = document.getElementById('chat-input');
+      if (inp) { inp.value = m.text || ''; inp.focus(); }
+    }
+
+    function cancelReplyOrEdit() {
+      replyToMsg = null;
+      editingMsgId = null;
+      document.getElementById('reply-preview-bar')?.classList.remove('active');
+    }
+
+    async function deleteMsgUI(id) {
+      const m = findMsgById(id);
+      if (!m) return;
+      const forEveryone = m.direction === 'out';
+      const targets = forEveryone ? selectedPeers.map(p => ({ ip: p.ip, port: p.port })) : [];
+      const r = await fetch('/local/lanshare/chat/delete', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ id, for_everyone: forEveryone, targets }),
+      });
+      if (r.ok) {
+        await refresh();
+      }
+    }
+
+    function openForwardModal(id) {
+      const m = findMsgById(id);
+      if (!m) return;
+      forwardMsgObj = m;
+      document.getElementById('forward-preview').textContent = m.kind === 'file' ? `File: ${m.file_name || m.text}` : (m.text || 'Voice note');
+      const listEl = document.getElementById('forward-peer-list');
+      if (!knownPeers.length) {
+        listEl.innerHTML = '<div class="metric-sub">No devices discovered yet.</div>';
+      } else {
+        listEl.innerHTML = knownPeers.map(p => `
+          <div class="chat-row" onclick="forwardToPeer('${esc(p.ip)}', ${Number(p.port || 9443)}, '${esc(p.transport || selectedMode)}')">
+            <span class="avatar-circle sm">${esc(initials(p.hostname))}</span>
+            <div style="flex:1;min-width:0;">
+              <div class="chat-row-name">${esc(p.hostname)}</div>
+              <div class="chat-row-sub">${esc(p.ip)}:${Number(p.port || 9443)}</div>
+            </div>
+            <span class="btn sm">Send</span>
+          </div>`).join('');
+      }
+      document.getElementById('forward-modal')?.classList.add('open');
+    }
+
+    function closeForwardModal() {
+      forwardMsgObj = null;
+      document.getElementById('forward-modal')?.classList.remove('open');
+    }
+
+    async function forwardToPeer(ip, port, transport) {
+      const m = forwardMsgObj;
+      closeForwardModal();
+      if (!m) return;
+      const mode = (transport === 'lan' || transport === 'wifi') ? transport : selectedMode;
+      if (m.kind === 'file') {
+        const fpath = m.file_path || m.save_path || '';
+        if (!fpath) return notify('Forward File', 'Original file path is unavailable.', 'warn');
+        const r = await fetch('/local/lanshare/send', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ targets: [{ ip, port }], path: fpath, compress: false, mode }),
+        });
+        const d = await r.json();
+        if (!r.ok) return notify('Forward Failed', d.detail || 'Could not forward file.', 'err');
+        notify('Forwarding File', `Sending ${m.file_name} to ${ip}...`, 'ok', 2500);
+        await refresh();
+        return;
+      }
+      const r = await fetch('/local/lanshare/chat/send', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          targets: [{ ip, port }],
+          text: m.voice_b64 ? '' : (m.text || ''),
+          voice_b64: m.voice_b64 || '',
+          voice_mime: m.voice_mime || 'audio/webm',
+          voice_sec: Number(m.voice_sec || 0),
+          mode,
+        }),
+      });
+      if (r.ok) {
+        notify('Forwarded', `Sent to ${ip}.`, 'ok', 2500);
+        await refresh();
+      }
+    }
+
     async function sendChatMessageUI() {
       if (vttListening && speechRec) speechRec.stop();
       const inp = document.getElementById('chat-input');
       const text = (inp?.value || '').trim();
       if (!text) return;
+      if (editingMsgId) {
+        const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
+        const r = await fetch('/local/lanshare/chat/edit', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ id: editingMsgId, text, targets }),
+        });
+        if (r.ok) {
+          inp.value = '';
+          cancelReplyOrEdit();
+          await refresh();
+        }
+        return;
+      }
       if (!selectedPeers.length) return notify('Select Device', 'Pick a device on the left first.', 'warn');
       const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
         ? selectedPeers[0].transport
@@ -917,11 +1105,12 @@
         const r = await fetch('/local/lanshare/chat/send', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ targets, text, mode: targetMode }),
+          body: JSON.stringify({ targets, text, reply_to: replyToMsg, mode: targetMode }),
         });
         const d = await r.json();
         if (!r.ok) return notify('Blocked', d.detail || 'Could not send.', 'err');
         inp.value = '';
+        cancelReplyOrEdit();
         if (!d.ok && d.failed?.length) {
           notify('Delivery Failed', d.failed.map(f => `${f.ip}: ${f.error}`).join(' | '), 'err', 5000);
         }

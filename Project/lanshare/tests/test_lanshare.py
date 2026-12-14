@@ -232,6 +232,7 @@ def test_lanshare_multi_device_transfer_and_chat(tmp_path: Path):
         assert sha256_file(rx1.save_dir / "broadcast_pkg" / "note.txt") == sha256_file(src / "note.txt")
         assert sha256_file(rx2.save_dir / "broadcast_pkg" / "nested" / "clip.bin") == sha256_file(src / "nested" / "clip.bin")
         assert agg_events and len(agg_events[-1].get("peers", [])) == 2
+        assert any(m.get("kind") == "file" and m.get("file_name") == "broadcast_pkg" for m in rx1.get_messages())
 
         ui_app = create_lanshare_ui_app(base_dir=tmp_path / "ui_chat", auto_start_rx=False)
         c = TestClient(ui_app)
@@ -243,17 +244,32 @@ def test_lanshare_multi_device_transfer_and_chat(tmp_path: Path):
         chat_resp = c.post("/local/lanshare/chat/send", json={
             "targets": [{"ip": "127.0.0.1", "port": rx1.tcp_port}, {"ip": "127.0.0.1", "port": rx2.tcp_port}],
             "text": "Hey team, files incoming!",
+            "reply_to": {"id": "orig1", "sender": "Peer", "text": "Ready?"},
             "mode": "wifi",
         })
         assert chat_resp.status_code == 200
         cj = chat_resp.json()
         assert cj["ok"] is True and len(cj["delivered"]) == 2 and len(cj["failed"]) == 0
+        msg_id = cj["message"]["id"]
         assert rx1.get_messages()[-1]["text"] == "Hey team, files incoming!"
+        assert rx1.get_messages()[-1]["reply_to"]["id"] == "orig1"
         assert rx2.get_messages()[-1]["text"] == "Hey team, files incoming!"
         assert rx1.progress["stage"] != "error" and rx2.progress["stage"] != "error"
 
         st = c.get("/local/lanshare/status").json()
         assert len(st["messages"]) == 1 and st["messages"][0]["text"] == "Hey team, files incoming!"
+
+        # Edit and Delete synced to peer
+        er = c.post("/local/lanshare/chat/edit", json={
+            "id": msg_id, "text": "Updated message!", "targets": [{"ip": "127.0.0.1", "port": rx1.tcp_port}],
+        })
+        assert er.status_code == 200
+        assert any(m.get("id") == msg_id and m.get("text") == "Updated message!" and m.get("edited") for m in rx1.get_messages())
+        dr = c.post("/local/lanshare/chat/delete", json={
+            "id": msg_id, "for_everyone": True, "targets": [{"ip": "127.0.0.1", "port": rx1.tcp_port}],
+        })
+        assert dr.status_code == 200
+        assert not any(m.get("id") == msg_id for m in rx1.get_messages())
 
         # Offline voice note delivery over FT_CHAT
         voice_resp = c.post("/local/lanshare/chat/send", json={

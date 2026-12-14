@@ -529,6 +529,7 @@ html, body {
 }
 
 .msg-row {
+  position: relative;
   display: flex;
   flex-direction: column;
   max-width: 72%;
@@ -537,6 +538,77 @@ html, body {
 .msg-row.msg-new { animation: slideIn 0.16s ease; }
 .msg-row.out { align-self: flex-end; align-items: flex-end; }
 .msg-row.in { align-self: flex-start; align-items: flex-start; }
+.msg-row.msg-highlight .msg-bubble {
+  outline: 2px solid var(--wa-green);
+  box-shadow: 0 0 0 4px var(--wa-green-soft);
+}
+
+.msg-actions {
+  display: none;
+  gap: 4px;
+  margin-top: 2px;
+}
+.msg-row:hover .msg-actions { display: flex; }
+.msg-act-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.msg-act-btn:hover { color: var(--text); border-color: var(--wa-green); }
+.msg-act-btn.del:hover { color: var(--err); border-color: var(--err); }
+
+.reply-quote {
+  border-left: 3px solid var(--wa-green);
+  background: rgba(0, 0, 0, 0.06);
+  border-radius: 6px;
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+[data-theme="dark"] .reply-quote { background: rgba(255, 255, 255, 0.07); }
+.reply-quote-who { font-weight: 700; color: var(--wa-green); font-size: 0.72rem; }
+.reply-quote-txt { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+
+.file-card-msg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.05);
+  min-width: 220px;
+}
+[data-theme="dark"] .file-card-msg { background: rgba(255, 255, 255, 0.07); }
+.file-card-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--wa-green-soft);
+  color: var(--wa-green);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.reply-preview-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-left: 3px solid var(--wa-green);
+  background: var(--surface);
+  border-radius: 8px;
+  font-size: 0.8rem;
+}
+.reply-preview-bar.active { display: flex; }
 
 .msg-bubble {
   padding: 8px 13px;

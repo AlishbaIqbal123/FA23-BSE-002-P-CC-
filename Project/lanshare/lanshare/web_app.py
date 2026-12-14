@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import zlib
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,10 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from lanshare.engine import LanShareReceiver, read_history, send_chat_message, send_path_multi
+from lanshare.engine import (
+    LanShareReceiver, append_message, delete_message, edit_message,
+    read_history, send_chat_control, send_chat_message, send_path_multi,
+)
 from lanshare.protocol import FT_PING, LANSHARE_TCP_PORT, LANSHARE_UDP_PORT, discover_peers, send_frame
 from shared.netinfo import network_modes_status, same_subnet, valid_ipv4
 from shared.web_launcher import open_app_window, web_dir
@@ -65,7 +69,20 @@ class ChatSendBody(BaseModel):
     voice_b64: str = ""
     voice_mime: str = "audio/webm"
     voice_sec: float = 0.0
+    reply_to: dict[str, Any] | None = None
     mode: str = "wifi"
+
+
+class ChatEditBody(BaseModel):
+    id: str
+    text: str
+    targets: list[dict[str, Any]] = []
+
+
+class ChatDeleteBody(BaseModel):
+    id: str
+    for_everyone: bool = False
+    targets: list[dict[str, Any]] = []
 
 
 class ModeBody(BaseModel):
@@ -279,16 +296,23 @@ def create_lanshare_ui_app(
     save_dir = base / "LANShare_Received"
     history_file = base / "lanshare_history.json"
     msg_file = base / "lanshare_messages.json"
-    profile_file = base / "lanshare_profile.json"
+    if base_dir is not None:
+        profile_file = base / "lanshare_profile.json"
+    else:
+        appdata = Path(os.environ.get("LOCALAPPDATA") or Path.home())
+        profile_file = appdata / "LANShare" / "lanshare_profile.json"
+    legacy_profile = base / "lanshare_profile.json"
 
     default_name = socket.gethostname()
-    try:
-        if profile_file.exists():
-            pdata = json.loads(profile_file.read_text(encoding="utf-8"))
-            if isinstance(pdata, dict) and str(pdata.get("display_name", "")).strip():
-                default_name = str(pdata["display_name"]).strip()[:40]
-    except Exception:  # noqa: BLE001
-        pass
+    for pf in (profile_file, legacy_profile):
+        try:
+            if pf.exists():
+                pdata = json.loads(pf.read_text(encoding="utf-8"))
+                if isinstance(pdata, dict) and str(pdata.get("display_name", "")).strip():
+                    default_name = str(pdata["display_name"]).strip()[:40]
+                    break
+        except Exception:  # noqa: BLE001
+            pass
     profile_state = {"display_name": default_name}
 
     rx = LanShareReceiver(
@@ -729,6 +753,23 @@ def create_lanshare_ui_app(
                         f"{res['total_bytes']/(1024*1024):.2f} MB) @ {res['mbps']} MB/s in {res['elapsed_s']}s"
                     ),
                 })
+                append_message(msg_file, {
+                    "id": uuid.uuid4().hex[:12],
+                    "kind": "file",
+                    "direction": "out",
+                    "peer": ", ".join(ip for ip, _ in resolved_targets),
+                    "sender_name": profile_state["display_name"],
+                    "text": f"Sent {res['item']}",
+                    "file_name": res["item"],
+                    "file_count": res["files"],
+                    "total_bytes": res["total_bytes"],
+                    "mbps": res["mbps"],
+                    "file_path": str(src),
+                    "targets": [{"ip": ip, "port": pt} for ip, pt in resolved_targets],
+                    "ts": time.strftime("%H:%M:%S"),
+                    "mode": mode,
+                    "ok": True,
+                })
             except Exception as exc:  # noqa: BLE001
                 tx_state.update({
                     "active": False,
@@ -763,6 +804,7 @@ def create_lanshare_ui_app(
             voice_b64=clean_voice,
             voice_mime=body.voice_mime or "audio/webm",
             voice_sec=float(body.voice_sec or 0.0),
+            reply_to=body.reply_to,
         )
         return {
             "ok": entry["ok"],
@@ -774,6 +816,32 @@ def create_lanshare_ui_app(
     @app.post("/local/lanshare/chat/clear")
     def chat_clear():
         rx.clear_messages()
+        return {"ok": True}
+
+    @app.post("/local/lanshare/chat/edit")
+    def chat_edit(body: ChatEditBody):
+        if not body.text.strip():
+            raise HTTPException(status_code=400, detail="Edited message cannot be empty.")
+        ok = edit_message(msg_file, body.id, body.text)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Message not found.")
+        if body.targets:
+            tlist = [(str(t.get("ip", "")).strip(), int(t.get("port") or LANSHARE_TCP_PORT))
+                     for t in body.targets if str(t.get("ip", "")).strip()]
+            if tlist:
+                send_chat_control(tlist, "edit", body.id, body.text.strip())
+        return {"ok": True}
+
+    @app.post("/local/lanshare/chat/delete")
+    def chat_delete(body: ChatDeleteBody):
+        ok = delete_message(msg_file, body.id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Message not found.")
+        if body.for_everyone and body.targets:
+            tlist = [(str(t.get("ip", "")).strip(), int(t.get("port") or LANSHARE_TCP_PORT))
+                     for t in body.targets if str(t.get("ip", "")).strip()]
+            if tlist:
+                send_chat_control(tlist, "delete", body.id)
         return {"ok": True}
 
     @app.post("/local/lanshare/role")
@@ -795,6 +863,7 @@ def create_lanshare_ui_app(
             raise HTTPException(status_code=400, detail="Display name cannot be empty.")
         profile_state["display_name"] = clean
         try:
+            profile_file.parent.mkdir(parents=True, exist_ok=True)
             profile_file.write_text(json.dumps({"display_name": clean}), encoding="utf-8")
         except OSError:
             pass
