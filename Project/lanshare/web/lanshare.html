@@ -6,7 +6,7 @@
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
-  <title>LANShare — Wi-Fi &amp; LAN Virtual USB + Messaging</title>
+  <title>LANShare — Wi-Fi &amp; LAN File Transfer &amp; Chat</title>
   <link rel="icon" href="/favicon.ico" />
   <link rel="stylesheet" href="/static/lanshare.css" />
   <script>
@@ -21,570 +21,442 @@
   </script>
 </head>
 <body>
-  <!-- Slim Modern Top Header -->
-  <header class="browser-chrome">
-    <div class="browser-toolbar">
-      <div class="brand-cluster">
-        <span class="brand-badge">LANShare</span>
-        <select id="role-select" class="role-select" title="Switch Role" onchange="switchRole(this.value)">
-          <option value="both">Dual Mode</option>
-          <option value="server">Receiver</option>
-          <option value="client">Sender</option>
-        </select>
-        <div class="nav-controls">
-          <button id="nav-back" class="icon-btn" title="Back" onclick="navBack()" disabled>&#8592;</button>
-          <button id="nav-fwd" class="icon-btn" title="Forward" onclick="navFwd()" disabled>&#8594;</button>
-          <button class="icon-btn" title="Refresh Network &amp; Peers" onclick="refreshAll()">&#8635;</button>
-        </div>
-      </div>
-
-      <div class="omnibox">
-        <span id="omni-mode-badge" class="omni-badge warn">● Checking...</span>
-        <input id="omni-url" class="omni-input" value="lanshare://wifi/send" spellcheck="false"
-               title="Enter peer IP or lanshare:// route and press Enter"
-               onkeydown="if(event.key==='Enter') handleOmniboxSubmit()" />
-        <button class="omni-action" onclick="copyLocalIp()" title="Copy active local IP">Copy IP</button>
-        <button class="omni-action" onclick="testPeerConnection()" title="Test TCP reachability">Test Peer</button>
-      </div>
-
-      <div class="mode-switch-group" title="Switch Transport Mode">
-        <button id="bm-mode-lan" class="bm-pill" onclick="selectMode('lan')">
-          <span id="bm-dot-lan" class="bm-dot"></span>
-          <span>Direct LAN</span>
-        </button>
-        <button id="bm-mode-wifi" class="bm-pill" onclick="selectMode('wifi')">
-          <span id="bm-dot-wifi" class="bm-dot"></span>
-          <span>Same Wi-Fi</span>
-        </button>
-      </div>
-
-      <div class="toolbar-actions">
-        <button class="dl-btn" onclick="toggleFlyout('dl-flyout')" title="Active Transfers &amp; Downloads">
-          <span id="dl-mini-ring" class="dl-mini-ring" style="--p:0;"><span>&#8681;</span></span>
-          <span id="dl-mini-lbl">Transfers</span>
-        </button>
-        <button class="icon-btn" onclick="toggleFlyout('notif-flyout')" title="Notification Log">
-          <span>&#128276;</span>
-          <span id="bell-badge" class="bell-badge">0</span>
-        </button>
-        <button id="theme-btn" class="theme-btn" onclick="toggleTheme()" title="Toggle Light / Dark Theme">&#9790; Dark Mode</button>
-      </div>
-    </div>
-  </header>
-
-  <!-- Network Alert InfoBar -->
-  <div id="net-infobar" class="infobar">
-    <div class="row" style="gap:10px;">
-      <strong id="infobar-title">Network Notice</strong>
-      <span id="infobar-msg"></span>
-    </div>
-    <div class="row" style="gap:8px;">
-      <button id="infobar-switch" class="btn secondary sm" style="display:none;" onclick="switchSuggestedMode()"></button>
-      <button class="btn secondary sm" onclick="navigateTo('net')">Open LAN Setup</button>
-      <button class="btn secondary sm" onclick="refreshNetwork(true)">Re-check</button>
-    </div>
-  </div>
-
-  <!-- Toast Stack & Flyouts -->
   <div id="toast-stack" class="toast-stack"></div>
 
-  <div id="dl-flyout" class="flyout">
-    <div class="row" style="justify-content:space-between;">
-      <div class="card-title">Live Transfers &amp; Recent</div>
-      <button class="toast-close" onclick="toggleFlyout('dl-flyout', false)">&#10005;</button>
-    </div>
-    <div id="flyout-live" class="metric-sub">No active transfer right now.</div>
-    <div id="flyout-hist" style="display:flex;flex-direction:column;gap:8px;"></div>
-  </div>
-
-  <div id="notif-flyout" class="flyout">
-    <div class="row" style="justify-content:space-between;">
-      <div class="card-title">Notification Log</div>
-      <div class="row" style="gap:6px;">
-        <button class="omni-action" onclick="clearNotifs()">Clear</button>
-        <button class="toast-close" onclick="toggleFlyout('notif-flyout', false)">&#10005;</button>
+  <!-- Profile / Display Name Modal -->
+  <div id="profile-modal" class="modal-backdrop" onclick="if(event.target===this) closeProfileModal()">
+    <div class="modal-card">
+      <div class="card-head">
+        <div class="card-title">Your Device Name</div>
+        <button class="icon-btn" onclick="closeProfileModal()">&#10005;</button>
       </div>
-    </div>
-    <div id="notif-list" style="display:flex;flex-direction:column;gap:8px;">
-      <div class="metric-sub">No notifications yet.</div>
+      <div class="metric-sub">Other devices on the same Wi-Fi or LAN will see this name.</div>
+      <input id="profile-name-input" maxlength="40" placeholder="Enter your name (e.g. Ali's Laptop)"
+             onkeydown="if(event.key==='Enter') saveProfileName()" />
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn secondary" onclick="closeProfileModal()">Cancel</button>
+        <button class="btn" onclick="saveProfileName()">Save Name</button>
+      </div>
     </div>
   </div>
 
-  <!-- Modern Sidebar + Workspace App Shell -->
-  <div class="app-shell">
-    <aside class="sidebar">
-      <div>
-        <div class="sidebar-label">Menu</div>
-        <nav class="sidebar-nav" role="tablist">
-          <button class="b-tab active" data-tab="send" onclick="navigateTo('send')">
-            <span class="b-tab-left"><span class="tab-dot"></span><span>Send</span></span>
-          </button>
-          <button class="b-tab" data-tab="chat" onclick="navigateTo('chat')">
-            <span class="b-tab-left"><span class="tab-dot"></span><span>Messages</span></span>
-            <span id="chat-unread-badge" class="nav-badge">0</span>
-          </button>
-          <button class="b-tab" data-tab="recv" onclick="navigateTo('recv')">
-            <span class="b-tab-left"><span class="tab-dot"></span><span>Receive</span></span>
-          </button>
-          <button class="b-tab" data-tab="history" onclick="navigateTo('history')">
-            <span class="b-tab-left"><span class="tab-dot"></span><span>History</span></span>
-          </button>
-          <button class="b-tab" data-tab="net" onclick="navigateTo('net')">
-            <span class="b-tab-left"><span class="tab-dot"></span><span>LAN Setup</span></span>
-          </button>
-        </nav>
-        <button class="sidebar-new-btn" onclick="quickNewTransfer()">+ New Transfer</button>
+  <!-- Add Device by IP Modal -->
+  <div id="add-ip-modal" class="modal-backdrop" onclick="if(event.target===this) closeAddIpModal()">
+    <div class="modal-card">
+      <div class="card-head">
+        <div class="card-title">Add Device by IP</div>
+        <button class="icon-btn" onclick="closeAddIpModal()">&#10005;</button>
+      </div>
+      <div class="grid-2">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;">IPv4 Address
+          <input id="peer-ip" placeholder="192.168.x.x" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;">Port
+          <input id="peer-port" type="number" value="9443" />
+        </label>
+      </div>
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn secondary" onclick="testPeerConnection()">Test</button>
+        <button class="btn" onclick="addManualDevice()">Add &amp; Open</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="wa-app">
+    <!-- 1. Far-Left Slim Icon Rail -->
+    <aside class="wa-rail">
+      <div class="rail-group">
+        <button class="rail-btn active" data-nav="chats" title="Chats &amp; File Transfer" onclick="showMainView('chats')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span id="chat-unread-badge" class="rail-badge">0</span>
+        </button>
+        <button class="rail-btn" data-nav="recv" title="Receive &amp; Save Folder" onclick="showMainView('recv')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+        <button class="rail-btn" data-nav="history" title="Transfer History" onclick="showMainView('history')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        </button>
+        <button class="rail-btn" data-nav="net" title="LAN &amp; Firewall Setup" onclick="showMainView('net')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        </button>
       </div>
 
-      <div class="sidebar-foot">
-        <span id="rx-pill" class="pill warn">● Receiver Stopped</span>
-        <div id="side-ip" class="metric-sub" style="font-family:Consolas,monospace;font-weight:700;color:var(--text);">--</div>
-        <button class="btn secondary sm" style="width:100%;" onclick="openSaveDir()">Open Save Folder</button>
+      <div class="rail-group">
+        <button id="theme-btn" class="rail-btn" title="Toggle Light / Dark Theme" onclick="toggleTheme()">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button class="rail-btn" title="Edit Your Name" onclick="openProfileModal()">
+          <span id="my-rail-avatar" class="avatar-circle sm">ME</span>
+        </button>
       </div>
     </aside>
 
-    <main class="browser-viewport">
-      <!-- TAB 1: Send Files (Select File/Folder -> Pick Devices -> Send) -->
-      <section id="view-send" class="view active">
-        <div class="workspace-2col">
-          <div class="col-stack">
-            <div class="card">
-              <div class="card-head">
-                <div class="card-title"><span class="step-num">1</span>Select File or Folder</div>
-                <div class="row" style="gap:8px;">
-                  <button class="btn secondary sm" onclick="pickFile()">Browse File</button>
-                  <button class="btn secondary sm" onclick="pickFolder()">Browse Folder</button>
-                </div>
-              </div>
+    <!-- 2. Left-Middle WhatsApp Device / Chat List -->
+    <section class="wa-list-pane" aria-label="Choose Device(s) on Same Network">
+      <div class="list-header">
+        <div class="list-title">
+          <span>LANShare</span>
+          <span id="rx-pill" class="pill warn" style="font-size:0.68rem;">Starting...</span>
+        </div>
+        <div class="row" style="gap:2px;">
+          <button class="icon-btn" title="Refresh Devices" onclick="discoverPeers(true)">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <button class="icon-btn" title="Add Device by IP" onclick="openAddIpModal()">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button class="icon-btn" title="Select All (Broadcast)" onclick="selectAllDevices()">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </button>
+        </div>
+      </div>
 
-              <div id="dropzone" class="dropzone">
-                <input id="src-path" placeholder="Choose a file or folder, or paste a path..." />
-              </div>
+      <div class="search-wrap">
+        <input id="peer-search" class="search-input" placeholder="Search devices..." oninput="renderDeviceList()" />
+      </div>
 
-              <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
-                <input id="zip-chk" type="checkbox" /> Compress folder (.zip)
+      <div class="filter-pills">
+        <button id="fp-wifi" class="f-pill active" onclick="selectMode('wifi')">Through Same Wi-Fi</button>
+        <button id="fp-lan" class="f-pill" onclick="selectMode('lan')">Through Direct LAN</button>
+      </div>
+
+      <div id="device-list" class="chat-list-scroll">
+        <div class="metric-sub" style="padding:14px;">Scanning network...</div>
+      </div>
+
+      <div class="list-footer">
+        <div class="profile-chip" onclick="openProfileModal()" title="Click to change your name">
+          <span id="my-foot-avatar" class="avatar-circle sm">ME</span>
+          <div style="min-width:0;">
+            <div id="my-display-name" style="font-size:0.84rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">My Device</div>
+            <div id="side-ip" style="font-size:0.72rem;color:var(--muted);font-family:Consolas,monospace;">--</div>
+          </div>
+          <span style="color:var(--wa-green);display:inline-flex;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></span>
+        </div>
+        <button class="btn secondary sm" onclick="openSaveDir()">Save Folder</button>
+      </div>
+    </section>
+
+    <!-- 3. Right Main Workspace -->
+    <main class="wa-main">
+      <!-- MAIN VIEW 1: WhatsApp Conversation + File Transfer -->
+      <section id="view-chats" class="view-panel active">
+        <!-- Welcome State (Shown when no device selected) -->
+        <div id="chat-welcome" class="wa-welcome">
+          <div class="welcome-card">
+            <div class="welcome-icon">
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <div style="font-size:1.35rem;font-weight:800;">LANShare</div>
+            <div class="metric-sub" style="font-size:0.88rem;">
+              Select File or Folder to send fast over Wi-Fi or Direct LAN, or chat privately with any device on your network.
+            </div>
+            <div class="row" style="justify-content:center;margin-top:4px;">
+              <span class="pill ok" id="welcome-mode-pill">Same Wi-Fi</span>
+              <span class="pill" id="welcome-ip-pill">--</span>
+            </div>
+          </div>
+
+          <div class="quick-actions-grid">
+            <button class="circle-action" onclick="quickPickAndStart('file')">
+              <span class="c-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>
+              <span>Send File</span>
+            </button>
+            <button class="circle-action" onclick="quickPickAndStart('folder')">
+              <span class="c-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+              <span>Send Folder</span>
+            </button>
+            <button class="circle-action" onclick="openAddIpModal()">
+              <span class="c-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg></span>
+              <span>Add Device</span>
+            </button>
+            <button class="circle-action" onclick="showMainView('net')">
+              <span class="c-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+              <span>LAN Setup</span>
+            </button>
+          </div>
+
+          <div class="metric-sub" style="font-size:0.76rem;display:inline-flex;align-items:center;gap:6px;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            100% Offline &middot; Choose Device(s) on Same Network &middot; SHA-256 Verified
+          </div>
+        </div>
+
+        <!-- Active Conversation + Transfer Pane (Shown when 1+ device selected) -->
+        <div id="chat-active" style="display:none;flex-direction:column;height:100%;">
+          <header class="chat-header">
+            <div class="chat-peer-info">
+              <span id="active-peer-avatar" class="avatar-circle">PC</span>
+              <div style="min-width:0;">
+                <div id="active-peer-name" style="font-weight:700;font-size:0.98rem;">Device</div>
+                <div id="active-peer-sub" class="metric-sub" style="font-family:Consolas,monospace;font-size:0.75rem;">--</div>
+              </div>
+            </div>
+            <div class="chat-header-actions">
+              <button class="btn secondary sm" onclick="pickFile()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg> File</button>
+              <button class="btn secondary sm" onclick="pickFolder()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Folder</button>
+              <button class="btn secondary sm" onclick="testPeerConnection()">Test</button>
+              <select id="role-select" title="Role" onchange="switchRole(this.value)" style="padding:5px 8px;font-size:0.78rem;">
+                <option value="both">Dual Mode</option>
+                <option value="server">Receiver</option>
+                <option value="client">Sender</option>
+              </select>
+            </div>
+          </header>
+
+          <!-- File Transfer Strip -->
+          <div class="transfer-strip">
+            <div class="transfer-row">
+              <input id="src-path" style="flex:1;min-width:180px;" placeholder="Select a file or folder to send..." />
+              <label style="display:flex;align-items:center;gap:5px;font-size:0.8rem;cursor:pointer;">
+                <input id="zip-chk" type="checkbox" /> .zip
               </label>
+              <button id="send-btn" class="btn sm" onclick="startSend()">Send File</button>
             </div>
-
-            <div class="card">
-              <div class="card-head">
-                <div class="card-title"><span class="step-num">2</span>Choose Device(s) on Same Network (<span id="scan-mode-lbl">Same Wi-Fi</span>)</div>
-                <div class="row" style="gap:6px;">
-                  <button class="btn secondary sm" onclick="discoverPeers(true)">Refresh</button>
-                  <button class="btn secondary sm" onclick="selectAllSendTargets()">All</button>
-                  <button class="btn secondary sm" onclick="clearSendTargets()">Clear</button>
-                </div>
+            <div id="tx-progress-box" style="display:flex;flex-direction:column;gap:5px;">
+              <div class="row" style="justify-content:space-between;font-size:0.78rem;">
+                <span id="tx-msg">Ready to transfer</span>
+                <span id="tx-stats" style="font-family:Consolas,monospace;font-weight:700;color:var(--wa-green);">0%</span>
               </div>
-
-              <div class="sub-section">
-                <div class="row" style="justify-content:space-between;">
-                  <span class="metric-sub" style="font-size:0.78rem;font-weight:700;">Selected (<span id="selected-count">0</span>)</span>
-                  <div id="selected-targets-chips" class="chips-wrap">
-                    <span class="metric-sub" style="font-size:0.76rem;">Tap a device below</span>
-                  </div>
-                </div>
-                <div id="peer-list" style="display:flex;flex-direction:column;gap:7px;">
-                  <div class="metric-sub">Scanning network...</div>
-                </div>
-              </div>
-
-              <div class="row" style="justify-content:flex-end;">
-                <button id="send-btn" class="btn ok lg" onclick="startSend()">Start Transfer</button>
-              </div>
-
-              <details class="manual-ip-fold">
-                <summary>Add device by IP</summary>
-                <div class="manual-ip-body">
-                  <label style="flex:1;min-width:165px;">IPv4
-                    <input id="peer-ip" placeholder="192.168.x.x" />
-                  </label>
-                  <label style="width:92px;">Port
-                    <input id="peer-port" type="number" value="9443" />
-                  </label>
-                  <button class="btn secondary" onclick="addManualTarget('send')">+ Add</button>
-                  <button class="btn secondary" onclick="testPeerConnection()">Test</button>
-                </div>
-              </details>
-            </div>
-
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <div class="card-title">Connection Path</div>
-                  <div id="role-title" class="metric-sub" style="display:none;"></div>
-                </div>
-                <button class="btn secondary sm" onclick="refreshNetwork(true)">Refresh</button>
-              </div>
-              <div class="mode-grid">
-                <div id="send-card-lan" class="mode-card" onclick="selectMode('lan')">
-                  <div class="mode-card-head">
-                    <div class="mode-name"><span>&#128268;</span> Through Direct LAN</div>
-                    <span id="send-lan-pill" class="pill warn">Checking...</span>
-                  </div>
-                  <div id="send-lan-ip" class="mode-ip">--</div>
-                  <div id="send-lan-sub" class="metric-sub">Checking Ethernet adapter...</div>
-                </div>
-                <div id="send-card-wifi" class="mode-card" onclick="selectMode('wifi')">
-                  <div class="mode-card-head">
-                    <div class="mode-name"><span>&#128246;</span> Through Same Wi-Fi</div>
-                    <span id="send-wifi-pill" class="pill warn">Checking...</span>
-                  </div>
-                  <div id="send-wifi-ip" class="mode-ip">--</div>
-                  <div id="send-wifi-sub" class="metric-sub">Checking Wi-Fi adapter...</div>
-                </div>
-              </div>
+              <div class="progress-wrap"><div id="tx-bar" class="progress-fill"></div></div>
             </div>
           </div>
 
-          <!-- Right Sticky Column: Synced Aggregate + Per-Device Live Progress -->
-          <div class="col-stack sticky-col">
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <div class="card-title">Transfer Progress</div>
-                  <div id="tx-msg" class="metric-sub">Ready to transfer.</div>
-                </div>
-                <span id="tx-sync-pill" class="pill">Idle</span>
+          <!-- Firewall Warning Banner (only if blocked) -->
+          <div id="chat-fw-banner" class="alert warn" style="display:none;margin:10px 18px 0;">
+            <span>Windows Firewall is blocking incoming messages or files on this PC.</span>
+            <button class="btn sm" onclick="enableFirewallUI()">Allow Firewall</button>
+          </div>
+
+          <!-- Messages Stream -->
+          <div id="chat-messages" class="chat-stream">
+            <div class="metric-sub" style="margin:auto;">No messages yet. Say hello or send a file!</div>
+          </div>
+
+          <!-- WhatsApp-Style Composer -->
+          <div class="composer-wrap">
+            <div class="quick-chips">
+              <button class="quick-chip" onclick="useQuickMsg('Ready to receive files!')">Ready to receive</button>
+              <button class="quick-chip" onclick="useQuickMsg('Sending files now!')">Sending now</button>
+              <button class="quick-chip" onclick="useQuickMsg('Transfer received cleanly, thank you!')">Received &#10003;</button>
+              <button class="quick-chip" style="margin-left:auto;" onclick="clearChatHistory()">Clear Chat</button>
+            </div>
+            <div id="voice-rec-bar" class="voice-rec-bar">
+              <span id="voice-rec-timer">Recording voice note 0:00</span>
+              <div class="row" style="gap:6px;">
+                <button class="btn secondary sm" onclick="cancelVoiceRecord()">Cancel</button>
+                <button class="btn sm" onclick="stopAndSendVoice()">Send Voice</button>
               </div>
-              <div class="steps">
-                <span class="step" id="tx-s-conn"><span class="dot"></span>Connect</span>
-                <span class="step" id="tx-s-xfer"><span class="dot"></span>Transfer</span>
-                <span class="step" id="tx-s-verify"><span class="dot"></span>Verify SHA-256</span>
-                <span class="step" id="tx-s-done"><span class="dot"></span>Complete</span>
-              </div>
-              <div class="ring-wrap">
-                <div class="ring" id="tx-ring" style="--p:0;"><div class="inner"><b id="tx-pct">0.0%</b><span>sent</span></div></div>
-                <div style="flex:1;min-width:210px;display:flex;flex-direction:column;gap:10px;">
-                  <div class="progress-wrap"><div id="tx-bar" class="progress-fill"></div></div>
-                  <div class="stat-tiles">
-                    <div class="stat-tile"><span class="k">Transferred</span><span class="v accent" id="tx-t-bytes">0.00 / 0.00 MB</span></div>
-                    <div class="stat-tile"><span class="k">Remaining</span><span class="v" id="tx-t-rem">0.00 MB</span></div>
-                    <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="tx-t-speed">0.00 MB/s</span></div>
-                    <div class="stat-tile"><span class="k">ETA</span><span class="v" id="tx-t-eta">--</span></div>
-                    <div class="stat-tile"><span class="k">Files</span><span class="v" id="tx-t-files">0 / 0</span></div>
-                  </div>
-                </div>
-              </div>
-              <canvas id="tx-chart" class="speed-chart"></canvas>
-              <div id="tx-peers-wrap" style="display:none;flex-direction:column;gap:8px;">
-                <div class="card-title" style="font-size:0.72rem;">Per-Device Progress</div>
-                <div id="tx-peers-list" style="display:flex;flex-direction:column;gap:7px;"></div>
-              </div>
+            </div>
+            <div class="composer-row">
+              <button class="icon-btn" title="Attach File" onclick="pickFile()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </button>
+              <button class="icon-btn" title="Attach Folder" onclick="pickFolder()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              </button>
+              <input id="chat-input" class="composer-input" placeholder="Type or dictate a message..."
+                     onkeydown="if(event.key==='Enter'){ event.preventDefault(); sendChatMessageUI(); }" />
+              <button id="vtt-btn" class="icon-btn" title="Voice to Text (Dictate)" onclick="toggleVoiceToText()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+              </button>
+              <button id="voice-rec-btn" class="icon-btn" title="Record Offline Voice Message" onclick="toggleVoiceRecord()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+              </button>
+              <button id="chat-send-btn" class="send-circle-btn" title="Send" onclick="sendChatMessageUI()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              </button>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- TAB 2: LAN / Wi-Fi Messaging Workspace -->
-      <section id="view-chat" class="view">
-        <div class="workspace-2col">
-          <div class="col-stack">
-            <div class="card">
-              <div class="card-head">
-                <div class="card-title">Devices</div>
-                <div class="row" style="gap:6px;">
-                  <button class="btn secondary sm" onclick="discoverPeers(true)">Refresh</button>
-                  <button class="btn secondary sm" onclick="selectAllChatTargets()">All</button>
-                  <button class="btn secondary sm" onclick="clearChatTargets()">Clear</button>
-                </div>
+      <!-- MAIN VIEW 2: Receive & Save Folder -->
+      <section id="view-recv" class="view-panel">
+        <div class="subview-scroll">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Receiver &amp; Save Folder</div>
+                <div class="metric-sub">Files and folders sent to this PC are saved here automatically.</div>
               </div>
-              <div id="chat-peer-list" style="display:flex;flex-direction:column;gap:7px;">
-                <div class="metric-sub">Scanning network...</div>
-              </div>
-              <details class="manual-ip-fold">
-                <summary>Add device by IP</summary>
-                <div class="manual-ip-body">
-                  <label style="flex:1;min-width:150px;">IPv4
-                    <input id="chat-manual-ip" placeholder="192.168.x.x" />
-                  </label>
-                  <label style="width:90px;">Port
-                    <input id="chat-manual-port" type="number" value="9443" />
-                  </label>
-                  <button class="btn secondary" onclick="addManualTarget('chat')">+ Add</button>
-                </div>
-              </details>
+              <div id="rx-ip" class="metric-val">--</div>
             </div>
-          </div>
-
-          <div class="col-stack">
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <div class="card-title">Messages</div>
-                  <div id="chat-targets-chips" class="chips-wrap" style="margin-top:6px;">
-                    <span class="metric-sub" style="font-size:0.76rem;">No device selected</span>
-                  </div>
-                </div>
-                <button class="btn secondary sm" onclick="clearChatHistory()">Clear</button>
-              </div>
-
-              <div id="chat-fw-banner" class="alert warn" style="display:none;margin-bottom:10px;align-items:center;justify-content:space-between;gap:10px;">
-                <span>Firewall is blocking incoming messages.</span>
-                <button class="btn sm ok" onclick="enableFirewallUI()">Allow Firewall</button>
-              </div>
-              <div id="chat-messages" class="chat-box">
-                <div class="chat-empty">Select a device on the left to start chatting.</div>
-              </div>
-
-              <div class="quick-msg-row">
-                <button class="quick-chip" onclick="useQuickMsg('Ready to receive files!')">Ready to receive</button>
-                <button class="quick-chip" onclick="useQuickMsg('Sending files now!')">Sending now</button>
-                <button class="quick-chip" onclick="useQuickMsg('Transfer received cleanly, thank you!')">Received &#10003;</button>
-              </div>
-
-              <div class="row" style="align-items:stretch;">
-                <input id="chat-input" style="flex:1;" placeholder="Type a message..."
-                       onkeydown="if(event.key==='Enter'){ event.preventDefault(); sendChatMessageUI(); }" />
-                <button id="chat-send-btn" class="btn ok" onclick="sendChatMessageUI()">Send</button>
-              </div>
+            <div class="row">
+              <button id="rx-btn" class="btn" onclick="toggleReceiver()">Start Receiver</button>
+              <button class="btn secondary" onclick="copyLocalIp()">Copy IP</button>
+              <button class="btn secondary" onclick="openSaveDir()">Open Save Folder</button>
             </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 3: Receive Mode -->
-      <section id="view-recv" class="view">
-        <div class="workspace-2col">
-          <div class="col-stack">
-            <div class="card">
-              <div class="card-head">
-                <div class="card-title">Network Mode</div>
-                <button class="btn secondary sm" onclick="refreshNetwork(true)">Refresh</button>
-              </div>
-              <div class="mode-grid">
-                <div id="recv-card-lan" class="mode-card" onclick="selectMode('lan')">
-                  <div class="mode-card-head">
-                    <div class="mode-name"><span>&#128268;</span> Through Direct LAN</div>
-                    <span id="recv-lan-pill" class="pill warn">Checking...</span>
-                  </div>
-                  <div id="recv-lan-ip" class="mode-ip">--</div>
-                  <div id="recv-lan-sub" class="metric-sub">Checking Ethernet adapter...</div>
-                </div>
-                <div id="recv-card-wifi" class="mode-card" onclick="selectMode('wifi')">
-                  <div class="mode-card-head">
-                    <div class="mode-name"><span>&#128246;</span> Through Same Wi-Fi</div>
-                    <span id="recv-wifi-pill" class="pill warn">Checking...</span>
-                  </div>
-                  <div id="recv-wifi-ip" class="mode-ip">--</div>
-                  <div id="recv-wifi-sub" class="metric-sub">Checking Wi-Fi adapter...</div>
-                </div>
-              </div>
-            </div>
-
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <div class="card-title">Receiver &amp; Save Folder</div>
-                  <div id="rx-ip-note" class="metric-sub">Port 9443</div>
-                </div>
-                <div id="rx-ip" class="metric-val">--</div>
-              </div>
-              <div class="row">
-                <button id="rx-btn" class="btn ok" onclick="toggleReceiver()">Start Receiver</button>
-                <button class="btn secondary" onclick="copyLocalIp()">Copy IP</button>
-                <button class="btn secondary" onclick="openSaveDir()">Open Folder</button>
-              </div>
-              <div class="sub-section">
-                <span class="metric-sub" style="font-size:0.78rem;font-weight:700;">Save To</span>
-                <div class="row" style="flex-wrap:nowrap;">
-                  <input id="save-dir" style="flex:1;" readonly />
-                  <button class="btn secondary sm" onclick="pickSaveDir()">Change</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="col-stack sticky-col">
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <div class="card-title">Incoming Transfer</div>
-                  <div id="rx-file" class="metric-sub">Waiting for files...</div>
-                </div>
-                <span id="rx-sync-pill" class="pill">Idle</span>
-              </div>
-              <div class="steps">
-                <span class="step" id="rx-s-conn"><span class="dot"></span>Connect</span>
-                <span class="step" id="rx-s-xfer"><span class="dot"></span>Transfer</span>
-                <span class="step" id="rx-s-verify"><span class="dot"></span>Verify SHA-256</span>
-                <span class="step" id="rx-s-done"><span class="dot"></span>Complete</span>
-              </div>
-              <div class="ring-wrap">
-                <div class="ring" id="rx-ring" style="--p:0;"><div class="inner"><b id="rx-pct">0.0%</b><span>received</span></div></div>
-                <div style="flex:1;min-width:210px;display:flex;flex-direction:column;gap:10px;">
-                  <div class="progress-wrap"><div id="rx-bar" class="progress-fill"></div></div>
-                  <div class="stat-tiles">
-                    <div class="stat-tile"><span class="k">Received</span><span class="v accent" id="rx-t-bytes">0.00 / 0.00 MB</span></div>
-                    <div class="stat-tile"><span class="k">Remaining</span><span class="v" id="rx-t-rem">0.00 MB</span></div>
-                    <div class="stat-tile"><span class="k">Speed</span><span class="v ok" id="rx-t-speed">0.00 MB/s</span></div>
-                    <div class="stat-tile"><span class="k">ETA</span><span class="v" id="rx-t-eta">--</span></div>
-                    <div class="stat-tile"><span class="k">Files</span><span class="v" id="rx-t-files">0 / 0</span></div>
-                  </div>
-                </div>
-              </div>
-              <canvas id="rx-chart" class="speed-chart"></canvas>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 4: History -->
-      <section id="view-history" class="view">
-        <div class="card">
-          <div class="card-head">
-            <div class="card-title">Transfer History</div>
             <div class="row" style="flex-wrap:nowrap;">
-              <input id="hist-filter" style="min-width:200px;" placeholder="Search..." oninput="renderHistory()" />
-              <button class="btn secondary sm" onclick="refresh()">Refresh</button>
+              <input id="save-dir" style="flex:1;" readonly />
+              <button class="btn secondary sm" onclick="pickSaveDir()">Change</button>
             </div>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Time</th><th>Direction</th><th>Mode</th><th>Peer</th><th>Item</th><th>Files</th><th>Size (MB)</th><th>Speed</th><th>Status</th></tr>
-              </thead>
-              <tbody id="hist-body"></tbody>
-            </table>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Incoming Transfer</div>
+                <div id="rx-file" class="metric-sub">Waiting for incoming files...</div>
+              </div>
+              <span id="rx-pct" class="pill">0.0%</span>
+            </div>
+            <div class="progress-wrap"><div id="rx-bar" class="progress-fill"></div></div>
+            <div class="row" style="justify-content:space-between;font-size:0.8rem;color:var(--muted);">
+              <span id="rx-t-bytes">0.00 / 0.00 MB</span>
+              <span id="rx-t-speed">0.00 MB/s</span>
+              <span id="rx-t-eta">--</span>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- TAB 5: Network & LAN Setup -->
-      <section id="view-net" class="view">
-        <div class="workspace-2col">
-          <div class="col-stack">
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <div class="card-title">Quick LAN &amp; Firewall Setup</div>
-                  <div class="metric-sub">1-click setup for direct Ethernet cable or Windows Firewall.</div>
-                </div>
-                <span id="ns-admin-pill" class="pill warn">UAC on Apply</span>
-              </div>
-              <div class="action-grid">
-                <button class="btn ok" onclick="runNetSetup('wizard', 'server')">Server (192.168.50.1)</button>
-                <button class="btn" onclick="runNetSetup('wizard', 'client')">Client (192.168.50.2)</button>
-                <button class="btn secondary" onclick="runNetSetup('firewall', 'server')">Allow Firewall</button>
-                <button class="btn danger" onclick="runNetSetup('revert', 'client')">Reset DHCP</button>
+      <!-- MAIN VIEW 3: History -->
+      <section id="view-history" class="view-panel">
+        <div class="subview-scroll">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Transfer History</div>
+              <div class="row">
+                <input id="hist-filter" placeholder="Search..." oninput="renderHistory()" />
+                <button class="btn secondary sm" onclick="refresh()">Refresh</button>
               </div>
             </div>
-
-            <div class="card">
-              <div class="card-title">Link Check</div>
-              <div class="row" style="align-items:flex-end;">
-                <label style="flex:1;">Peer IP
-                  <input id="ns-peer" value="192.168.50.1" placeholder="192.168.x.x" />
-                </label>
-                <button class="btn secondary" onclick="runNetSetup('test', 'client')">Test Link</button>
-                <button class="btn secondary" onclick="runNetSetup('analyze', 'client')">Analyze</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="col-stack">
-            <div class="card">
-              <div class="card-head">
-                <div class="card-title">Setup Log</div>
-                <button class="btn secondary sm" onclick="document.getElementById('netsetup-log').textContent='Ready.'">Clear</button>
-              </div>
-              <pre id="netsetup-log" class="logbox">Ready.</pre>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Time</th><th>Direction</th><th>Mode</th><th>Peer</th><th>Item</th><th>Files</th><th>Size (MB)</th><th>Speed</th><th>Status</th></tr>
+                </thead>
+                <tbody id="hist-body"></tbody>
+              </table>
             </div>
           </div>
         </div>
+      </section>
 
-        <details class="manual-ip-fold">
-          <summary>Advanced: Custom IP &amp; Network Adapters</summary>
-          <div class="col-stack" style="margin-top:12px;">
-            <div class="card">
-              <div class="card-title">Custom Adapter IP</div>
-              <label>Adapter
-                <select id="ns-adapter">
-                  <option value="">Auto-pick Wired Ethernet</option>
-                </select>
-              </label>
-              <div class="grid-2">
-                <label>IPv4 Address
-                  <input id="ns-ip" value="192.168.50.1" placeholder="192.168.50.1" />
-                </label>
-                <label>Prefix Length
-                  <input id="ns-prefix" type="number" value="24" min="8" max="30" />
-                </label>
+      <!-- MAIN VIEW 4: LAN & Firewall Setup -->
+      <section id="view-net" class="view-panel">
+        <div class="subview-scroll">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Quick LAN &amp; Firewall Setup</div>
+                <div class="metric-sub">1-click setup for direct Ethernet cable or Windows Firewall.</div>
               </div>
-              <div class="row" style="justify-content:space-between;align-items:center;">
-                <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text);">
+              <button class="btn secondary sm" onclick="refreshNetwork(true)">Refresh Adapters</button>
+            </div>
+            <div class="grid-2">
+              <div id="net-card-wifi" class="mode-card" onclick="selectMode('wifi')">
+                <div class="row" style="justify-content:space-between;">
+                  <strong>Same Wi-Fi</strong>
+                  <span id="net-wifi-pill" class="pill warn">Checking...</span>
+                </div>
+                <div id="net-wifi-ip" class="metric-val">--</div>
+                <div id="net-wifi-sub" class="metric-sub">--</div>
+              </div>
+              <div id="net-card-lan" class="mode-card" onclick="selectMode('lan')">
+                <div class="row" style="justify-content:space-between;">
+                  <strong>Direct LAN Cable</strong>
+                  <span id="net-lan-pill" class="pill warn">Checking...</span>
+                </div>
+                <div id="net-lan-ip" class="metric-val">--</div>
+                <div id="net-lan-sub" class="metric-sub">--</div>
+              </div>
+            </div>
+            <div class="row">
+              <button class="btn" onclick="runNetSetup('wizard', 'server')">Server (192.168.50.1)</button>
+              <button class="btn" onclick="runNetSetup('wizard', 'client')">Client (192.168.50.2)</button>
+              <button class="btn secondary" onclick="runNetSetup('firewall', 'server')">Allow Firewall</button>
+              <button class="btn danger" onclick="runNetSetup('revert', 'client')">Reset DHCP</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Link Check &amp; Log</div>
+              <button class="btn secondary sm" onclick="document.getElementById('netsetup-log').textContent='Ready.'">Clear</button>
+            </div>
+            <div class="row">
+              <input id="ns-peer" style="flex:1;" value="192.168.50.1" placeholder="Peer IPv4" />
+              <button class="btn secondary" onclick="runNetSetup('test', 'client')">Test Link</button>
+              <button class="btn secondary" onclick="runNetSetup('analyze', 'client')">Analyze</button>
+            </div>
+            <pre id="netsetup-log" class="logbox">Ready.</pre>
+          </div>
+
+          <details class="manual-ip-fold">
+            <summary>Advanced: Custom IP &amp; Network Adapters</summary>
+            <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px;">
+              <div class="grid-2">
+                <select id="ns-adapter"><option value="">Auto-pick Wired Ethernet</option></select>
+                <input id="ns-ip" value="192.168.50.1" placeholder="192.168.50.1" />
+                <input id="ns-prefix" type="number" value="24" min="8" max="30" />
+              </div>
+              <div class="row" style="justify-content:space-between;">
+                <label style="display:flex;align-items:center;gap:6px;font-size:0.82rem;">
                   <input id="ns-dry-chk" type="checkbox" /> Dry Run
                 </label>
                 <div class="row">
-                  <button class="btn" onclick="runCustomSet()">Apply IP</button>
-                  <button class="btn secondary" onclick="runNetSetup('revert', 'client', true)">Revert DHCP</button>
+                  <button class="btn sm" onclick="runCustomSet()">Apply IP</button>
+                  <button class="btn secondary sm" onclick="runNetSetup('revert', 'client', true)">Revert DHCP</button>
                 </div>
-              </div>
-            </div>
-
-            <div class="card">
-              <div class="card-head">
-                <div class="card-title">Network Adapters</div>
-                <button class="btn secondary sm" onclick="refreshNetwork(true)">Re-scan</button>
               </div>
               <div class="table-wrap">
                 <table>
-                  <thead>
-                    <tr><th>Adapter</th><th>Type</th><th>Status</th><th>IPv4 / Prefix</th><th>Link Speed</th><th>Class</th></tr>
-                  </thead>
+                  <thead><tr><th>Adapter</th><th>Type</th><th>Status</th><th>IPv4 / Prefix</th><th>Link Speed</th><th>Class</th></tr></thead>
                   <tbody id="net-adapters-body"></tbody>
                 </table>
               </div>
             </div>
-          </div>
-        </details>
+          </details>
+        </div>
       </section>
     </main>
   </div>
 
   <script>
-    let currentTab = 'send';
-    let navStack = ['send'];
-    let navIndex = 0;
+    let currentView = 'chats';
     let selectedMode = 'wifi';
     let modeReqSeq = 0;
     let roleApplied = false;
-    let lastStatus = null;
-    let pollTimer = null;
-    let pollMs = 1000;
-    let lastTxDone = '';
-    let lastRxDone = '';
-    let lastAlertKey = '';
-    let notifications = [];
-    let unreadCount = 0;
-    let txSpeedHist = [];
-    let rxSpeedHist = [];
-
-    // Multi-device reactive state
+    let myDisplayName = 'My Device';
+    let myLocalIp = '127.0.0.1';
     let knownPeers = [];
+    let selectedPeers = []; // [{ip, port, hostname, transport}]
     let lastAutoPeerSig = '';
-    let sendTargets = []; // [{ip, port, hostname}]
-    let chatTargets = []; // [{ip, port, hostname}]
+    let allMessages = [];
+    let allHistory = [];
     let chatUnread = 0;
     let chatInitialized = false;
     const seenMsgIds = new Set();
     const renderedMsgIds = new Set();
     let lastRenderedMsgSig = '';
+    let lastTxDone = '';
+    let lastRxDone = '';
+    let pollTimer = null;
+    let pollMs = 1000;
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function initials(name) {
+      const clean = String(name || 'PC').trim();
+      const parts = clean.split(/[\s\-_]+/).filter(Boolean);
+      if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+      return clean.slice(0, 2).toUpperCase();
+    }
 
     function applyTheme(theme) {
       const t = theme === 'dark' ? 'dark' : 'light';
       document.documentElement.setAttribute('data-theme', t);
       try { localStorage.setItem('lanshare_theme', t); } catch (e) {}
       const btn = document.getElementById('theme-btn');
-      if (btn) btn.innerHTML = t === 'light' ? '&#9790; Dark Mode' : '&#9728; Light Mode';
-    }
-
-    function initTheme() {
-      let t = 'light';
-      try {
-        const s = localStorage.getItem('lanshare_theme');
-        if (s === 'dark' || s === 'light') t = s;
-      } catch (e) {}
-      applyTheme(t);
+      if (btn) {
+        btn.innerHTML = t === 'light'
+          ? '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+          : '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+      }
     }
 
     function toggleTheme() {
@@ -592,273 +464,222 @@
       applyTheme(cur === 'light' ? 'dark' : 'light');
     }
 
-    function esc(s) {
-      return String(s ?? '').replace(/[&<>"']/g, c => (
-        {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]
-      ));
-    }
-
-    function notify(title, message, level = 'info', durationMs = 4500) {
-      const ts = new Date().toLocaleTimeString();
-      notifications.unshift({ title, message, level, ts });
-      notifications = notifications.slice(0, 40);
-      unreadCount += 1;
-      renderNotifCenter();
-
+    function notify(title, msg, kind = 'info', ms = 4000) {
       const stack = document.getElementById('toast-stack');
+      if (!stack) return;
       const el = document.createElement('div');
-      el.className = 'toast ' + level;
-      el.innerHTML = `
-        <div>
-          <div class="toast-title">${esc(title)}</div>
-          <div class="toast-msg">${esc(message)}</div>
-        </div>
-        <button class="toast-close" onclick="this.parentElement.remove()">&#10005;</button>`;
-      stack.prepend(el);
-      while (stack.children.length > 4) stack.lastElementChild.remove();
-      if (durationMs > 0) setTimeout(() => { if (el.parentElement) el.remove(); }, durationMs);
+      el.className = `toast ${kind}`;
+      el.innerHTML = `<div><strong>${esc(title)}</strong><div class="metric-sub">${esc(msg)}</div></div>
+        <button class="icon-btn" style="width:24px;height:24px;" onclick="this.parentElement.remove()">&#10005;</button>`;
+      stack.appendChild(el);
+      if (ms > 0) setTimeout(() => el.remove(), ms);
     }
 
-    function renderNotifCenter() {
-      const badge = document.getElementById('bell-badge');
-      badge.textContent = unreadCount > 9 ? '9+' : String(unreadCount);
-      badge.classList.toggle('show', unreadCount > 0);
-      const list = document.getElementById('notif-list');
-      if (!notifications.length) {
-        list.innerHTML = '<div class="metric-sub">No notifications yet.</div>';
-        return;
-      }
-      list.innerHTML = notifications.map(n => `
-        <div class="toast ${n.level}" style="animation:none;">
-          <div>
-            <div class="toast-title">${esc(n.title)} <span class="metric-sub" style="font-weight:400;">(${esc(n.ts)})</span></div>
-            <div class="toast-msg">${esc(n.message)}</div>
-          </div>
-        </div>`).join('');
-    }
-
-    function clearNotifs() {
-      notifications = [];
-      unreadCount = 0;
-      renderNotifCenter();
-    }
-
-    function toggleFlyout(id, force) {
-      ['dl-flyout', 'notif-flyout'].filter(x => x !== id).forEach(x => document.getElementById(x).classList.remove('open'));
-      const el = document.getElementById(id);
-      const open = force !== undefined ? force : !el.classList.contains('open');
-      el.classList.toggle('open', open);
-      if (id === 'notif-flyout' && open) {
-        unreadCount = 0;
-        renderNotifCenter();
-      }
-    }
-
-    function showView(id, pushHistory = true) {
-      currentTab = id;
-      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-      document.querySelectorAll('.b-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
+    function showMainView(id) {
+      currentView = id;
+      document.querySelectorAll('.view-panel').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.rail-btn[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === id));
       document.getElementById('view-' + id)?.classList.add('active');
-      if (id === 'chat') {
+      if (id === 'chats') {
         chatUnread = 0;
         updateChatBadge();
-        if (!knownPeers.length) discoverPeers(false);
         const box = document.getElementById('chat-messages');
         if (box) box.scrollTop = box.scrollHeight;
       }
-      if (pushHistory && navStack[navIndex] !== id) {
-        navStack = navStack.slice(0, navIndex + 1);
-        navStack.push(id);
-        navIndex = navStack.length - 1;
-      }
-      document.getElementById('nav-back').disabled = navIndex <= 0;
-      document.getElementById('nav-fwd').disabled = navIndex >= navStack.length - 1;
-      updateOmnibox();
     }
 
-    function navigateTo(id) { showView(id, true); }
-    function navBack() { if (navIndex > 0) { navIndex -= 1; showView(navStack[navIndex], false); } }
-    function navFwd() { if (navIndex < navStack.length - 1) { navIndex += 1; showView(navStack[navIndex], false); } }
-
-    function quickNewTransfer() {
-      navigateTo('send');
-      document.getElementById('src-path').value = '';
-      document.getElementById('tx-msg').textContent = 'Ready for a new transfer.';
-      notify('New Transfer', 'Pick devices and select files or a folder.', 'info', 2500);
+    function updateChatBadge() {
+      const b = document.getElementById('chat-unread-badge');
+      if (!b) return;
+      b.textContent = chatUnread > 9 ? '9+' : String(chatUnread);
+      b.classList.toggle('show', chatUnread > 0);
     }
 
     function applyRole(role) {
       const sel = document.getElementById('role-select');
-      if (sel && sel.value !== role) sel.value = role;
-      const titleEl = document.getElementById('role-title');
-      if (role === 'server') {
-        if (titleEl) titleEl.textContent = 'Server / Receiver Mode — Listening for Incoming Files & Messages';
-        if (!roleApplied) { showView('recv', false); navStack = ['recv']; navIndex = 0; }
-      } else if (role === 'client') {
-        if (titleEl) titleEl.textContent = 'Client / Sender Mode — Send Files, Folders & Messages';
-        if (!roleApplied) { showView('send', false); navStack = ['send']; navIndex = 0; }
-      } else {
-        if (titleEl) titleEl.textContent = 'Choose Ethernet cable or Same Wi-Fi for this transfer.';
-      }
-      roleApplied = true;
+      if (sel && role) sel.value = role;
     }
 
     async function switchRole(role) {
-      const r = await fetch('/local/lanshare/role', {
-        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ role }),
+      await fetch('/local/lanshare/role', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ role }),
+      });
+      applyRole(role);
+      await refresh();
+    }
+
+    async function selectMode(mode) {
+      if (mode !== 'lan' && mode !== 'wifi') return;
+      selectedMode = mode;
+      document.getElementById('fp-wifi')?.classList.toggle('active', mode === 'wifi');
+      document.getElementById('fp-lan')?.classList.toggle('active', mode === 'lan');
+      document.getElementById('net-card-wifi')?.classList.toggle('selected', mode === 'wifi');
+      document.getElementById('net-card-lan')?.classList.toggle('selected', mode === 'lan');
+      const wPill = document.getElementById('welcome-mode-pill');
+      if (wPill) wPill.textContent = mode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi';
+
+      const seq = ++modeReqSeq;
+      try {
+        await fetch('/local/lanshare/mode', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ mode }),
+        });
+        if (seq !== modeReqSeq) return;
+        discoverPeers(false);
+        refresh();
+      } catch (e) {}
+    }
+
+    /* ---- Profile / Display Name ---- */
+    function openProfileModal() {
+      const inp = document.getElementById('profile-name-input');
+      if (inp) { inp.value = myDisplayName; setTimeout(() => inp.focus(), 50); }
+      document.getElementById('profile-modal')?.classList.add('open');
+    }
+    function closeProfileModal() {
+      document.getElementById('profile-modal')?.classList.remove('open');
+    }
+    async function saveProfileName() {
+      const inp = document.getElementById('profile-name-input');
+      const name = (inp?.value || '').trim();
+      if (!name) return notify('Name Required', 'Please enter a display name.', 'warn');
+      const r = await fetch('/local/lanshare/profile', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ display_name: name }),
       });
       if (r.ok) {
-        applyRole(role);
-        if (role === 'server') navigateTo('recv');
-        else if (role === 'client') navigateTo('send');
-        notify('Role Switched', `Node mode set to ${role.toUpperCase()}.`, 'info', 2500);
-        refresh();
+        const d = await r.json();
+        myDisplayName = d.display_name;
+        updateProfileUI();
+        closeProfileModal();
+        notify('Name Updated', `Your device is now shown as "${myDisplayName}".`, 'ok', 3500);
       }
     }
-
-    /* ---- Multi-Device Selection Helpers (Send & Chat) ---- */
-    function isSelected(list, ip, port) {
-      return list.some(t => t.ip === ip && Number(t.port) === Number(port));
+    function updateProfileUI() {
+      const init = initials(myDisplayName);
+      const a1 = document.getElementById('my-rail-avatar');
+      const a2 = document.getElementById('my-foot-avatar');
+      const nm = document.getElementById('my-display-name');
+      if (a1) a1.textContent = init;
+      if (a2) a2.textContent = init;
+      if (nm) nm.textContent = myDisplayName;
     }
 
-    function toggleTarget(which, peer) {
-      const list = which === 'chat' ? chatTargets : sendTargets;
-      const port = Number(peer.port || 9443);
-      const idx = list.findIndex(t => t.ip === peer.ip && Number(t.port) === port);
-      if (idx >= 0) {
-        list.splice(idx, 1);
-      } else {
-        list.push({ ip: peer.ip, port, hostname: peer.hostname || peer.ip, transport: peer.transport || '' });
-        if (which === 'send') {
-          document.getElementById('peer-ip').value = peer.ip;
-          document.getElementById('peer-port').value = port;
-        }
+    /* ---- Device Selection & WhatsApp Chat List ---- */
+    function openAddIpModal() {
+      document.getElementById('add-ip-modal')?.classList.add('open');
+      setTimeout(() => document.getElementById('peer-ip')?.focus(), 50);
+    }
+    function closeAddIpModal() {
+      document.getElementById('add-ip-modal')?.classList.remove('open');
+    }
+    function addManualDevice() {
+      const ip = (document.getElementById('peer-ip')?.value || '').trim();
+      const port = Number(document.getElementById('peer-port')?.value) || 9443;
+      if (!ip) return notify('Enter IP', 'Please enter a device IPv4 address.', 'warn');
+      let p = knownPeers.find(x => x.ip === ip && Number(x.port || 9443) === port);
+      if (!p) {
+        p = { ip, port, hostname: ip, transport: selectedMode, manual: true };
+        knownPeers.push(p);
       }
-      renderPeersUI();
+      selectSingleDevice(p);
+      closeAddIpModal();
     }
 
-    function addManualTarget(which) {
-      const ipEl = document.getElementById(which === 'chat' ? 'chat-manual-ip' : 'peer-ip');
-      const ptEl = document.getElementById(which === 'chat' ? 'chat-manual-port' : 'peer-port');
-      const ip = (ipEl?.value || '').trim();
-      const port = Number(ptEl?.value) || 9443;
-      if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) {
-        notify('Invalid IPv4', 'Enter a valid IPv4 address (e.g. 192.168.100.27).', 'warn', 3500);
-        ipEl?.focus();
+    function selectSingleDevice(peer) {
+      const tr = peer.transport || selectedMode;
+      if (!peer.manual && (tr === 'lan' || tr === 'wifi') && tr !== selectedMode) {
+        selectMode(tr);
+      }
+      selectedPeers = [{ ip: peer.ip, port: Number(peer.port || 9443), hostname: peer.hostname || peer.ip, transport: tr }];
+      showMainView('chats');
+      renderDeviceList();
+      updateActiveHeader();
+      renderMessages(allMessages);
+    }
+
+    function selectAllDevices() {
+      if (!knownPeers.length) return notify('No Devices', 'No devices discovered yet.', 'warn');
+      selectedPeers = knownPeers.map(p => ({ ip: p.ip, port: Number(p.port || 9443), hostname: p.hostname || p.ip, transport: p.transport || selectedMode }));
+      showMainView('chats');
+      renderDeviceList();
+      updateActiveHeader();
+      renderMessages(allMessages);
+    }
+
+    function updateActiveHeader() {
+      const wel = document.getElementById('chat-welcome');
+      const act = document.getElementById('chat-active');
+      if (!selectedPeers.length) {
+        if (wel) wel.style.display = 'flex';
+        if (act) act.style.display = 'none';
         return;
       }
-      if (!knownPeers.some(p => p.ip === ip && Number(p.port) === port)) {
-        knownPeers.push({ ip, port, hostname: ip, transport: selectedMode, manual: true });
-      }
-      const list = which === 'chat' ? chatTargets : sendTargets;
-      if (!isSelected(list, ip, port)) {
-        const match = knownPeers.find(p => p.ip === ip && Number(p.port) === port);
-        list.push({ ip, port, hostname: match?.hostname || ip, transport: match?.transport || selectedMode });
-      }
-      if (which === 'chat' && ipEl) ipEl.value = '';
-      renderPeersUI();
-    }
+      if (wel) wel.style.display = 'none';
+      if (act) act.style.display = 'flex';
 
-    function removeTarget(which, ip, port) {
-      if (which === 'chat') {
-        chatTargets = chatTargets.filter(t => !(t.ip === ip && Number(t.port) === Number(port)));
+      const av = document.getElementById('active-peer-avatar');
+      const nm = document.getElementById('active-peer-name');
+      const sb = document.getElementById('active-peer-sub');
+      const btn = document.getElementById('send-btn');
+
+      if (selectedPeers.length === 1) {
+        const p = selectedPeers[0];
+        if (av) av.textContent = initials(p.hostname);
+        if (nm) nm.textContent = p.hostname;
+        if (sb) sb.textContent = `${p.ip}:${p.port} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}`;
+        if (btn) btn.textContent = 'Send File';
       } else {
-        sendTargets = sendTargets.filter(t => !(t.ip === ip && Number(t.port) === Number(port)));
+        if (av) av.textContent = String(selectedPeers.length);
+        if (nm) nm.textContent = `Broadcast (${selectedPeers.length} Devices)`;
+        if (sb) sb.textContent = selectedPeers.map(p => p.hostname).join(', ');
+        if (btn) btn.textContent = `Send to ${selectedPeers.length}`;
       }
-      renderPeersUI();
     }
 
-    function selectAllSendTargets() {
-      sendTargets = knownPeers.map(p => ({ ip: p.ip, port: Number(p.port || 9443), hostname: p.hostname || p.ip }));
-      if (sendTargets.length) {
-        document.getElementById('peer-ip').value = sendTargets[0].ip;
-        document.getElementById('peer-port').value = sendTargets[0].port;
+    function lastMsgForPeer(ip) {
+      for (let i = allMessages.length - 1; i >= 0; i--) {
+        const m = allMessages[i];
+        if (m.peer === ip || (m.targets || []).some(t => t.ip === ip)) return m;
       }
-      renderPeersUI();
+      return null;
     }
 
-    function clearSendTargets() {
-      sendTargets = [];
-      renderPeersUI();
-    }
-
-    function selectAllChatTargets() {
-      chatTargets = knownPeers.map(p => ({ ip: p.ip, port: Number(p.port || 9443), hostname: p.hostname || p.ip }));
-      renderPeersUI();
-    }
-
-    function clearChatTargets() {
-      chatTargets = [];
-      renderPeersUI();
-    }
-
-    function renderPeersUI() {
-      const sBox = document.getElementById('peer-list');
-      const cBox = document.getElementById('chat-peer-list');
-      const chipsSend = document.getElementById('selected-targets-chips');
-      const chipsChat = document.getElementById('chat-targets-chips');
-      const cntEl = document.getElementById('selected-count');
-      const sendBtn = document.getElementById('send-btn');
-
-      if (cntEl) cntEl.textContent = String(sendTargets.length);
-      if (sendBtn) {
-        sendBtn.textContent = sendTargets.length > 1
-          ? `Send to ${sendTargets.length} Devices`
-          : (sendTargets.length === 1 ? `Send to ${sendTargets[0].hostname}` : 'Start Transfer');
+    function renderDeviceList() {
+      const box = document.getElementById('device-list');
+      if (!box) return;
+      const q = (document.getElementById('peer-search')?.value || '').trim().toLowerCase();
+      const filtered = knownPeers.filter(p =>
+        !q || (p.hostname || '').toLowerCase().includes(q) || (p.ip || '').includes(q)
+      );
+      if (!filtered.length) {
+        box.innerHTML = `<div class="metric-sub" style="padding:16px;text-align:center;">No devices found yet.<br/>Open LANShare on another PC or click <b>+</b> above.</div>`;
+        return;
       }
-
-      if (chipsSend) {
-        chipsSend.innerHTML = sendTargets.length
-          ? sendTargets.map(t => `
-              <span class="target-chip">${esc(t.hostname)} (${esc(t.ip)})
-                <button onclick="removeTarget('send', '${esc(t.ip)}', ${t.port})" title="Remove">&times;</button>
-              </span>`).join('')
-          : '<span class="metric-sub" style="font-size:0.76rem;">Tap a device below</span>';
-      }
-      if (chipsChat) {
-        chipsChat.innerHTML = chatTargets.length
-          ? chatTargets.map(t => `
-              <span class="target-chip">${esc(t.hostname)} (${esc(t.ip)})
-                <button onclick="removeTarget('chat', '${esc(t.ip)}', ${t.port})" title="Remove">&times;</button>
-              </span>`).join('')
-          : '<span class="metric-sub" style="font-size:0.76rem;">No device selected</span>';
-      }
-
-      const emptyMsg = `<div class="metric-sub">No devices found yet. Open LANShare on another PC or add by IP below.</div>`;
-      if (sBox) {
-        sBox.innerHTML = knownPeers.length ? knownPeers.map(p => {
-          const on = isSelected(sendTargets, p.ip, p.port);
-          return `
-            <div class="srv-item ${on ? 'selected' : ''}" onclick='toggleTarget("send", ${JSON.stringify(p)})'>
-              <div class="row" style="gap:9px;">
-                <span class="peer-check ${on ? 'checked' : ''}">${on ? '&#10003;' : ''}</span>
-                ${p.manual ? '' : '<span class="peer-online-dot" title="Online on same network"></span>'}
-                <div>
-                  <strong>${esc(p.hostname)}</strong> — <span style="font-family:Consolas,monospace;">${esc(p.ip)}:${p.port}</span>
-                </div>
+      box.innerHTML = filtered.map(p => {
+        const on = selectedPeers.some(s => s.ip === p.ip && Number(s.port) === Number(p.port || 9443));
+        const lm = lastMsgForPeer(p.ip);
+        const sub = lm ? (lm.direction === 'out' ? `You: ${lm.text}` : lm.text) : `${p.ip} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}`;
+        const tm = lm ? lm.ts : (p.transport === 'lan' ? 'LAN' : 'Wi-Fi');
+        return `
+          <div class="chat-row ${on ? 'selected' : ''}" onclick='selectSingleDevice(${JSON.stringify(p)})'>
+            <div class="chat-row-avatar">
+              <span class="avatar-circle">${esc(initials(p.hostname))}</span>
+              ${p.manual ? '' : '<span class="online-dot"></span>'}
+            </div>
+            <div class="chat-row-body">
+              <div class="chat-row-top">
+                <span class="chat-row-name">${esc(p.hostname)}</span>
+                <span class="chat-row-time">${esc(tm)}</span>
               </div>
-              <span class="pill ${p.manual ? 'sync' : 'ok'}">${p.manual ? 'Manual' : (p.transport === 'wifi' ? 'Same Wi-Fi' : 'Direct LAN')}</span>
-            </div>`;
-        }).join('') : emptyMsg;
-      }
-
-      if (cBox) {
-        cBox.innerHTML = knownPeers.length ? knownPeers.map(p => {
-          const on = isSelected(chatTargets, p.ip, p.port);
-          return `
-            <div class="srv-item ${on ? 'selected' : ''}" onclick='toggleTarget("chat", ${JSON.stringify(p)})'>
-              <div class="row" style="gap:9px;">
-                <span class="peer-check ${on ? 'checked' : ''}">${on ? '&#10003;' : ''}</span>
-                ${p.manual ? '' : '<span class="peer-online-dot" title="Online on same network"></span>'}
-                <div>
-                  <strong>${esc(p.hostname)}</strong>
-                  <div class="metric-sub" style="font-family:Consolas,monospace;">${esc(p.ip)}:${p.port}</div>
-                </div>
-              </div>
-              <span class="pill ${on ? 'ok' : ''}">${on ? 'Selected' : 'Tap'}</span>
-            </div>`;
-        }).join('') : emptyMsg;
-      }
+              <div class="chat-row-sub">${esc(sub)}</div>
+            </div>
+          </div>`;
+      }).join('');
     }
 
     function mergeDiscoveredPeers(items) {
@@ -870,18 +691,17 @@
         }
       });
       knownPeers = merged;
-
-      if (!sendTargets.length && items && items.length) {
-        sendTargets = [{ ip: items[0].ip, port: Number(items[0].port || 9443), hostname: items[0].hostname || items[0].ip }];
-        if (!document.getElementById('peer-ip').value.trim()) {
-          document.getElementById('peer-ip').value = items[0].ip;
-          document.getElementById('peer-port').value = items[0].port || 9443;
-        }
+      // Keep selectedPeers hostnames fresh
+      selectedPeers = selectedPeers.map(s => {
+        const fresh = knownPeers.find(k => k.ip === s.ip);
+        return fresh ? { ...s, hostname: fresh.hostname || s.hostname } : s;
+      });
+      if (!selectedPeers.length && knownPeers.length === 1) {
+        selectSingleDevice(knownPeers[0]);
+      } else {
+        renderDeviceList();
+        updateActiveHeader();
       }
-      if (!chatTargets.length && items && items.length) {
-        chatTargets = items.map(p => ({ ip: p.ip, port: Number(p.port || 9443), hostname: p.hostname || p.ip }));
-      }
-      renderPeersUI();
     }
 
     async function discoverPeers(userTriggered = false) {
@@ -889,115 +709,223 @@
         const r = await fetch(`/local/lanshare/discover?mode=${encodeURIComponent(selectedMode)}`);
         const d = await r.json();
         const items = d.peers || [];
-        if (d.warning && userTriggered) notify('Network Warning', d.warning, 'warn', 5000);
-
         lastAutoPeerSig = JSON.stringify(items);
         mergeDiscoveredPeers(items);
-
         if (userTriggered) {
-          if (items.length) {
-            notify('Peers Discovered', `Found ${items.length} receiver(s) via ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}.`, 'ok', 3000);
-          } else if (!d.warning) {
-            notify('No Peers Found', `No Receiver PC responded on ${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}.`, 'warn', 4500);
-          }
+          notify('Devices', items.length ? `Found ${items.length} device(s).` : 'No other devices responded yet.', items.length ? 'ok' : 'warn', 3000);
         }
-      } catch (e) {
-        renderPeersUI();
-      }
+      } catch (e) {}
     }
 
-    /* ---- Messaging Functions ---- */
-    function updateChatBadge() {
-      const b = document.getElementById('chat-unread-badge');
-      if (!b) return;
-      b.textContent = chatUnread > 9 ? '9+' : String(chatUnread);
-      b.classList.toggle('show', chatUnread > 0);
-    }
-
-    function useQuickMsg(text) {
-      const inp = document.getElementById('chat-input');
-      if (inp) {
-        inp.value = text;
-        inp.focus();
-      }
-    }
-
+    /* ---- Messaging (Anti-Blink) ---- */
     function renderMessages(msgs) {
       const box = document.getElementById('chat-messages');
       if (!box) return;
-      const list = msgs || [];
-      const sig = JSON.stringify(list.map(m => [
-        m.id, m.direction, m.ok, m.text, m.ts,
-        (m.delivered || []).length, (m.failed || []).length,
-      ]));
+      const peerSet = new Set(selectedPeers.map(p => p.ip));
+      const list = (msgs || []).filter(m => {
+        if (!peerSet.size) return true;
+        if (peerSet.has(m.peer)) return true;
+        return (m.targets || []).some(t => peerSet.has(t.ip));
+      });
+      const sig = JSON.stringify(list.map(m => [m.id, m.direction, m.ok, m.text, m.ts, Boolean(m.voice_b64), (m.delivered || []).length]));
       if (sig === lastRenderedMsgSig) return;
       lastRenderedMsgSig = sig;
 
       const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 80;
       if (!list.length) {
         renderedMsgIds.clear();
-        box.innerHTML = '<div class="chat-empty">Select one or more devices on the left and send an instant message over LAN or Wi-Fi.</div>';
+        box.innerHTML = '<div class="metric-sub" style="margin:auto;">No messages yet. Say hello or send a file!</div>';
         return;
       }
       const animateNew = renderedMsgIds.size > 0;
       box.innerHTML = list.map(m => {
         const isOut = m.direction === 'out';
         const isNew = animateNew && !renderedMsgIds.has(m.id);
-        const deliv = isOut && m.delivered ? `✓ Sent to ${m.delivered.length}/${(m.targets || []).length || m.delivered.length}` : '';
-        const fail = isOut && m.failed && m.failed.length ? ` (${m.failed.length} failed)` : '';
-        const who = isOut ? `You → ${esc(m.peer)}` : `${esc(m.sender_name || m.peer)} (${esc(m.peer)})`;
+        const who = isOut ? 'You' : esc(m.sender_name || m.peer);
+        const check = isOut ? (m.ok ? ' &#10003;&#10003;' : ' !') : '';
+        const mime = /^audio\/[a-z0-9.+-]+$/i.test(m.voice_mime || '') ? m.voice_mime : 'audio/webm';
+        const audioHtml = m.voice_b64
+          ? `<audio controls preload="metadata" class="voice-audio" src="data:${mime};base64,${m.voice_b64}"></audio>`
+          : '';
         return `
           <div class="msg-row ${isOut ? 'out' : 'in'}${isNew ? ' msg-new' : ''}">
-            <div class="msg-meta">
-              <strong>${who}</strong>
-              <span>${esc(m.ts || '')}</span>
-              ${deliv ? `<span class="pill ${m.ok ? 'ok' : 'err'}" style="padding:1px 7px;font-size:0.68rem;">${esc(deliv + fail)}</span>` : ''}
-            </div>
-            <div class="msg-bubble">${esc(m.text)}</div>
+            <div class="msg-bubble">${esc(m.text)}${audioHtml}</div>
+            <div class="msg-meta"><span>${who}</span><span>${esc(m.ts || '')}${check}</span></div>
           </div>`;
       }).join('');
       list.forEach(m => renderedMsgIds.add(m.id));
       if (nearBottom) box.scrollTop = box.scrollHeight;
     }
 
+    function useQuickMsg(text) {
+      const inp = document.getElementById('chat-input');
+      if (inp) { inp.value = text; inp.focus(); }
+    }
+
+    let speechRec = null;
+    let vttListening = false;
+    function toggleVoiceToText() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        return notify('Voice-to-Text Unavailable', 'Use the record button next to it for offline voice messages.', 'warn', 4500);
+      }
+      const btn = document.getElementById('vtt-btn');
+      if (vttListening && speechRec) {
+        speechRec.stop();
+        return;
+      }
+      const inp = document.getElementById('chat-input');
+      const baseText = (inp?.value || '').trim();
+      speechRec = new SR();
+      speechRec.continuous = true;
+      speechRec.interimResults = true;
+      speechRec.lang = navigator.language || 'en-US';
+      speechRec.onstart = () => {
+        vttListening = true;
+        btn?.classList.add('recording');
+      };
+      speechRec.onresult = (ev) => {
+        let spoken = '';
+        for (let i = 0; i < ev.results.length; i++) {
+          spoken += ev.results[i][0].transcript;
+        }
+        if (inp) inp.value = (baseText ? baseText + ' ' : '') + spoken.trim();
+      };
+      speechRec.onerror = (ev) => {
+        if (ev.error === 'network') {
+          notify('Offline Mode', 'Voice-to-Text needs internet. Use the offline Voice Note button next to it!', 'warn', 5000);
+        } else if (ev.error !== 'aborted') {
+          notify('Microphone', `Speech error: ${ev.error}`, 'warn', 4000);
+        }
+      };
+      speechRec.onend = () => {
+        vttListening = false;
+        btn?.classList.remove('recording');
+      };
+      try {
+        speechRec.start();
+      } catch (e) {
+        vttListening = false;
+        btn?.classList.remove('recording');
+      }
+    }
+
+    let mediaRec = null;
+    let voiceChunks = [];
+    let voiceTimer = null;
+    let voiceStartMs = 0;
+    let voiceDiscard = false;
+
+    function toggleVoiceRecord() {
+      if (mediaRec && mediaRec.state === 'recording') {
+        stopAndSendVoice();
+      } else {
+        startVoiceRecord();
+      }
+    }
+
+    async function startVoiceRecord() {
+      if (!selectedPeers.length) return notify('Select Device', 'Pick a device on the left first.', 'warn');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        return notify('Microphone Unavailable', 'Browser microphone access is not available.', 'err');
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        voiceChunks = [];
+        voiceDiscard = false;
+        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
+        mediaRec = new MediaRecorder(stream, { mimeType });
+        mediaRec.ondataavailable = (e) => { if (e.data && e.data.size > 0) voiceChunks.push(e.data); };
+        mediaRec.onstop = async () => {
+          stream.getTracks().forEach(t => t.stop());
+          clearInterval(voiceTimer);
+          document.getElementById('voice-rec-btn')?.classList.remove('recording');
+          document.getElementById('voice-rec-bar')?.classList.remove('active');
+          if (voiceDiscard || !voiceChunks.length) return;
+          const durSec = Math.max(1, (Date.now() - voiceStartMs) / 1000);
+          const blob = new Blob(voiceChunks, { type: mimeType.split(';')[0] });
+          const reader = new FileReader();
+          reader.onloadend = async () => {
+            const dataUrl = String(reader.result || '');
+            const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
+            if (b64) await sendVoicePayload(b64, mimeType.split(';')[0], durSec);
+          };
+          reader.readAsDataURL(blob);
+        };
+        voiceStartMs = Date.now();
+        mediaRec.start();
+        document.getElementById('voice-rec-btn')?.classList.add('recording');
+        document.getElementById('voice-rec-bar')?.classList.add('active');
+        const tEl = document.getElementById('voice-rec-timer');
+        if (tEl) tEl.textContent = 'Recording voice note 0:00';
+        voiceTimer = setInterval(() => {
+          const s = Math.floor((Date.now() - voiceStartMs) / 1000);
+          const mm = Math.floor(s / 60);
+          const ss = String(s % 60).padStart(2, '0');
+          if (tEl) tEl.textContent = `Recording voice note ${mm}:${ss}`;
+        }, 500);
+      } catch (e) {
+        notify('Microphone Denied', 'Please allow microphone access in the browser prompt.', 'err', 4500);
+      }
+    }
+
+    function stopAndSendVoice() {
+      if (mediaRec && mediaRec.state === 'recording') {
+        voiceDiscard = false;
+        mediaRec.stop();
+      }
+    }
+
+    function cancelVoiceRecord() {
+      if (mediaRec && mediaRec.state === 'recording') {
+        voiceDiscard = true;
+        mediaRec.stop();
+      }
+    }
+
+    async function sendVoicePayload(voice_b64, voice_mime, voice_sec) {
+      const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
+        ? selectedPeers[0].transport
+        : selectedMode;
+      const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
+      const r = await fetch('/local/lanshare/chat/send', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ targets, text: '', voice_b64, voice_mime, voice_sec, mode: targetMode }),
+      });
+      const d = await r.json();
+      if (!r.ok) return notify('Voice Failed', d.detail || 'Could not send voice note.', 'err');
+      if (!d.ok && d.failed?.length) {
+        notify('Delivery Failed', d.failed.map(f => `${f.ip}: ${f.error}`).join(' | '), 'err', 5000);
+      }
+      await refresh();
+    }
+
     async function sendChatMessageUI() {
+      if (vttListening && speechRec) speechRec.stop();
       const inp = document.getElementById('chat-input');
       const text = (inp?.value || '').trim();
       if (!text) return;
-
-      let targets = chatTargets.map(t => ({ ip: t.ip, port: t.port }));
-      if (!targets.length) {
-        const mIp = (document.getElementById('chat-manual-ip')?.value || '').trim();
-        const mPt = Number(document.getElementById('chat-manual-port')?.value) || 9443;
-        if (mIp) targets = [{ ip: mIp, port: mPt }];
-      }
-      if (!targets.length) {
-        notify('Select Recipient', 'Pick at least one device or enter an IP address to send a message.', 'warn', 4000);
-        return;
-      }
-
+      if (!selectedPeers.length) return notify('Select Device', 'Pick a device on the left first.', 'warn');
+      const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
+        ? selectedPeers[0].transport
+        : selectedMode;
       const btn = document.getElementById('chat-send-btn');
       if (btn) btn.disabled = true;
       try {
+        const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
         const r = await fetch('/local/lanshare/chat/send', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ targets, text, mode: selectedMode }),
+          body: JSON.stringify({ targets, text, mode: targetMode }),
         });
         const d = await r.json();
-        if (!r.ok) {
-          notify('Message Blocked', d.detail || 'Could not send message.', 'err', 4500);
-          return;
-        }
+        if (!r.ok) return notify('Blocked', d.detail || 'Could not send.', 'err');
         inp.value = '';
         if (!d.ok && d.failed?.length) {
           notify('Delivery Failed', d.failed.map(f => `${f.ip}: ${f.error}`).join(' | '), 'err', 5000);
-        } else if (d.failed?.length) {
-          notify('Partial Delivery', `Delivered to ${d.delivered.length}, failed on ${d.failed.length}.`, 'warn', 4500);
         }
         await refresh();
-        const box = document.getElementById('chat-messages');
-        if (box) box.scrollTop = box.scrollHeight;
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -1006,611 +934,313 @@
     async function clearChatHistory() {
       await fetch('/local/lanshare/chat/clear', { method: 'POST' });
       seenMsgIds.clear();
-      refresh();
+      renderedMsgIds.clear();
+      lastRenderedMsgSig = '';
+      await refresh();
     }
 
-    async function enableFirewallUI() {
-      try {
-        const r = await fetch('/local/lanshare/netsetup', {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ action: 'firewall', role: 'both' }),
-        });
-        const d = await r.json();
-        if (d.ok) {
-          notify('Firewall Enabled', 'LANShare TCP 9443 and UDP 37021 are now allowed.', 'ok', 4000);
-        } else {
-          notify('Firewall Setup', d.log || 'Please accept the Windows UAC prompt to allow LANShare.', 'warn', 5000);
-        }
-        await refresh();
-      } catch (e) {
-        notify('Firewall Setup', 'Could not apply firewall rules.', 'err', 4000);
-      }
-    }
-
-    /* ---- Network Setup, Modes & Transfer ---- */
-    async function runNetSetup(action, role = 'client', useSelectedAdapter = false, customIp = '', customPrefix = 24) {
-      const dryRun = document.getElementById('ns-dry-chk')?.checked || false;
-      const adapter = useSelectedAdapter ? (document.getElementById('ns-adapter')?.value || '') : '';
-      const peer = document.getElementById('ns-peer')?.value.trim() || '';
-      const logEl = document.getElementById('netsetup-log');
-      logEl.textContent = `Running ${action} (${role})${dryRun ? ' [DRY RUN]' : ''}... Waiting for Windows / UAC if prompted...`;
-      try {
-        const r = await fetch('/local/lanshare/netsetup', {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ action, role, adapter, ip: customIp, prefix: Number(customPrefix) || 24, peer, dry_run: dryRun }),
-        });
-        const d = await r.json();
-        logEl.textContent = d.log || '(no output)';
-        if (d.network) renderNetworkState(d.network, d.selected_mode, d.network_alert);
-        if (d.cancelled) notify('UAC Cancelled', d.log, 'warn', 5500);
-        else if (d.ok) notify('Network Setup Complete', `${action.toUpperCase()} finished successfully.`, 'ok', 4000);
-        else notify('Network Setup Notice', d.log || 'Command returned non-zero status.', 'warn', 6000);
-        refresh();
-      } catch (e) {
-        logEl.textContent = `Request failed: ${e}`;
-        notify('Network Setup Error', String(e), 'err', 5000);
-      }
-    }
-
-    function runCustomSet() {
-      const ip = document.getElementById('ns-ip')?.value.trim() || '';
-      const prefix = Number(document.getElementById('ns-prefix')?.value) || 24;
-      if (!ip) { notify('Missing IP Address', 'Enter a static IPv4 address.', 'warn', 4000); return; }
-      runNetSetup('set', 'server', true, ip, prefix);
-    }
-
-    function updateOmnibox() {
-      const inp = document.getElementById('omni-url');
-      if (!inp || document.activeElement === inp) return;
-      const ip = (lastStatus && lastStatus.mode_ip) ? lastStatus.mode_ip : 'no-ip';
-      const port = (lastStatus && lastStatus.tcp_port) ? lastStatus.tcp_port : 9443;
-      inp.value = `lanshare://${selectedMode}/${ip}:${port}/${currentTab}`;
-    }
-
-    function handleOmniboxSubmit() {
-      const raw = document.getElementById('omni-url').value.trim();
-      const ipMatch = raw.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/);
-      if (raw.startsWith('lanshare://wifi')) selectMode('wifi');
-      else if (raw.startsWith('lanshare://lan')) selectMode('lan');
-      if (raw.endsWith('/chat')) navigateTo('chat');
-      else if (raw.endsWith('/recv')) navigateTo('recv');
-      else if (raw.endsWith('/history')) navigateTo('history');
-      else if (raw.endsWith('/net')) navigateTo('net');
-      else if (raw.endsWith('/send')) navigateTo('send');
-      if (ipMatch) {
-        document.getElementById('peer-ip').value = ipMatch[1];
-        navigateTo('send');
-        testPeerConnection();
-      }
-    }
-
-    async function selectMode(mode) {
-      selectedMode = mode;
-      modeReqSeq += 1;
-      const mySeq = modeReqSeq;
-      const r = await fetch('/local/lanshare/mode', {
-        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({mode}),
-      });
-      if (r.ok && mySeq === modeReqSeq) {
-        const d = await r.json();
-        if (lastStatus) {
-          lastStatus.selected_mode = mode;
-          lastStatus.network = d.network;
-          lastStatus.network_alert = d.network_alert;
-        }
-        renderNetworkState(d.network, mode, d.network_alert);
-        if (d.network_alert && d.network_alert.level !== 'ok') {
-          notify(d.network_alert.title, d.network_alert.message, d.network_alert.level, 5500);
-        }
-        discoverPeers(false);
-      }
-    }
-
-    function switchSuggestedMode() {
-      const act = lastStatus?.network_alert?.action_mode;
-      if (act === 'lan' || act === 'wifi') selectMode(act);
-    }
-
-    async function refreshNetwork(userTriggered = false) {
-      const r = await fetch('/local/lanshare/network/refresh', { method: 'POST' });
-      if (r.ok) {
-        const d = await r.json();
-        renderNetworkState(d.network, d.selected_mode, d.network_alert);
-        if (userTriggered) {
-          if (d.network_alert.level === 'ok') {
-            notify('Network Ready', `${d.selected_mode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'} IP ${d.network[d.selected_mode].ip} is active.`, 'ok', 3500);
-          } else {
-            notify(d.network_alert.title, d.network_alert.message, d.network_alert.level, 5500);
-          }
-        }
-      }
-      refresh();
-    }
-
-    function renderModeCard(prefix, info, active) {
-      const card = document.getElementById(`${prefix}-card-${info.mode}`);
-      const pill = document.getElementById(`${prefix}-${info.mode}-pill`);
-      const ipEl = document.getElementById(`${prefix}-${info.mode}-ip`);
-      const subEl = document.getElementById(`${prefix}-${info.mode}-sub`);
-      if (!card) return;
-      card.classList.toggle('active', active);
-      if (info.available) {
-        pill.className = 'pill ok'; pill.textContent = '● Connected';
-        ipEl.textContent = info.ip;
-        subEl.textContent = `${info.adapter || info.mode.toUpperCase()} (${info.speed || 'Link Up'})`;
-      } else if (info.link_local) {
-        pill.className = 'pill warn'; pill.textContent = '● Link-Local IP';
-        ipEl.textContent = info.ip || '169.254.x.x';
-        subEl.textContent = info.issue;
-      } else {
-        pill.className = 'pill err'; pill.textContent = info.link_up ? '● No IP' : '● Disconnected';
-        ipEl.textContent = 'Not Connected';
-        subEl.textContent = info.issue;
-      }
-    }
-
-    function renderNetworkState(net, mode, alert) {
-      if (!net) return;
-      selectedMode = mode || selectedMode;
-      ['send', 'recv'].forEach(p => {
-        renderModeCard(p, net.lan, selectedMode === 'lan');
-        renderModeCard(p, net.wifi, selectedMode === 'wifi');
-      });
-
-      document.getElementById('bm-mode-lan')?.classList.toggle('active', selectedMode === 'lan');
-      document.getElementById('bm-mode-wifi')?.classList.toggle('active', selectedMode === 'wifi');
-      const dl = document.getElementById('bm-dot-lan');
-      const dw = document.getElementById('bm-dot-wifi');
-      if (dl) dl.className = 'bm-dot ' + (net.lan.available ? 'ok' : (net.lan.link_local ? 'warn' : 'err'));
-      if (dw) dw.className = 'bm-dot ' + (net.wifi.available ? 'ok' : 'err');
-      const sml = document.getElementById('scan-mode-lbl');
-      if (sml) sml.textContent = selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi';
-
-      const omniBadge = document.getElementById('omni-mode-badge');
-      const cur = net[selectedMode];
-      if (cur && cur.available) {
-        omniBadge.className = 'omni-badge ok';
-        omniBadge.textContent = selectedMode === 'lan' ? `Direct LAN · ${cur.ip}` : `Same Wi-Fi · ${cur.ip}`;
-      } else {
-        omniBadge.className = 'omni-badge ' + (alert?.level || 'err');
-        omniBadge.textContent = selectedMode === 'lan' ? 'LAN Disconnected' : 'Wi-Fi Disconnected';
-      }
-
-      const bar = document.getElementById('net-infobar');
-      const swBtn = document.getElementById('infobar-switch');
-      if (alert && (alert.level === 'warn' || alert.level === 'err')) {
-        bar.className = 'infobar show ' + alert.level;
-        document.getElementById('infobar-title').textContent = alert.title + ':';
-        document.getElementById('infobar-msg').textContent = alert.message;
-        if (alert.action_mode) {
-          swBtn.style.display = 'inline-block';
-          swBtn.textContent = alert.action_mode === 'wifi' ? 'Switch to Same Wi-Fi' : 'Switch to Direct LAN';
-        } else {
-          swBtn.style.display = 'none';
-        }
-        const aKey = `${selectedMode}:${alert.title}:${alert.message}`;
-        if (lastAlertKey && lastAlertKey !== aKey) notify(alert.title, alert.message, alert.level, 5500);
-        lastAlertKey = aKey;
-      } else {
-        bar.className = 'infobar';
-        lastAlertKey = 'ok';
-      }
-
-      const tb = document.getElementById('net-adapters-body');
-      const sel = document.getElementById('ns-adapter');
-      if (sel && net.adapters) {
-        const prev = sel.value;
-        const opts = ['<option value="">Auto-pick Physical Wired Ethernet</option>'].concat(
-          net.adapters.filter(a => !a.virtual).map(a =>
-            `<option value="${esc(a.name)}">${esc(a.name)} (${esc(a.kind.toUpperCase())} · ${esc(a.status)})</option>`
-          )
-        );
-        sel.innerHTML = opts.join('');
-        if (prev) sel.value = prev;
-      }
-      if (tb && net.adapters) {
-        tb.innerHTML = net.adapters.map(a => `
-          <tr>
-            <td><strong>${esc(a.name)}</strong><div class="metric-sub">${esc(a.description)}</div></td>
-            <td>${esc(a.kind.toUpperCase())}</td>
-            <td><span class="pill ${a.status.toLowerCase()==='up'?'ok':'err'}">${esc(a.status)}</span></td>
-            <td style="font-family:Consolas,monospace;">${esc((a.ipv4 || []).map((ip, i) => ip + '/' + (a.prefix?.[i] ?? 24)).join(', ') || 'None')}</td>
-            <td>${esc(a.speed || '--')}</td>
-            <td>${a.virtual ? '<span class="pill warn">Virtual</span>' : '<span class="pill ok">Physical</span>'}</td>
-          </tr>`).join('');
-      }
-      updateOmnibox();
-    }
-
-    async function testPeerConnection() {
-      const ip = (document.getElementById('peer-ip').value.trim()) || (sendTargets[0]?.ip || '');
-      const port = Number(document.getElementById('peer-port').value) || 9443;
-      const r = await fetch('/local/lanshare/test-peer', {
-        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ target_ip: ip, port, mode: selectedMode }),
-      });
-      const d = await r.json();
-      notify(d.ok ? 'Peer Reachable' : 'Connection Check Failed', d.message, d.level || (d.ok ? 'ok' : 'err'), 5000);
-    }
-
-    function copyLocalIp() {
-      const ip = lastStatus?.mode_ip || lastStatus?.ip;
-      if (!ip || lastStatus?.ip_missing) {
-        notify('No IP to Copy', lastStatus?.network_alert?.message || 'Selected network interface has no active IP.', 'warn', 4500);
-        return;
-      }
-      navigator.clipboard?.writeText(ip);
-      notify('IP Copied', `Copied ${ip} to clipboard.`, 'ok', 2500);
-    }
-
+    /* ---- File & Folder Transfers ---- */
     async function pickFile() {
       const r = await fetch('/local/lanshare/pick-file', { method: 'POST' });
       const d = await r.json();
       if (d.path) document.getElementById('src-path').value = d.path;
+      return d.path || '';
     }
-
     async function pickFolder() {
       const r = await fetch('/local/lanshare/pick-folder', { method: 'POST' });
       const d = await r.json();
       if (d.path) document.getElementById('src-path').value = d.path;
+      return d.path || '';
     }
-
-    async function pickSaveDir() {
-      const r = await fetch('/local/lanshare/pick-folder', { method: 'POST' });
-      const d = await r.json();
-      if (d.path) {
-        await fetch('/local/lanshare/save-dir', {
-          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({path: d.path}),
-        });
-        notify('Save Folder Updated', d.path, 'ok', 3000);
-        refresh();
-      }
+    async function quickPickAndStart(kind) {
+      const p = kind === 'folder' ? await pickFolder() : await pickFile();
+      if (!p) return;
+      if (!selectedPeers.length && knownPeers.length) selectSingleDevice(knownPeers[0]);
+      if (!selectedPeers.length) openAddIpModal();
     }
-
-    async function openSaveDir() {
-      try {
-        const r = await fetch('/local/lanshare/open-save', { method: 'POST' });
-        const d = await r.json();
-        if (r.ok && d.ok) notify('Save Folder Opened', d.path || 'Opened received files folder.', 'ok', 3000);
-        else notify('Open Folder Failed', d.detail || 'Could not open save folder.', 'err', 4500);
-      } catch (e) {
-        notify('Open Folder Error', String(e), 'err', 4500);
-      }
-    }
-
-    async function toggleReceiver() {
-      const r = await fetch('/local/lanshare/receiver/toggle', { method: 'POST' });
-      if (!r.ok) {
-        const d = await r.json();
-        notify('Receiver Error', d.detail || 'Could not toggle receiver.', 'err', 5000);
-      }
-      refresh();
-    }
-
     async function startSend() {
-      const manualIp = document.getElementById('peer-ip').value.trim();
-      const manualPort = Number(document.getElementById('peer-port').value) || 9443;
-      const path = document.getElementById('src-path').value.trim();
-      const compress = document.getElementById('zip-chk').checked;
-
-      let targets = sendTargets.map(t => ({ ip: t.ip, port: t.port }));
-      if (!targets.length && manualIp) {
-        targets = [{ ip: manualIp, port: manualPort }];
-      }
-      if (!targets.length) {
-        notify('Missing Receiver IP', 'Select at least one discovered device or enter a Receiver IPv4 address.', 'err', 5000);
-        document.getElementById('peer-ip').focus();
-        return;
-      }
-      if (!path) {
-        notify('No File or Folder Selected', 'Please choose a file or folder to transfer.', 'warn', 4500);
-        return;
-      }
-
-      document.getElementById('tx-msg').textContent = `Connecting to ${targets.length} device(s)...`;
+      const path = (document.getElementById('src-path')?.value || '').trim();
+      if (!path) return notify('Select File', 'Choose a file or folder first.', 'warn');
+      if (!selectedPeers.length) return notify('Select Device', 'Pick a device on the left first.', 'warn');
+      const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
+        ? selectedPeers[0].transport
+        : selectedMode;
       const r = await fetch('/local/lanshare/send', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ targets, port: manualPort, path, compress, mode: selectedMode }),
+        body: JSON.stringify({
+          targets: selectedPeers.map(p => ({ ip: p.ip, port: p.port })),
+          path,
+          compress: document.getElementById('zip-chk')?.checked || false,
+          mode: targetMode,
+        }),
       });
+      const d = await r.json();
       if (!r.ok) {
-        const err = await r.json();
-        const msg = err.detail || 'Transfer could not start.';
-        document.getElementById('tx-msg').textContent = msg;
-        notify('Transfer Blocked', msg, 'err', 6000);
-        return;
+        const msg = d.detail || 'Error starting transfer.';
+        if (document.getElementById('tx-msg')) document.getElementById('tx-msg').textContent = `Failed: ${msg}`;
+        if (document.getElementById('tx-stats')) {
+          document.getElementById('tx-stats').textContent = 'Blocked';
+          document.getElementById('tx-stats').style.color = 'var(--err)';
+        }
+        return notify('Transfer Blocked', msg, 'err', 5000);
       }
-      txSpeedHist = [];
-      lastTxDone = '';
-      setPollInterval(250);
-      refresh();
+      notify('Transfer Started', `Sending to ${selectedPeers.length} device(s)...`, 'ok', 2500);
+      await refresh();
+    }
+
+    async function testPeerConnection() {
+      const ip = selectedPeers[0]?.ip || (document.getElementById('peer-ip')?.value || '').trim();
+      if (!ip) return notify('No IP', 'Select a device or enter an IP.', 'warn');
+      const r = await fetch('/local/lanshare/test-peer', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ target_ip: ip, port: 9443, mode: selectedMode }),
+      });
+      const d = await r.json();
+      notify(d.ok ? 'Reachable' : 'Unreachable', d.message || (d.ok ? `${ip} is ready.` : `${ip} did not respond.`), d.ok ? 'ok' : 'err', 4000);
+    }
+
+    /* ---- Receiver, History & LAN Setup ---- */
+    async function toggleReceiver() {
+      await fetch('/local/lanshare/receiver/toggle', { method: 'POST' });
+      await refresh();
+    }
+    async function openSaveDir() {
+      await fetch('/local/lanshare/open-save', { method: 'POST' });
+    }
+    async function pickSaveDir() {
+      const r = await fetch('/local/lanshare/pick-save-dir', { method: 'POST' });
+      const d = await r.json();
+      if (d.path) document.getElementById('save-dir').value = d.path;
+    }
+    function copyLocalIp() {
+      navigator.clipboard?.writeText(myLocalIp).catch(() => {});
+      notify('Copied', `Copied ${myLocalIp}`, 'ok', 2000);
+    }
+    async function enableFirewallUI() {
+      const r = await fetch('/local/lanshare/netsetup', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ action: 'firewall', role: 'both' }),
+      });
+      const d = await r.json();
+      notify('Firewall', d.ok ? 'Firewall rules enabled.' : 'Accept the Windows UAC prompt.', d.ok ? 'ok' : 'warn', 4000);
+      await refresh();
+    }
+    async function runNetSetup(action, role = 'client', useAdapter = false, customIp = '', customPrefix = 24) {
+      const dryRun = document.getElementById('ns-dry-chk')?.checked || false;
+      const adapter = useAdapter ? (document.getElementById('ns-adapter')?.value || '') : '';
+      const peer = (document.getElementById('ns-peer')?.value || '').trim();
+      const logEl = document.getElementById('netsetup-log');
+      if (logEl) logEl.textContent = `Running ${action}...`;
+      const r = await fetch('/local/lanshare/netsetup', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ action, role, adapter, ip: customIp, prefix: Number(customPrefix) || 24, peer, dry_run: dryRun }),
+      });
+      const d = await r.json();
+      if (logEl) logEl.textContent = d.log || JSON.stringify(d, null, 2);
+      await refreshNetwork(false);
+    }
+    function runCustomSet() {
+      const ip = (document.getElementById('ns-ip')?.value || '').trim();
+      const prefix = Number(document.getElementById('ns-prefix')?.value) || 24;
+      runNetSetup('set', 'client', true, ip, prefix);
+    }
+    async function refreshNetwork(userTriggered = false) {
+      const r = await fetch('/local/lanshare/network?refresh=1');
+      const d = await r.json();
+      renderNetwork(d.network || {});
+      if (userTriggered) notify('Network Refreshed', 'Adapters updated.', 'ok', 2000);
+    }
+    function renderNetwork(net) {
+      const wifi = net.wifi || {};
+      const lan = net.lan || {};
+      const wPill = document.getElementById('net-wifi-pill');
+      const lPill = document.getElementById('net-lan-pill');
+      if (wPill) { wPill.className = `pill ${wifi.available ? 'ok' : 'err'}`; wPill.textContent = wifi.available ? 'Ready' : 'Offline'; }
+      if (lPill) { lPill.className = `pill ${lan.available ? 'ok' : 'err'}`; lPill.textContent = lan.available ? 'Ready' : 'Offline'; }
+      if (document.getElementById('net-wifi-ip')) document.getElementById('net-wifi-ip').textContent = wifi.ip || '--';
+      if (document.getElementById('net-lan-ip')) document.getElementById('net-lan-ip').textContent = lan.ip || '--';
+      if (document.getElementById('net-wifi-sub')) document.getElementById('net-wifi-sub').textContent = wifi.available ? (wifi.adapter || 'Wi-Fi') : (wifi.issue || 'Disconnected');
+      if (document.getElementById('net-lan-sub')) document.getElementById('net-lan-sub').textContent = lan.available ? (lan.adapter || 'Ethernet') : (lan.issue || 'Unplugged');
+
+      const tbody = document.getElementById('net-adapters-body');
+      if (tbody && Array.isArray(net.adapters)) {
+        tbody.innerHTML = net.adapters.map(a => `
+          <tr>
+            <td>${esc(a.name)}</td><td>${esc(a.kind)}</td><td>${esc(a.status)}</td>
+            <td>${esc((a.ipv4 || []).join(', ') || '--')}</td><td>${esc(a.speed_mbps || 0)} Mbps</td>
+            <td>${a.virtual ? 'Virtual' : 'Physical'}</td>
+          </tr>`).join('');
+      }
+    }
+
+    function renderHistory() {
+      const body = document.getElementById('hist-body');
+      if (!body) return;
+      const q = (document.getElementById('hist-filter')?.value || '').trim().toLowerCase();
+      const rows = allHistory.filter(h =>
+        !q || (h.item || '').toLowerCase().includes(q) || (h.peer || '').toLowerCase().includes(q)
+      );
+      body.innerHTML = rows.length ? rows.map(h => `
+        <tr>
+          <td>${esc(h.ts)}</td><td>${esc(h.direction)}</td><td>${esc(h.mode)}</td><td>${esc(h.peer)}</td>
+          <td>${esc(h.item)}</td><td>${esc(h.files)}</td><td>${esc(h.mb)}</td><td>${esc(h.mbps)} MB/s</td>
+          <td><span class="pill ${h.ok ? 'ok' : 'err'}">${h.ok ? 'OK' : 'Failed'}</span></td>
+        </tr>`).join('') : '<tr><td colspan="9" class="metric-sub">No transfers yet.</td></tr>';
     }
 
     function setPollInterval(ms) {
-      if (pollMs === ms && pollTimer) return;
+      if (ms === pollMs && pollTimer) return;
       pollMs = ms;
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = setInterval(refresh, pollMs);
     }
 
-    function drawSpeedChart(canvasId, series, color) {
-      const canvas = document.getElementById(canvasId);
-      if (!canvas || canvas.offsetParent === null) return;
-      const dpr = window.devicePixelRatio || 1;
-      const w = canvas.clientWidth, h = canvas.clientHeight;
-      if (!w || !h) return;
-      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
-      }
-      const ctx = canvas.getContext('2d');
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, h);
-
-      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-      ctx.strokeStyle = isDark ? 'rgba(51,65,85,0.45)' : 'rgba(148,163,184,0.35)';
-      ctx.lineWidth = 1;
-      for (let i = 1; i <= 3; i++) {
-        const y = (h / 4) * i;
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-      }
-      if (series.length < 2) {
-        ctx.fillStyle = isDark ? '#64748b' : '#475569';
-        ctx.font = '11px Segoe UI, sans-serif';
-        ctx.fillText('Throughput waveform activates during transfer', 12, h / 2 + 4);
-        return;
-      }
-      const maxV = Math.max(1, ...series) * 1.15;
-      ctx.beginPath();
-      series.forEach((v, i) => {
-        const x = (i / Math.max(1, series.length - 1)) * w;
-        const y = h - 8 - (v / maxV) * (h - 18);
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-
-      ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
-      const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, 'rgba(79, 70, 229, 0.25)');
-      grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
-      ctx.fillStyle = grad;
-      ctx.fill();
-    }
-
-    function renderSyncMonitor(prefix, prog, isActive, isRx, histArr) {
-      const bytesDone = isRx ? (prog.received_bytes || 0) : (prog.sent_bytes || 0);
-      const totalBytes = prog.total_bytes || 0;
-      const remBytes = prog.remaining_bytes !== undefined ? prog.remaining_bytes : Math.max(0, totalBytes - bytesDone);
-      const pct = prog.percent !== undefined ? Number(prog.percent) : (totalBytes > 0 ? (bytesDone / totalBytes) * 100 : 0);
-      const stage = (prog.stage || (isActive ? 'transferring' : 'idle')).toLowerCase();
-      const mbps = Number(prog.mbps || 0);
-
-      document.getElementById(`${prefix}-ring`).style.setProperty('--p', Math.max(0, Math.min(100, pct)));
-      document.getElementById(`${prefix}-pct`).textContent = `${pct.toFixed(1)}%`;
-      document.getElementById(`${prefix}-bar`).style.width = `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`;
-      document.getElementById(`${prefix}-t-bytes`).textContent = `${(bytesDone / 1048576).toFixed(2)} / ${(totalBytes / 1048576).toFixed(2)} MB`;
-      document.getElementById(`${prefix}-t-rem`).textContent = `${(remBytes / 1048576).toFixed(2)} MB`;
-      document.getElementById(`${prefix}-t-speed`).textContent = `${mbps.toFixed(2)} MB/s (${(mbps * 8).toFixed(0)} Mb/s)`;
-      document.getElementById(`${prefix}-t-eta`).textContent = isActive && prog.eta_s !== undefined ? `${prog.eta_s}s` : (stage === 'complete' ? 'Done' : '--');
-      document.getElementById(`${prefix}-t-files`).textContent = `${prog.files_done || 0} / ${prog.total_files || 0}`;
-
-      const syncPill = document.getElementById(`${prefix}-sync-pill`);
-      if (isActive) {
-        syncPill.className = 'pill ' + (prog.synced ? 'sync' : 'warn');
-        syncPill.textContent = prog.synced ? '⟳ Synced Live' : '⟳ Connecting...';
-      } else if (stage === 'complete') {
-        syncPill.className = 'pill ok'; syncPill.textContent = '✓ Complete (100%)';
-      } else if (stage === 'error') {
-        syncPill.className = 'pill err'; syncPill.textContent = '✕ Error';
-      } else {
-        syncPill.className = 'pill'; syncPill.textContent = 'Idle';
-      }
-
-      const setStep = (s, cls) => { document.getElementById(`${prefix}-s-${s}`).className = 'step ' + cls; };
-      if (stage === 'idle') ['conn', 'xfer', 'verify', 'done'].forEach(s => setStep(s, ''));
-      else if (stage === 'connecting' || stage === 'packaging') { setStep('conn', 'active'); setStep('xfer', ''); setStep('verify', ''); setStep('done', ''); }
-      else if (stage === 'transferring') { setStep('conn', 'done'); setStep('xfer', 'active'); setStep('verify', ''); setStep('done', ''); }
-      else if (stage === 'verifying' || stage === 'extracting') { setStep('conn', 'done'); setStep('xfer', 'done'); setStep('verify', 'active'); setStep('done', ''); }
-      else if (stage === 'complete') ['conn', 'xfer', 'verify', 'done'].forEach(s => setStep(s, 'done'));
-      else if (stage === 'error') { setStep('conn', 'done'); setStep('xfer', ''); setStep('verify', ''); setStep('done', ''); }
-
-      if (isActive) { histArr.push(mbps); if (histArr.length > 60) histArr.shift(); }
-      drawSpeedChart(`${prefix}-chart`, histArr, isRx ? '#10b981' : '#6366f1');
-
-      if (!isRx) {
-        const pWrap = document.getElementById('tx-peers-wrap');
-        const pList = document.getElementById('tx-peers-list');
-        const peers = prog.peers || [];
-        if (pWrap && pList) {
-          pWrap.style.display = peers.length ? 'flex' : 'none';
-          pList.innerHTML = peers.map(pr => {
-            const pStage = pr.stage || 'connecting';
-            const cls = pStage === 'complete' ? 'ok' : (pStage === 'error' ? 'err' : 'sync');
-            return `
-              <div class="tx-peer-row">
-                <div class="tx-peer-top">
-                  <strong style="font-family:Consolas,monospace;">${esc(pr.ip)}:${pr.port}</strong>
-                  <div class="row" style="gap:6px;">
-                    <span class="metric-sub">${Number(pr.percent || 0).toFixed(1)}% · ${Number(pr.mbps || 0).toFixed(2)} MB/s</span>
-                    <span class="pill ${cls}">${esc(pStage)}</span>
-                  </div>
-                </div>
-                <div class="mini-bar-wrap"><div class="mini-bar-fill" style="width:${Math.max(0, Math.min(100, Number(pr.percent || 0))).toFixed(1)}%;"></div></div>
-                ${pr.error ? `<div class="metric-sub" style="color:var(--danger);">${esc(pr.error)}</div>` : ''}
-              </div>`;
-          }).join('');
-        }
-      }
-    }
-
-    function renderHistory() {
-      const q = (document.getElementById('hist-filter').value || '').trim().toLowerCase();
-      const rows = (lastStatus?.history || []).filter(h =>
-        !q || `${h.item} ${h.peer} ${h.mode || ''} ${h.direction} ${h.status}`.toLowerCase().includes(q)
-      );
-      document.getElementById('hist-body').innerHTML = rows.length ? rows.map(h => `
-        <tr>
-          <td>${esc(h.ts)}</td>
-          <td>${esc(h.direction)}</td>
-          <td><span class="pill sync">${esc((h.mode || 'lan').toUpperCase())}</span></td>
-          <td style="font-family:Consolas,monospace;">${esc(h.peer)}</td>
-          <td>${esc(h.item)}</td>
-          <td>${h.files}</td>
-          <td>${(h.bytes / 1048576).toFixed(2)}</td>
-          <td>${h.mbps} MB/s</td>
-          <td><span class="pill ${h.status === 'OK' ? 'ok' : 'err'}">${esc(h.status)}</span></td>
-        </tr>`).join('') : '<tr><td colspan="9" class="metric-sub">No transfers recorded yet.</td></tr>';
-    }
-
-    async function refreshAll() {
-      await refreshNetwork(false);
-      await discoverPeers(false);
-    }
-
     async function refresh() {
-      const reqSeq = modeReqSeq;
       try {
         const r = await fetch('/local/lanshare/status');
         const d = await r.json();
-        lastStatus = d;
-        if (d.role) applyRole(d.role);
-        const adminPill = document.getElementById('ns-admin-pill');
-        if (adminPill) {
-          adminPill.className = 'pill ' + (d.is_admin ? 'ok' : 'warn');
-          adminPill.textContent = d.is_admin ? '● Administrator Active' : '● Prompts UAC on Apply';
+        if (!roleApplied && d.role) { roleApplied = true; applyRole(d.role); }
+        if (d.display_name && d.display_name !== myDisplayName) {
+          myDisplayName = d.display_name;
+          updateProfileUI();
         }
-        if (reqSeq === modeReqSeq && d.selected_mode) selectedMode = d.selected_mode;
-        renderNetworkState(d.network, selectedMode, d.network_alert);
+        myLocalIp = d.ip || '127.0.0.1';
+        if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `${myLocalIp}:9443`;
+        if (document.getElementById('rx-ip')) document.getElementById('rx-ip').textContent = myLocalIp;
+        if (document.getElementById('welcome-ip-pill')) document.getElementById('welcome-ip-pill').textContent = myLocalIp;
+        if (document.getElementById('save-dir') && d.save_dir) document.getElementById('save-dir').value = d.save_dir;
 
-        document.getElementById('rx-ip').textContent = d.ip_missing ? 'No Active IP' : d.ip;
-        const sideIp = document.getElementById('side-ip');
-        if (sideIp) sideIp.textContent = d.ip_missing ? 'No Active IP' : `${d.ip}:${d.tcp_port}`;
-        document.getElementById('rx-ip-note').textContent = d.ip_missing
-          ? (d.network_alert?.message || 'Selected network is not connected')
-          : `TCP :${d.tcp_port} | UDP Discovery :${d.udp_port} (${d.selected_mode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'})`;
-        document.getElementById('save-dir').value = d.save_dir;
-
-        const pill = document.getElementById('rx-pill');
-        const btn = document.getElementById('rx-btn');
-        if (d.receiver_running) {
-          pill.className = 'pill ok'; pill.textContent = `● Listening :${d.tcp_port}`;
-          btn.className = 'btn danger'; btn.textContent = 'Stop Receiver';
-        } else {
-          pill.className = 'pill warn'; pill.textContent = '● Receiver Stopped';
-          btn.className = 'btn ok'; btn.textContent = 'Start Receiver';
+        const rxPill = document.getElementById('rx-pill');
+        const rxBtn = document.getElementById('rx-btn');
+        if (rxPill) {
+          rxPill.className = `pill ${d.receiver_running ? 'ok' : 'warn'}`;
+          rxPill.textContent = d.receiver_running ? 'Online' : 'Stopped';
         }
+        if (rxBtn) rxBtn.textContent = d.receiver_running ? 'Stop Receiver' : 'Start Receiver';
 
-        const rxp = d.rx_progress || {};
+        if (d.selected_mode && (d.selected_mode === 'lan' || d.selected_mode === 'wifi') && d.selected_mode !== selectedMode && modeReqSeq === 0) {
+          selectedMode = d.selected_mode;
+          document.getElementById('fp-wifi')?.classList.toggle('active', selectedMode === 'wifi');
+          document.getElementById('fp-lan')?.classList.toggle('active', selectedMode === 'lan');
+          document.getElementById('net-card-wifi')?.classList.toggle('selected', selectedMode === 'wifi');
+          document.getElementById('net-card-lan')?.classList.toggle('selected', selectedMode === 'lan');
+          const wPill = document.getElementById('welcome-mode-pill');
+          if (wPill) wPill.textContent = selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi';
+        }
+        if (d.network) renderNetwork(d.network);
+
         const txp = d.tx_progress || {};
-        const anyActive = Boolean(rxp.active || txp.active);
-        setPollInterval(anyActive ? 250 : 1000);
+        const rxp = d.rx_progress || {};
+        setPollInterval((txp.active || rxp.active) ? 250 : 1000);
 
-        if (rxp.active) {
-          document.getElementById('rx-file').textContent = `Receiving: ${rxp.file} — ${Number(rxp.percent || 0).toFixed(1)}% (${rxp.stage})`;
-        } else if (rxp.done_msg) {
-          document.getElementById('rx-file').textContent = rxp.done_msg;
-          if (rxp.done_msg !== lastRxDone) {
-            lastRxDone = rxp.done_msg;
-            notify(rxp.ok ? 'Transfer Received' : 'Receive Error', rxp.done_msg, rxp.ok ? 'ok' : 'err', 5000);
+        const txBox = document.getElementById('tx-progress-box');
+        const txMsg = document.getElementById('tx-msg');
+        const txStats = document.getElementById('tx-stats');
+        const txBar = document.getElementById('tx-bar');
+        if (txBox && txMsg && txStats && txBar) {
+          txBox.style.display = 'flex';
+          if (txp.active) {
+            const pct = Number(txp.percent || 0);
+            txMsg.textContent = `Sending ${txp.file || 'file'} (${txp.stage || 'transferring'})`;
+            txStats.textContent = `${pct.toFixed(1)}% · ${txp.mbps || 0} MB/s · ETA ${txp.eta_s || 0}s`;
+            txStats.style.color = 'var(--wa-green)';
+            txBar.style.width = `${pct}%`;
+            txBar.style.background = '';
+          } else if (rxp.active) {
+            const pct = Number(rxp.percent || 0);
+            txMsg.textContent = `Receiving ${rxp.file || 'file'} (${rxp.stage || 'receiving'})`;
+            txStats.textContent = `${pct.toFixed(1)}% · ${rxp.mbps || 0} MB/s · ETA ${rxp.eta_s || 0}s`;
+            txStats.style.color = 'var(--wa-green)';
+            txBar.style.width = `${pct}%`;
+            txBar.style.background = '';
+          } else if (txp.done_msg) {
+            txMsg.textContent = txp.done_msg;
+            txStats.textContent = txp.ok ? '100% Complete' : 'Failed';
+            txStats.style.color = txp.ok ? 'var(--wa-green)' : 'var(--err)';
+            txBar.style.width = txp.ok ? '100%' : '100%';
+            txBar.style.background = txp.ok ? '' : 'var(--err)';
+          } else if (rxp.done_msg) {
+            txMsg.textContent = rxp.done_msg;
+            txStats.textContent = rxp.ok ? '100% Received' : 'Receive Error';
+            txStats.style.color = rxp.ok ? 'var(--wa-green)' : 'var(--err)';
+            txBar.style.width = '100%';
+            txBar.style.background = rxp.ok ? '' : 'var(--err)';
+          } else {
+            txMsg.textContent = 'Ready to transfer';
+            txStats.textContent = '0%';
+            txStats.style.color = 'var(--muted)';
+            txBar.style.width = '0%';
+            txBar.style.background = '';
           }
-        } else {
-          document.getElementById('rx-file').textContent = d.receiver_running ? 'Waiting for incoming files...' : 'Receiver is stopped.';
         }
-        renderSyncMonitor('rx', rxp, Boolean(rxp.active), true, rxSpeedHist);
-
-        if (txp.active) {
-          document.getElementById('tx-msg').textContent =
-            `${(txp.stage || 'transferring').toUpperCase()}: ${txp.file} — ${Number(txp.percent || 0).toFixed(1)}% @ ${txp.mbps} MB/s`;
-        } else if (txp.done_msg) {
-          document.getElementById('tx-msg').textContent = txp.done_msg;
-          if (txp.done_msg !== lastTxDone) {
-            lastTxDone = txp.done_msg;
-            notify(txp.ok ? 'Transfer Complete' : 'Transfer Failed', txp.done_msg, txp.ok ? 'ok' : 'err', 6000);
-          }
+        if (!txp.active && txp.done_msg && txp.done_msg !== lastTxDone) {
+          lastTxDone = txp.done_msg;
+          notify(txp.ok ? 'Transfer Complete' : 'Transfer Failed', txp.done_msg, txp.ok ? 'ok' : 'err', 5000);
         }
-        renderSyncMonitor('tx', txp, Boolean(txp.active), false, txSpeedHist);
 
-        // Auto-discovered peers synced from backend background loop
+        const rPct = Number(rxp.percent || 0);
+        if (document.getElementById('rx-pct')) document.getElementById('rx-pct').textContent = `${rPct.toFixed(1)}%`;
+        if (document.getElementById('rx-bar')) document.getElementById('rx-bar').style.width = `${rPct}%`;
+        if (document.getElementById('rx-file')) document.getElementById('rx-file').textContent = rxp.active ? `Receiving ${rxp.file}` : (rxp.done_msg || 'Waiting for incoming files...');
+        if (document.getElementById('rx-t-bytes')) document.getElementById('rx-t-bytes').textContent = `${((rxp.received_bytes||0)/1048576).toFixed(2)} / ${((rxp.total_bytes||0)/1048576).toFixed(2)} MB`;
+        if (document.getElementById('rx-t-speed')) document.getElementById('rx-t-speed').textContent = `${rxp.mbps || 0} MB/s`;
+        if (document.getElementById('rx-t-eta')) document.getElementById('rx-t-eta').textContent = rxp.active ? `${rxp.eta_s || 0}s` : '--';
+        if (!rxp.active && rxp.done_msg && rxp.done_msg !== lastRxDone) {
+          lastRxDone = rxp.done_msg;
+          notify(rxp.ok ? 'File Received' : 'Receive Error', rxp.done_msg, rxp.ok ? 'ok' : 'err', 5000);
+        }
+
+        allHistory = d.history || [];
+        renderHistory();
+
         if (Array.isArray(d.peers)) {
-          const pSig = JSON.stringify(d.peers);
-          if (pSig !== lastAutoPeerSig) {
-            lastAutoPeerSig = pSig;
+          const sig = JSON.stringify(d.peers);
+          if (sig !== lastAutoPeerSig) {
+            lastAutoPeerSig = sig;
             mergeDiscoveredPeers(d.peers);
           }
         }
 
-        // Messages & incoming alert detection
-        const msgs = d.messages || [];
-        let learnedPeer = false;
-        msgs.forEach(m => {
+        allMessages = d.messages || [];
+        let learned = false;
+        allMessages.forEach(m => {
           if (m.direction === 'in' && m.peer) {
-            if (!knownPeers.some(p => p.ip === m.peer)) {
-              const peerObj = {
-                ip: m.peer,
-                port: 9443,
-                hostname: m.sender_name || m.peer,
-                transport: m.mode || 'wifi',
-                learned: true,
-              };
-              knownPeers.push(peerObj);
-              if (!chatTargets.length) {
-                chatTargets.push({ ip: peerObj.ip, port: peerObj.port, hostname: peerObj.hostname });
-              }
-              learnedPeer = true;
+            const existing = knownPeers.find(p => p.ip === m.peer);
+            if (!existing) {
+              knownPeers.push({ ip: m.peer, port: 9443, hostname: m.sender_name || m.peer, transport: m.mode || 'wifi', learned: true });
+              learned = true;
+            } else if (m.sender_name && existing.hostname !== m.sender_name) {
+              existing.hostname = m.sender_name;
+              learned = true;
             }
           }
           if (!seenMsgIds.has(m.id)) {
             seenMsgIds.add(m.id);
             if (chatInitialized && m.direction === 'in') {
-              notify(`Message from ${m.sender_name || m.peer}`, m.text, 'info', 5500);
-              if (currentTab !== 'chat') {
+              notify(`Message from ${m.sender_name || m.peer}`, m.text, 'info', 4500);
+              if (currentView !== 'chats') {
                 chatUnread += 1;
                 updateChatBadge();
               }
             }
           }
         });
-        if (learnedPeer) renderPeersUI();
+        if (learned) { renderDeviceList(); updateActiveHeader(); }
         const fwBanner = document.getElementById('chat-fw-banner');
         if (fwBanner) fwBanner.style.display = (d.firewall_ok === false) ? 'flex' : 'none';
         chatInitialized = true;
-        renderMessages(msgs);
-
-        const activeProg = txp.active ? txp : (rxp.active ? rxp : null);
-        const dlPct = activeProg ? Number(activeProg.percent || 0) : 0;
-        document.getElementById('dl-mini-ring').style.setProperty('--p', dlPct);
-        document.getElementById('dl-mini-lbl').textContent = activeProg ? `${dlPct.toFixed(0)}%` : 'Transfers';
-        document.getElementById('flyout-live').innerHTML = activeProg
-          ? `<strong>${txp.active ? 'Sending' : 'Receiving'}:</strong> ${esc(activeProg.file)} — ${dlPct.toFixed(1)}% @ ${activeProg.mbps} MB/s`
-          : 'No active transfer right now.';
-        document.getElementById('flyout-hist').innerHTML = (d.history || []).slice(0, 5).map(h => `
-          <div class="stat-tile">
-            <div class="row" style="justify-content:space-between;">
-              <strong>${esc(h.item)}</strong>
-              <span class="pill ${h.status === 'OK' ? 'ok' : 'err'}">${esc(h.direction)}</span>
-            </div>
-            <div class="metric-sub">${(h.bytes / 1048576).toFixed(2)} MB @ ${h.mbps} MB/s · ${esc(h.peer)}</div>
-          </div>`).join('');
-
-        renderHistory();
+        renderMessages(allMessages);
       } catch (e) {}
     }
 
-    const dz = document.getElementById('dropzone');
-    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
-    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
-    dz.addEventListener('drop', e => {
-      e.preventDefault(); dz.classList.remove('dragover');
-      notify('Use Browse File / Folder', 'Browser security hides full local disk paths on drag-and-drop. Use Browse File or Browse Folder.', 'info', 4500);
-    });
-
-    (async () => {
-      initTheme();
-      await refresh();
-      await discoverPeers(false);
+    (function init() {
+      applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
+      refresh();
+      discoverPeers(false);
       setPollInterval(1000);
     })();
   </script>

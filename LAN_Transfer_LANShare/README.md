@@ -22,21 +22,27 @@
 
 ## Live Demo, Synced Progress Comparison & Screenshots
 
-### Top / Bottom Synchronized Transfer Demo (Client Upside vs. Server Downside)
-Both recordings are synchronized frame-for-frame to demonstrate real-time **`FT_PROGRESS` client ↔ server progress lockstep** (`1.92–1.99 MB/s` over Wi-Fi, identical percentage & ETA ticks, simultaneous `100.0% Complete` notifications, and **Open Save Folder** verification):
+### Top / Bottom Synchronized Transfer & Messaging Demo (Sender Top vs. Receiver Bottom)
+Both recordings are synchronized frame-for-frame to demonstrate real-time **`FT_PROGRESS` client ↔ server progress lockstep** alongside **live bidirectional `FT_CHAT` messaging**:
 
-- **LinkedIn Combined Top/Bottom Video:** [`LANShare_LinkedIn_Top_Bottom_Comparison.mp4`](Screenshot%20and%20recording/LANShare_LinkedIn_Top_Bottom_Comparison.mp4) (`1600×1920`, H.264, Top = Sender PC in Light Mode, Bottom = Receiver PC in Dark Mode)
-- **Raw Sender Recording (Light Mode):** [`sender.mp4`](Screenshot%20and%20recording/sender.mp4)
-- **Raw Receiver Recording (Dark Mode):** [`reciever.mp4`](Screenshot%20and%20recording/reciever.mp4)
+- **LinkedIn & Facebook Combined Top/Bottom Video:** [`LANShare_LinkedIn_Top_Bottom_Comparison.mp4`](Screenshot%20and%20recording/LANShare_LinkedIn_Top_Bottom_Comparison.mp4) (`1600×1824`, H.264 `yuv420p`, Top = Sender PC, Bottom = Receiver PC)
+- **Raw Sender Recording (Transfer + Messages):** [`Sender and msgs.mp4`](Screenshot%20and%20recording/Sender%20and%20msgs.mp4)
+- **Raw Receiver Recording (Receive + Messages):** [`Recieving and msg .mp4`](Screenshot%20and%20recording/Recieving%20and%20msg%20.mp4)
 
-![LANShare Top-Bottom Synchronized Transfer Preview](Screenshot%20and%20recording/LANShare_Sync_Preview.gif)
+![LANShare Top-Bottom Synchronized Transfer & Messaging Preview](Screenshot%20and%20recording/LANShare_Sync_Preview.gif)
 
-### Live Client ↔ Server Progress Sync (`Light Mode` vs. `Dark Mode`)
+### Live Client ↔ Server Progress Sync (`192.168.100.3` ↔ `192.168.100.27`)
 
-| Sender / Client PC (Light Mode — `192.168.100.3`) | Receiver / Server PC (Dark Mode — `192.168.100.27`) |
+| Sender / Client PC (`192.168.100.3`) | Receiver / Server PC (`192.168.100.27`) |
 |---|---|
-| ![Sending Progress — Light Mode](Screenshot%20and%20recording/sending%20progress.png) | ![Receiving Progress — Dark Mode](Screenshot%20and%20recording/recieving%20progress.png) |
-| Live progress ring (`53.7%`), bytes transferred (`49.00 / 91.27 MB`), `1.37 MB/s`, ETA (`30s`), `Synced Live` badge, and live waveform. | Server-confirmed receive progress (`56.7%`, `51.75 / 91.27 MB`), matching `1.37 MB/s` throughput and destination (`F:\LANShare_Received`). |
+| ![Sending Progress](Screenshot%20and%20recording/sending%20progress.png) | ![Receiving Progress](Screenshot%20and%20recording/recieving%20progress.png) |
+| Live progress ring (`~45.8%`), real-time throughput, ETA, `Synced Live` badge, and live waveform. | Server-confirmed receive progress (`~45.7%`), matching throughput and destination folder. |
+
+### Live Bidirectional LAN & Wi-Fi Messaging (`FT_CHAT`)
+
+![Bidirectional Messages — Top Sender & Bottom Receiver](Screenshot%20and%20recording/messages_sync.png)
+
+*Instant peer-to-peer messaging and quick replies (`Ready to receive files!`, `Transfer received cleanly, thank you!`) working bidirectionally across both PCs.*
 
 ### Dual Network Mode Selector & SHA-256 Verified Multi-File Receive
 
@@ -54,14 +60,14 @@ Both recordings are synchronized frame-for-frame to demonstrate real-time **`FT_
 2. **Real-Time Client ↔ Server Performance & Percentage Sync (`FT_PROGRESS`)**
    - Receiver streams `FT_PROGRESS` frames over the active TCP connection (at every integer percentage milestone, every 120 ms, and on `verifying`/`extracting`/`complete` transitions).
    - Client updates its progress ring, percentage readout, `MB/s` speed, ETA, stage chips, and live `<canvas>` throughput waveform directly from server-confirmed bytes.
-3. **Missing-IP, Disconnected-Network & LAN/Wi-Fi Messaging (`FT_CHAT`)**
-   - Includes a dedicated **Messages** tab supporting 1-to-1 and broadcast messaging (`FT_CHAT`) across peers on the same Wi-Fi or Direct LAN, with live incoming toasts, unread badges, and delivery confirmation.
-   - Multi-device file/folder transfer (`send_path_multi`) lets you select multiple devices on the same network and send concurrently with per-device progress bars.
+3. **WhatsApp-Style Peer Chat, Voice-to-Text & Offline Voice Notes (`FT_CHAT`)**
+   - Unified WhatsApp-inspired 3-pane workspace with 1-to-1 and broadcast messaging (`FT_CHAT`), **Voice-to-Text dictation** (microphone), **100% offline Voice Note recording** with inline `<audio>` playback, customizable **Device Display Name**, and live delivery ticks (`✓✓`).
+   - Multi-device file/folder transfer (`send_path_multi`) lets you select one or all devices on the same network and send concurrently with an always-visible live progress bar.
 4. **Modern Reactive Offline UI With Light & Dark Mode (`web/lanshare.html` + `web/lanshare.css`)**
-   - Sidebar-driven SPA shell (`Send Files`, `Messages`, `Receive Mode`, `History`, `LAN Setup`, `+ New Quick Transfer`), navigation controls, interactive `lanshare://` omnibox, downloads activity ring flyout, Light Mode default with Dark Mode toggle, and 4-layer `no-store` cache busting.
+   - Far-left icon rail (`Chats & File Transfer`, `Receive & Save Folder`, `History`, `LAN Setup`), searchable device list with avatars & online dots, crisp inline SVG icons, Light Mode default with Dark Mode toggle, and 4-layer `no-store` cache busting.
    - 100% offline assets with zero external URLs.
-5. **Single-EXE All-in-One Packaging & Built-In UAC Network Setup**
-   - `LANShare.exe` includes the role switcher (`Dual Mode`, `Server / Receiver`, `Client / Sender`) and the full **Network & LAN Setup** tab (`192.168.50.1` / `192.168.50.2` wizard, custom IP, firewall rules, link diagnostics, and DHCP revert) using self-elevation via Windows UAC (`--netsetup-exec`), removing all `.bat` launchers.
+5. **Single-EXE Packaging & Automatic First-Run UAC Firewall Setup**
+   - `LANShare.exe` automatically checks and configures Windows Firewall rules (`TCP 9443`, `UDP 37021`, `ICMP`, and `LANShare.exe`) on first launch via Windows UAC—no manual terminal commands needed—and includes the full **LAN & Firewall Setup** tab (`192.168.50.1` / `192.168.50.2` wizard, custom IP, link test, and DHCP revert).
 
 ---
 

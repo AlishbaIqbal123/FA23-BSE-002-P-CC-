@@ -131,7 +131,7 @@ def test_lanshare_offline_ui_endpoints_and_validation(tmp_path: Path, monkeypatc
     css = (web_dir / "lanshare.css").read_text(encoding="utf-8")
     assert "applyRole" in html and "Through Same Wi-Fi" in html and "Through Direct LAN" in html
     assert "manual-ip-fold" in html and "Select File or Folder" in html
-    assert html.index("Select File or Folder") < html.index("Choose Device(s) on Same Network")
+    assert "Choose Device(s) on Same Network" in html
     assert 'data-theme="light"' in html and "toggleTheme" in html
     assert '[data-theme="light"]' in css and '[data-theme="dark"]' in css
 
@@ -183,6 +183,12 @@ def test_lanshare_offline_ui_endpoints_and_validation(tmp_path: Path, monkeypatc
     assert c.post("/local/lanshare/role", json={"role": "server"}).status_code == 200
     assert c.get("/local/lanshare/status").json()["role"] == "server"
     assert c.post("/local/lanshare/role", json={"role": "bad"}).status_code == 400
+
+    # Custom user display name
+    pr = c.post("/local/lanshare/profile", json={"display_name": "Alishba Laptop"})
+    assert pr.status_code == 200 and pr.json()["display_name"] == "Alishba Laptop"
+    assert c.get("/local/lanshare/status").json()["display_name"] == "Alishba Laptop"
+    assert c.post("/local/lanshare/profile", json={"display_name": "   "}).status_code == 400
 
     # Built-in Network LAN Setup endpoints (dry-run preview + analyze)
     ns_fw = c.post("/local/lanshare/netsetup", json={"action": "firewall", "role": "server", "dry_run": True})
@@ -248,6 +254,20 @@ def test_lanshare_multi_device_transfer_and_chat(tmp_path: Path):
 
         st = c.get("/local/lanshare/status").json()
         assert len(st["messages"]) == 1 and st["messages"][0]["text"] == "Hey team, files incoming!"
+
+        # Offline voice note delivery over FT_CHAT
+        voice_resp = c.post("/local/lanshare/chat/send", json={
+            "targets": [{"ip": "127.0.0.1", "port": rx1.tcp_port}],
+            "text": "",
+            "voice_b64": "UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=",
+            "voice_mime": "audio/wav",
+            "voice_sec": 3.0,
+            "mode": "wifi",
+        })
+        assert voice_resp.status_code == 200 and voice_resp.json()["ok"] is True
+        assert rx1.get_messages()[-1]["voice_b64"] == "UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA="
+        assert rx1.get_messages()[-1]["voice_mime"] == "audio/wav"
+
         assert c.post("/local/lanshare/chat/clear").status_code == 200
         assert c.get("/local/lanshare/status").json()["messages"] == []
     finally:

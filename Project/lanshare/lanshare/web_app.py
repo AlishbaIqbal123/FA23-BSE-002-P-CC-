@@ -61,7 +61,10 @@ class ChatSendBody(BaseModel):
     target_ips: list[str] = []
     targets: list[dict[str, Any]] = []
     port: int = LANSHARE_TCP_PORT
-    text: str
+    text: str = ""
+    voice_b64: str = ""
+    voice_mime: str = "audio/webm"
+    voice_sec: float = 0.0
     mode: str = "wifi"
 
 
@@ -71,6 +74,10 @@ class ModeBody(BaseModel):
 
 class RoleBody(BaseModel):
     role: str
+
+
+class ProfileBody(BaseModel):
+    display_name: str
 
 
 class NetSetupBody(BaseModel):
@@ -272,8 +279,24 @@ def create_lanshare_ui_app(
     save_dir = base / "LANShare_Received"
     history_file = base / "lanshare_history.json"
     msg_file = base / "lanshare_messages.json"
+    profile_file = base / "lanshare_profile.json"
 
-    rx = LanShareReceiver(save_dir=save_dir, history_file=history_file, msg_file=msg_file)
+    default_name = socket.gethostname()
+    try:
+        if profile_file.exists():
+            pdata = json.loads(profile_file.read_text(encoding="utf-8"))
+            if isinstance(pdata, dict) and str(pdata.get("display_name", "")).strip():
+                default_name = str(pdata["display_name"]).strip()[:40]
+    except Exception:  # noqa: BLE001
+        pass
+    profile_state = {"display_name": default_name}
+
+    rx = LanShareReceiver(
+        save_dir=save_dir,
+        history_file=history_file,
+        msg_file=msg_file,
+        display_name_fn=lambda: profile_state["display_name"],
+    )
     if auto_start_rx:
         try:
             rx.start()
@@ -720,15 +743,27 @@ def create_lanshare_ui_app(
     @app.post("/local/lanshare/chat/send")
     def chat_send(body: ChatSendBody):
         clean_text = body.text.strip()
-        if not clean_text:
-            raise HTTPException(status_code=400, detail="Message text cannot be empty.")
+        clean_voice = body.voice_b64.strip()
+        if not clean_text and not clean_voice:
+            raise HTTPException(status_code=400, detail="Message text or voice note cannot be empty.")
+        if len(clean_voice) > 4_000_000:
+            raise HTTPException(status_code=400, detail="Voice note is too large (max ~3 MB).")
         resolved_targets = _parse_targets(body.target_ip, body.target_ips, body.targets, body.port)
         mode = body.mode if body.mode in ("lan", "wifi") else net_cache["selected_mode"]
         _refresh_net(force=False)
         net = net_cache["net"]
         if any(not ip.startswith("127.") for ip, _ in resolved_targets) and not net[mode]["available"]:
             raise HTTPException(status_code=400, detail=net[mode]["issue"])
-        entry = send_chat_message(resolved_targets, clean_text, msg_file, mode=mode)
+        entry = send_chat_message(
+            resolved_targets,
+            clean_text,
+            msg_file,
+            mode=mode,
+            sender_name=profile_state["display_name"],
+            voice_b64=clean_voice,
+            voice_mime=body.voice_mime or "audio/webm",
+            voice_sec=float(body.voice_sec or 0.0),
+        )
         return {
             "ok": entry["ok"],
             "message": entry,
@@ -752,6 +787,18 @@ def create_lanshare_ui_app(
             except OSError:
                 pass
         return {"role": role_state["role"], "receiver_running": rx.running}
+
+    @app.post("/local/lanshare/profile")
+    def set_profile(body: ProfileBody):
+        clean = body.display_name.strip()[:40]
+        if not clean:
+            raise HTTPException(status_code=400, detail="Display name cannot be empty.")
+        profile_state["display_name"] = clean
+        try:
+            profile_file.write_text(json.dumps({"display_name": clean}), encoding="utf-8")
+        except OSError:
+            pass
+        return {"ok": True, "display_name": clean}
 
     @app.post("/local/lanshare/netsetup")
     def netsetup_endpoint(body: NetSetupBody):
@@ -797,6 +844,7 @@ def create_lanshare_ui_app(
         return {
             "ui_version": ui_version,
             "role": role_state["role"],
+            "display_name": profile_state["display_name"],
             "is_admin": is_admin(),
             "firewall_ok": fw_state["ok"],
             "ip": display_ip,

@@ -84,12 +84,14 @@ class LanShareReceiver:
         tcp_port: int = LANSHARE_TCP_PORT,
         udp_port: int = LANSHARE_UDP_PORT,
         msg_file: Path | None = None,
+        display_name_fn: Callable[[], str] | None = None,
     ) -> None:
         self.save_dir = save_dir
         self.history_file = history_file
         self.msg_file = msg_file or history_file.with_name("lanshare_messages.json")
         self.tcp_port = tcp_port
         self.udp_port = udp_port
+        self._display_name_fn = display_name_fn or socket.gethostname
         self._sock: socket.socket | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -154,7 +156,7 @@ class LanShareReceiver:
             l_ip = m["lan"]["ip"] if m["lan"]["available"] else lan_ip
             w_ip = m["wifi"]["ip"] if m["wifi"]["available"] else wifi_ip
             return {
-                "hostname": hostname,
+                "hostname": self._display_name_fn() or hostname,
                 "ip": ip_for_peer(peer) or cached_link_ip,
                 "lan_ip": l_ip,
                 "wifi_ip": w_ip,
@@ -229,12 +231,18 @@ class LanShareReceiver:
                 if ft == FT_CHAT:
                     chat = json.loads(payload.decode("utf-8"))
                     msg_id = str(chat.get("id") or uuid.uuid4().hex[:12])
+                    voice_b64 = str(chat.get("voice_b64") or "")
+                    voice_mime = str(chat.get("voice_mime") or "audio/webm") if voice_b64 else ""
+                    voice_sec = float(chat.get("voice_sec") or 0.0) if voice_b64 else 0.0
                     entry = {
                         "id": msg_id,
                         "direction": "in",
                         "peer": addr[0],
                         "sender_name": str(chat.get("sender_name") or addr[0]),
                         "text": str(chat.get("text") or ""),
+                        "voice_b64": voice_b64,
+                        "voice_mime": voice_mime,
+                        "voice_sec": voice_sec,
                         "ts": str(chat.get("ts") or time.strftime("%H:%M:%S")),
                         "mode": str(chat.get("mode") or "wifi"),
                         "ok": True,
@@ -244,7 +252,7 @@ class LanShareReceiver:
                         send_frame(conn, FT_ACK, json.dumps({
                             "ok": True,
                             "id": msg_id,
-                            "receiver_name": socket.gethostname(),
+                            "receiver_name": self._display_name_fn() or socket.gethostname(),
                         }).encode("utf-8"))
                     except OSError:
                         pass
@@ -652,11 +660,18 @@ def send_chat_message(
     text: str,
     msg_file: Path,
     mode: str = "wifi",
+    sender_name: str = "",
+    voice_b64: str = "",
+    voice_mime: str = "audio/webm",
+    voice_sec: float = 0.0,
 ) -> dict[str, Any]:
-    """Send a chat / broadcast message concurrently to one or more receivers over TCP FT_CHAT."""
+    """Send a chat / broadcast or voice message concurrently to receivers over TCP FT_CHAT."""
     clean_text = text.strip()
-    if not clean_text:
-        raise ValueError("Message text cannot be empty")
+    clean_voice = voice_b64.strip()
+    if not clean_text and not clean_voice:
+        raise ValueError("Message text or voice note cannot be empty")
+    if clean_voice and not clean_text:
+        clean_text = f"Voice message ({max(1, round(voice_sec))}s)"
     uniq: list[tuple[str, int]] = []
     seen: set[tuple[str, int]] = set()
     for ip, port in targets:
@@ -669,11 +684,14 @@ def send_chat_message(
 
     msg_id = uuid.uuid4().hex[:12]
     ts = time.strftime("%H:%M:%S")
-    sender_name = socket.gethostname()
+    sender_name = sender_name.strip() or socket.gethostname()
     frame_payload = json.dumps({
         "id": msg_id,
         "sender_name": sender_name,
         "text": clean_text,
+        "voice_b64": clean_voice,
+        "voice_mime": voice_mime if clean_voice else "",
+        "voice_sec": float(voice_sec) if clean_voice else 0.0,
         "ts": ts,
         "mode": mode,
     }).encode("utf-8")
@@ -709,6 +727,9 @@ def send_chat_message(
         "peer": ", ".join(ip for ip, _ in uniq),
         "sender_name": sender_name,
         "text": clean_text,
+        "voice_b64": clean_voice,
+        "voice_mime": voice_mime if clean_voice else "",
+        "voice_sec": float(voice_sec) if clean_voice else 0.0,
         "ts": ts,
         "mode": mode,
         "targets": [{"ip": ip, "port": port} for ip, port in uniq],
