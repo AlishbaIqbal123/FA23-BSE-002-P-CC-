@@ -384,7 +384,7 @@ class LanShareReceiver:
                         hdr = json.loads(payload.decode("utf-8"))
                         rel = safe_rel_path(hdr["rel_path"])
                         cur_rel = str(rel)
-                        cur_dst = (self.save_dir / rel) if not compressed else (Path(tempfile.gettempdir()) / f"lanshare_{os.getpid()}_{threading.get_ident()}_{rel.name}")
+                        cur_dst = self.save_dir / rel
                         cur_dst.parent.mkdir(parents=True, exist_ok=True)
                         cur_tmp = cur_dst.with_suffix(cur_dst.suffix + ".part")
                         cur_file = cur_tmp.open("wb")
@@ -411,18 +411,20 @@ class LanShareReceiver:
                                 raise ValueError(f"Integrity mismatch on {cur_dst.name}")
                             cur_tmp.replace(cur_dst)
                             if compressed and cur_dst.suffix.lower() == ".zip":
-                                _emit("extracting", cur_rel, force=True)
-                                target_dir = self.save_dir / safe_rel_path(root_name)
-                                target_dir.mkdir(parents=True, exist_ok=True)
-                                with zipfile.ZipFile(cur_dst, "r") as zf:
-                                    for member in zf.infolist():
-                                        if not member.is_dir():
-                                            dest = target_dir / safe_rel_path(member.filename)
-                                            dest.parent.mkdir(parents=True, exist_ok=True)
-                                            with zf.open(member) as src_f, dest.open("wb") as out_f:
-                                                shutil.copyfileobj(src_f, out_f)
-                                            saved_count += 1
-                                cur_dst.unlink(missing_ok=True)
+                                if meta.get("is_file"):
+                                    saved_count += 1
+                                else:
+                                    _emit("extracting", cur_rel, force=True)
+                                    target_dir = self.save_dir / safe_rel_path(root_name)
+                                    target_dir.mkdir(parents=True, exist_ok=True)
+                                    with zipfile.ZipFile(cur_dst, "r") as zf:
+                                        for member in zf.infolist():
+                                            if not member.is_dir():
+                                                dest = target_dir / safe_rel_path(member.filename)
+                                                dest.parent.mkdir(parents=True, exist_ok=True)
+                                                with zf.open(member) as src_f, dest.open("wb") as out_f:
+                                                    shutil.copyfileobj(src_f, out_f)
+                                                saved_count += 1
                             else:
                                 saved_count += 1
                             _emit("transferring", cur_rel, force=True)
@@ -534,9 +536,28 @@ def send_path(
             progress_detail_cb(payload)
 
     if source_path.is_file():
-        files_to_send = [(source_path, source_path.name)]
-        root_name = source_path.name
-        compress = False
+        if compress:
+            root_name = f"{source_path.stem}.zip"
+            _emit_detail({
+                "stage": "packaging",
+                "file": root_name,
+                "sent_bytes": 0,
+                "total_bytes": 1,
+                "remaining_bytes": 1,
+                "percent": 0.0,
+                "mbps": 0.0,
+                "eta_s": 0,
+                "files_done": 0,
+                "total_files": 1,
+                "synced": False,
+            })
+            tmp_zip = Path(tempfile.gettempdir()) / f"lanshare_send_{os.getpid()}_{uuid.uuid4().hex[:8]}_{root_name}"
+            with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+                zf.write(source_path, arcname=source_path.name)
+            files_to_send = [(tmp_zip, root_name)]
+        else:
+            files_to_send = [(source_path, source_path.name)]
+            root_name = source_path.name
     else:
         root_name = source_path.name
         if compress:
@@ -639,6 +660,7 @@ def send_path(
             meta = {
                 "root_name": root_name,
                 "compressed": compress,
+                "is_file": source_path.is_file(),
                 "total_bytes": total_bytes,
                 "file_count": total_files,
                 "mode": mode,

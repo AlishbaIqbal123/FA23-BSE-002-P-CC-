@@ -53,12 +53,20 @@ def test_lanshare_folder_and_compressed_transfer(tmp_path: Path):
         rx.save_dir = save_dir2
         res_zip = send_path("127.0.0.1", src, hist_tx, port=tcp_p, compress=True, mode="lan")
         assert res_zip["ok"] and res_zip["files"] == 2
+        assert (save_dir2 / "my_folder.zip").exists()
         assert sha256_file(save_dir2 / "my_folder" / "sub" / "deep" / "b.bin") == sha256_file(src / "sub" / "deep" / "b.bin")
+
+        # 2b. Single-file / video compressed .zip transfer
+        vid = tmp_path / "demo_clip.mp4"
+        vid.write_bytes(b"fake-video-data-" * 1000)
+        res_fzip = send_path("127.0.0.1", vid, hist_tx, port=tcp_p, compress=True, mode="wifi")
+        assert res_fzip["ok"] and res_fzip["item"] == "demo_clip.zip"
+        assert (save_dir2 / "demo_clip.zip").exists()
 
         tx_hist = read_history(hist_tx)
         rx_hist = read_history(hist_rx)
-        assert len(tx_hist) == 2 and len(rx_hist) == 2
-        assert tx_hist[1]["mode"] == "wifi" and rx_hist[1]["mode"] == "wifi"
+        assert len(tx_hist) == 3 and len(rx_hist) == 3
+        assert tx_hist[2]["mode"] == "wifi" and rx_hist[2]["mode"] == "wifi"
 
         # 3. 0-byte TCP probes & FT_PING must not trigger false Receive Errors or history entries
         with socket.create_connection(("127.0.0.1", tcp_p), timeout=2.0):
@@ -68,7 +76,7 @@ def test_lanshare_folder_and_compressed_transfer(tmp_path: Path):
         tp = ui_c.post("/local/lanshare/test-peer", json={"target_ip": "127.0.0.1", "port": tcp_p, "mode": "wifi"})
         assert tp.status_code == 200 and tp.json()["ok"] is True
         assert rx.progress["ok"] is True and rx.progress["stage"] != "error"
-        assert len(read_history(hist_rx)) == 2
+        assert len(read_history(hist_rx)) == 3
     finally:
         rx.stop()
 
