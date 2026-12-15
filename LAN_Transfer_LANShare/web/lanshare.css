@@ -1240,6 +1240,19 @@ th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
   }
 }
 
+/* Install-as-app banner */
+.install-banner {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 10px 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--wa-green-soft);
+  border: 1px solid var(--border);
+}
+.install-banner.show { display: flex; }
+
 /* Video Call & Screen Share Overlay */
 .incoming-call-bar {
   display: none;

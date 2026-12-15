@@ -532,16 +532,49 @@ def create_lanshare_ui_app(
         return Response(favicon_png, mimetype="image/png")
 
     @app.get("/manifest.json")
+    @app.get("/manifest.webmanifest")
     def manifest():
-        return jsonify({
-            "name": "LANShare",
+        resp = jsonify({
+            "id": "/",
+            "name": "LANShare – Offline Chat & File Transfer",
             "short_name": "LANShare",
+            "description": "Fast file transfer, chat, voice and video calls over Wi-Fi, LAN or cloud rooms.",
             "start_url": "/",
+            "scope": "/",
             "display": "standalone",
+            "orientation": "any",
             "background_color": "#0b141a",
-            "theme_color": "#25d366",
-            "icons": [{"src": "/favicon.ico", "sizes": "16x16", "type": "image/png"}],
+            "theme_color": "#008069",
+            "categories": ["productivity", "utilities", "social"],
+            "icons": [
+                {"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                {"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
+                {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+            ],
         })
+        resp.mimetype = "application/manifest+json"
+        return resp
+
+    _SW_JS = (
+        "const CACHE='lanshare-shell-" + ui_version + "';\n"
+        "self.addEventListener('install',e=>{self.skipWaiting();"
+        "e.waitUntil(caches.open(CACHE).then(c=>c.add('/')).catch(()=>{}));});\n"
+        "self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all("
+        "ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});\n"
+        "self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;"
+        "const u=new URL(r.url);if(u.origin!==location.origin||u.pathname.startsWith('/api/')"
+        "||u.pathname.startsWith('/local/'))return;"
+        "e.respondWith(fetch(r).then(res=>{if(r.mode==='navigate'&&res.ok){const cp=res.clone();"
+        "caches.open(CACHE).then(c=>c.put('/',cp));}return res;})"
+        ".catch(()=>caches.match(r.mode==='navigate'?'/':r).then(m=>m||Response.error())));});\n"
+    )
+
+    @app.get("/sw.js")
+    def service_worker():
+        resp = Response(_SW_JS, mimetype="application/javascript")
+        resp.headers["Service-Worker-Allowed"] = "/"
+        return resp
 
     @app.get("/.well-known/appspecific/com.chrome.devtools.json")
     def devtools_well_known():
@@ -561,6 +594,19 @@ def create_lanshare_ui_app(
             device_type=str(body.get("device_type") or "desktop"),
         )
         return jsonify(res)
+
+    @app.post("/api/cloud/profile")
+    def cloud_profile():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        name = str(body.get("display_name") or "").strip()[:40]
+        if not room or not cid:
+            return _err(400, "Room code and client id are required.")
+        if not name:
+            return _err(400, "Display name cannot be empty.")
+        CLOUD_HUB.rename_peer(room, cid, name)
+        return jsonify({"ok": True, "display_name": name})
 
     @app.get("/api/cloud/status")
     def cloud_status():

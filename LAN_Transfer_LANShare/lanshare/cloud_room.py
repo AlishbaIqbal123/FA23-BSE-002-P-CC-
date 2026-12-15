@@ -97,6 +97,23 @@ class InMemoryCloudHub:
             }
             return {"room": room["code"], "client_id": cid, "display_name": clean_name}
 
+    def rename_peer(self, room_code: str, client_id: str, display_name: str) -> bool:
+        clean = (display_name or "").strip()[:40]
+        if not clean or not client_id:
+            return False
+        with self._lock:
+            room = self._get_or_create_room_locked(room_code)
+            peer = room["peers"].get(client_id)
+            if peer is None:
+                peer = {"ip": client_id, "port": 0, "transport": "cloud", "device_type": "desktop"}
+            peer["hostname"] = clean
+            peer["remote_name"] = clean
+            peer["online"] = True
+            peer["last_seen"] = time.strftime("%H:%M")
+            peer["last_seen_ts"] = time.time()
+            room["peers"][client_id] = peer
+            return True
+
     def heartbeat(self, room_code: str, client_id: str, display_name: str = "", device_type: str = "") -> None:
         if not room_code or not client_id:
             return

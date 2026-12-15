@@ -10,6 +10,8 @@
   <meta http-equiv="Expires" content="0" />
   <title>LANShare — Wi-Fi &amp; LAN File Transfer &amp; Chat</title>
   <link rel="icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png" />
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/static/lanshare.css" />
   <script>
@@ -218,6 +220,16 @@
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           </button>
         </div>
+      </div>
+
+      <div id="install-banner" class="install-banner">
+        <img src="/static/icons/icon-192.png" width="34" height="34" alt="" style="border-radius:9px;" />
+        <div style="flex:1;min-width:0;">
+          <div style="font-weight:700;font-size:0.84rem;">Install LANShare</div>
+          <div class="metric-sub" style="font-size:0.72rem;">Use it as a desktop or phone app</div>
+        </div>
+        <button class="btn sm" onclick="installApp()">Install</button>
+        <button class="icon-btn" style="width:28px;height:28px;" title="Dismiss" onclick="dismissInstallBanner()">&#10005;</button>
       </div>
 
       <div class="search-wrap">
@@ -733,6 +745,23 @@
       const inp = document.getElementById('profile-name-input');
       const name = (inp?.value || '').trim();
       if (!name) return notify('Name Required', 'Please enter a display name.', 'warn');
+      if (isCloudMode) {
+        if (!cloudRoom || !cloudClientId) await ensureCloudJoined();
+        const cr = await fetch('/api/cloud/profile', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, display_name: name }),
+        });
+        if (!cr.ok) return notify('Rename Failed', 'Could not update your name. Try again.', 'err');
+        const cd = await cr.json();
+        myDisplayName = cd.display_name;
+        try { localStorage.setItem('lanshare_cloud_name', myDisplayName); } catch (e) {}
+        updateProfileUI();
+        closeProfileModal();
+        notify('Name Updated', `Everyone in room ${cloudRoom} now sees "${myDisplayName}".`, 'ok', 3500);
+        refresh();
+        return;
+      }
       const r = await fetch('/local/lanshare/profile', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
@@ -1821,6 +1850,17 @@
       pollTimer = setInterval(refresh, pollMs);
     }
 
+    function loadCloudName() {
+      let n = '';
+      try { n = localStorage.getItem('lanshare_cloud_name') || ''; } catch (e) {}
+      if (!n) {
+        n = (isMobileUA ? 'Phone-' : 'PC-') + Math.floor(1000 + Math.random() * 9000);
+        try { localStorage.setItem('lanshare_cloud_name', n); } catch (e) {}
+      }
+      myDisplayName = n;
+      updateProfileUI();
+    }
+
     async function ensureCloudJoined() {
       const urlRoom = new URLSearchParams(location.search).get('room') || '';
       const savedRoom = urlRoom || localStorage.getItem('lanshare_cloud_room') || '';
@@ -1850,7 +1890,8 @@
         const d = await r.json();
         if (d.cloud_mode) {
           isCloudMode = true;
-          if (!cloudRoom) await ensureCloudJoined();
+          if (!cloudRoom) { loadCloudName(); await ensureCloudJoined(); }
+          if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `Room ${cloudRoom}`;
           const cr = await fetch(`/api/cloud/status?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&display_name=${encodeURIComponent(myDisplayName)}&device_type=${isMobileUA ? 'mobile' : 'desktop'}`);
           const cd = await cr.json();
           const rxPill = document.getElementById('rx-pill');
@@ -2186,6 +2227,53 @@
           notify('Call Ended', `${sig.from_name || 'Peer'} ended the call.`, 'info', 2500);
         }
       }
+    }
+
+    /* ---- Install as App (PWA) ---- */
+    let deferredInstall = null;
+    const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+
+    function showInstallBanner(show) {
+      const b = document.getElementById('install-banner');
+      if (b) b.classList.toggle('show', Boolean(show) && !isStandalone());
+    }
+    window.addEventListener('beforeinstallprompt', (ev) => {
+      ev.preventDefault();
+      deferredInstall = ev;
+      let dismissed = false;
+      try { dismissed = localStorage.getItem('lanshare_install_dismissed') === '1'; } catch (e) {}
+      showInstallBanner(!dismissed);
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredInstall = null;
+      showInstallBanner(false);
+      notify('Installed', 'LANShare was added as an app.', 'ok', 3000);
+    });
+    async function installApp() {
+      if (deferredInstall) {
+        deferredInstall.prompt();
+        try { await deferredInstall.userChoice; } catch (e) {}
+        deferredInstall = null;
+        showInstallBanner(false);
+        return;
+      }
+      if (isIOS) {
+        return notify('Install on iPhone', 'Tap the Share button, then "Add to Home Screen".', 'info', 9000);
+      }
+      notify('Install LANShare', 'Open your browser menu and choose "Install app" or "Add to Home screen".', 'info', 7000);
+    }
+    function dismissInstallBanner() {
+      showInstallBanner(false);
+      try { localStorage.setItem('lanshare_install_dismissed', '1'); } catch (e) {}
+    }
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+    }
+    if (isIOS && !isStandalone()) {
+      let dismissedIos = false;
+      try { dismissedIos = localStorage.getItem('lanshare_install_dismissed') === '1'; } catch (e) {}
+      if (!dismissedIos) setTimeout(() => showInstallBanner(true), 1500);
     }
 
     (function init() {

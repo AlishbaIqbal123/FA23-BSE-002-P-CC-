@@ -360,6 +360,25 @@ def test_flask_cloud_room_mobile_and_chunked_transfer():
     cs = c.get(f"/api/cloud/status?room={room}&client_id={cid2}").json()
     assert len(cs["peers"]) == 2
 
+    # Cross-device rename: A renames, B sees it immediately; B's heartbeat must not revert it
+    assert c.post("/api/cloud/profile", json={"room": room, "client_id": cid1, "display_name": "Alishba"}).status_code == 200
+    seen_by_b = c.get(f"/api/cloud/status?room={room}&client_id={cid2}&display_name=iPhone").json()["peers"]
+    assert any(p["ip"] == cid1 and p["hostname"] == "Alishba" for p in seen_by_b)
+    assert c.post("/api/cloud/profile", json={"room": room, "client_id": cid2, "display_name": ""}).status_code == 400
+    assert c.post("/api/cloud/profile", json={"room": room, "client_id": cid2, "display_name": "Ali my son"}).status_code == 200
+    seen_by_a = c.get(f"/api/cloud/status?room={room}&client_id={cid1}&display_name=Alishba").json()["peers"]
+    assert any(p["ip"] == cid2 and p["hostname"] == "Ali my son" for p in seen_by_a)
+
+    # PWA installability: manifest icons + service worker at root scope
+    mj = c.get("/manifest.json").json()
+    sizes = {i["sizes"] for i in mj["icons"]}
+    assert {"192x192", "512x512"} <= sizes and mj["display"] == "standalone" and mj["scope"] == "/"
+    for icon in mj["icons"]:
+        assert c.get(icon["src"]).status_code == 200
+    sw = c.get("/sw.js")
+    assert sw.status_code == 200 and "javascript" in sw.headers["Content-Type"] and "fetch" in sw.text
+    assert sw.headers.get("Service-Worker-Allowed") == "/"
+
     m = c.post("/api/cloud/chat/send", json={"room": room, "client_id": cid1, "sender_name": "Desktop PC", "text": "Hi Mobile!"}).json()
     assert m["ok"] is True
     mid = m["message"]["id"]
