@@ -331,6 +331,61 @@ class InMemoryCloudHub:
             )
             return {"ok": True, "file_id": file_id, "message": msg}
 
+    def add_direct_file(
+        self,
+        room_code: str,
+        filename: str,
+        data: bytes,
+        sender_id: str,
+        sender_name: str,
+        mime: str = "application/octet-stream",
+        reply_to: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        import base64
+        if len(data) > MAX_FILE_BYTES:
+            raise ValueError(f"File exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB limit.")
+        with self._lock:
+            self._prune_locked()
+            fid = uuid.uuid4().hex[:16]
+            now = time.time()
+            clean_name = os.path.basename(filename or "file.bin") or "file.bin"
+            self._files[fid] = {
+                "id": fid,
+                "room": room_code.upper(),
+                "filename": clean_name,
+                "size_bytes": len(data),
+                "total_chunks": 1,
+                "mime": mime or "application/octet-stream",
+                "sender_id": sender_id,
+                "sender_name": sender_name,
+                "chunks": {0: data},
+                "stored_bytes": len(data),
+                "complete": True,
+                "created_at": now,
+                "updated_at": now,
+            }
+            self._total_file_bytes += len(data)
+            meta: dict[str, Any] = {
+                "file_id": fid,
+                "file_name": clean_name,
+                "file_bytes": len(data),
+                "total_bytes": len(data),
+                "file_mime": mime or "application/octet-stream",
+                "download_url": f"/api/cloud/download/{fid}",
+            }
+            if len(data) <= 512 * 1024:
+                meta["file_b64"] = base64.b64encode(data).decode("ascii")
+            msg = self.add_message(
+                room_code=room_code,
+                sender_id=sender_id,
+                sender_name=sender_name,
+                text=f"Sent {clean_name}",
+                reply_to=reply_to,
+                kind="file",
+                file_meta=meta,
+            )
+            return {"ok": True, "file_id": fid, "message": msg}
+
     def get_file(self, file_id: str) -> dict[str, Any] | None:
         with self._lock:
             f = self._files.get(file_id)

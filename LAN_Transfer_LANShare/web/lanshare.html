@@ -629,6 +629,8 @@
     const seenMsgIds = new Set();
     const renderedMsgIds = new Set();
     let lastRenderedMsgSig = '';
+    let lastDeviceListSig = '';
+    const cloudPeerCache = new Map();
     let lastTxDone = '';
     let lastRxDone = '';
     let lastTxState = {};
@@ -1062,9 +1064,17 @@
         const emptyTxt = listFilter === 'archived'
           ? 'No archived chats.'
           : (listFilter === 'locked' ? 'No locked chats.' : 'No devices found yet.<br/>Open LANShare on another PC or click <b>+</b> above.');
+        if (lastDeviceListSig === `empty:${listFilter}`) return;
+        lastDeviceListSig = `empty:${listFilter}`;
         box.innerHTML = `<div class="metric-sub" style="padding:16px;text-align:center;">${emptyTxt}</div>`;
         return;
       }
+      const listSig = JSON.stringify(filtered.map(p => {
+        const lm = lastMsgForPeer(p.ip);
+        return [p.ip, p.port, p.hostname, p.online, p.last_seen, p.archived, p.locked, selectedPeers.some(s => s.ip === p.ip), lm?.id, lm?.text, lm?.ts];
+      }));
+      if (listSig === lastDeviceListSig) return;
+      lastDeviceListSig = listSig;
       box.innerHTML = filtered.map(p => {
         const on = selectedPeers.some(s => s.ip === p.ip && Number(s.port) === Number(p.port || 9443));
         const lm = lastMsgForPeer(p.ip);
@@ -1176,15 +1186,18 @@
         if (m.kind === 'file') {
           const mb = ((Number(m.total_bytes ?? m.file_bytes ?? 0)) / (1024 * 1024)).toFixed(2);
           const fcnt = Number(m.file_count || 1);
+          const dlHref = m.file_b64
+            ? `data:${esc(m.file_mime || 'application/octet-stream')};base64,${m.file_b64}`
+            : (m.download_url ? esc(m.download_url) : '');
           bodyHtml = `
             <div class="file-card-msg">
               <div class="file-card-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
               <div style="flex:1;min-width:0;">
                 <div style="font-weight:700;font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(m.file_name || m.text)}</div>
                 <div class="metric-sub" style="font-size:0.74rem;">${fcnt} file(s) &middot; ${mb} MB &middot; SHA-256 &#10003;</div>
-                ${m.download_url ? `<a class="file-dl-btn" href="${esc(m.download_url)}" download="${esc(m.file_name || 'file')}">Download</a>` : ''}
+                ${dlHref ? `<a class="file-dl-btn" href="${dlHref}" download="${esc(m.file_name || 'file')}">Download</a>` : ''}
               </div>
-              ${(!isOut && !m.download_url) ? '<button class="btn secondary sm" onclick="openSaveDir()">Open</button>' : ''}
+              ${(!isOut && !dlHref) ? '<button class="btn secondary sm" onclick="openSaveDir()">Open</button>' : ''}
             </div>`;
         }
         const canEdit = isOut && m.kind !== 'file' && !m.voice_b64;
@@ -1629,16 +1642,26 @@
       const zipOn = document.getElementById('attach-zip-chk')?.checked || false;
       if (document.getElementById('zip-chk')) document.getElementById('zip-chk').checked = zipOn;
       closeAttachPreview();
-      if (cap && selectedPeers.length) {
-        const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
-        const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
-          ? selectedPeers[0].transport
-          : selectedMode;
-        fetch('/local/lanshare/chat/send', {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ targets, text: cap, mode: targetMode }),
-        }).catch(() => {});
+      if (cap && (isCloudMode || selectedPeers.length)) {
+        if (isCloudMode) {
+          fetch('/api/cloud/chat/send', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, sender_name: myDisplayName, text: cap }),
+          }).then(r => r.json()).then(d => {
+            if (d.message) { allMessages = mergeCloudMessages([d.message]); renderMessages(allMessages); }
+          }).catch(() => {});
+        } else {
+          const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
+          const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
+            ? selectedPeers[0].transport
+            : selectedMode;
+          fetch('/local/lanshare/chat/send', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ targets, text: cap, mode: targetMode }),
+          }).catch(() => {});
+        }
       }
       await startSend();
     }
@@ -1676,15 +1699,55 @@
       const files = Array.from(fileList || []);
       if (!files.length) return;
       pendingBrowserFiles = files;
+      if (!selectedPeers.length && knownPeers.length) selectSingleDevice(knownPeers[0]);
+      const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+      const firstName = files[0].name || 'file';
+      const ext = (firstName.includes('.') ? firstName.split('.').pop() : 'FILE').toUpperCase();
+      openAttachPreview({
+        path: files.length === 1 ? firstName : `${files.length} files (${firstName}...)`,
+        name: files.length === 1 ? firstName : `${files.length} files selected`,
+        is_dir: false,
+        size_bytes: totalBytes,
+        file_count: files.length,
+        ext,
+      });
+    }
+
+    async function sendPendingBrowserFiles() {
+      const files = pendingBrowserFiles.slice();
+      pendingBrowserFiles = [];
+      if (!files.length) return;
       for (const file of files) {
         if (isCloudMode) {
-          await uploadCloudChunked(file);
+          if (file.size <= 3 * 1024 * 1024) {
+            await uploadCloudDirect(file);
+          } else {
+            await uploadCloudChunked(file);
+          }
         } else {
           await uploadLocalBrowserFile(file);
         }
       }
-      pendingBrowserFiles = [];
       await refresh();
+    }
+
+    async function uploadCloudDirect(file) {
+      lastTxState = { active: true, file: file.name, stage: 'uploading', percent: 35, mbps: 0, eta_s: 0 };
+      renderMessages(allMessages);
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('room', cloudRoom);
+      fd.append('client_id', cloudClientId);
+      fd.append('sender_name', myDisplayName);
+      const r = await fetch('/api/cloud/upload/direct', { method: 'POST', body: fd });
+      const d = await r.json().catch(() => ({}));
+      lastTxState = { active: false };
+      if (!r.ok) return notify('Upload Failed', d.detail || 'Error uploading file.', 'err');
+      if (d.message) {
+        allMessages = mergeCloudMessages([d.message]);
+        renderMessages(allMessages);
+      }
+      notify('Sent', `${file.name} delivered to room ${cloudRoom}.`, 'ok', 3000);
     }
 
     async function uploadLocalBrowserFile(file) {
@@ -1763,6 +1826,12 @@
       if (!selectedPeers.length) openAddIpModal();
     }
     async function startSend() {
+      if (pendingBrowserFiles.length) {
+        return await sendPendingBrowserFiles();
+      }
+      if (isCloudMode) {
+        return pickFile();
+      }
       const path = (document.getElementById('src-path')?.value || '').trim();
       if (!path) return notify('Select File', 'Choose a file or folder first.', 'warn');
       if (!selectedPeers.length) return notify('Select Device', 'Pick a device on the left first.', 'warn');
@@ -2009,8 +2078,17 @@
           if (rxPill) { rxPill.className = 'pill ok'; rxPill.textContent = `Room ${cd.room}`; }
           if (document.getElementById('welcome-mode-pill')) document.getElementById('welcome-mode-pill').textContent = `Cloud Room ${cd.room}`;
           if (document.getElementById('welcome-ip-pill')) document.getElementById('welcome-ip-pill').textContent = `${(cd.peers || []).length} Online`;
-          knownPeers = [{ ip: cd.room, port: 0, hostname: `Room ${cd.room} (${(cd.peers || []).filter(p => p.online).length} online)`, transport: 'cloud', online: true }, ...(cd.peers || []).filter(p => !p.self)];
+          const nowMs = Date.now();
+          (cd.peers || []).filter(p => !p.self).forEach(p => {
+            cloudPeerCache.set(p.ip, { ...p, _seenAt: nowMs });
+          });
+          for (const [k, v] of cloudPeerCache.entries()) {
+            if (nowMs - v._seenAt > 30000) cloudPeerCache.delete(k);
+          }
+          const activeCloudPeers = Array.from(cloudPeerCache.values());
+          knownPeers = [{ ip: cd.room, port: 0, hostname: `Room ${cd.room} (${activeCloudPeers.filter(p => p.online !== false).length + 1} online)`, transport: 'cloud', online: true }, ...activeCloudPeers];
           allMessages = mergeCloudMessages(cd.messages || []);
+          setPollInterval(document.hidden ? 2000 : 650);
           renderDeviceList();
           updateActiveHeader();
           renderMessages(allMessages);

@@ -405,6 +405,18 @@ def test_flask_cloud_room_mobile_and_chunked_transfer():
     dl = c.get(f"/api/cloud/download/{fid}")
     assert dl.status_code == 200 and dl.data == payload
 
+    # Single-request direct upload (with inline file_b64 fallback for <= 512 KB)
+    import io
+    small_bytes = b"hello-direct-cloud-file" * 10
+    du = c.post(
+        "/api/cloud/upload/direct",
+        data={"file": (io.BytesIO(small_bytes), "hello.txt"), "room": room, "client_id": cid1, "sender_name": "Desktop PC"},
+    )
+    assert du.status_code == 200
+    duj = du.json()
+    assert duj["ok"] is True and duj["message"]["file_name"] == "hello.txt" and duj["message"].get("file_b64")
+    assert c.get(duj["message"]["download_url"]).data == small_bytes
+
     # WebRTC Video Call & Screen Share signaling
     sig_post = c.post("/api/rtc/signal", json={
         "room": room, "from_id": cid1, "from_name": "Desktop PC",

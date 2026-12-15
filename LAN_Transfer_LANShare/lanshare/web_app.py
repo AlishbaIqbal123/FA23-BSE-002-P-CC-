@@ -732,6 +732,28 @@ def create_lanshare_ui_app(
         except ValueError as exc:
             return _err(400, str(exc))
 
+    @app.post("/api/cloud/upload/direct")
+    def cloud_upload_direct():
+        if "file" not in request.files:
+            return _err(400, "No file uploaded.")
+        up = request.files["file"]
+        room = str(request.form.get("room") or "").strip().upper()
+        if not room:
+            return _err(400, "Room code is required.")
+        data = up.read()
+        try:
+            res = CLOUD_HUB.add_direct_file(
+                room_code=room,
+                filename=up.filename or "file.bin",
+                data=data,
+                sender_id=str(request.form.get("client_id") or ""),
+                sender_name=str(request.form.get("sender_name") or "Device"),
+                mime=up.mimetype or "application/octet-stream",
+            )
+            return jsonify(res)
+        except ValueError as exc:
+            return _err(400, str(exc))
+
     @app.get("/api/cloud/download/<file_id>")
     def cloud_download(file_id: str):
         f = CLOUD_HUB.get_file(file_id)
