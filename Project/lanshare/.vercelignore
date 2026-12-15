@@ -1,0 +1,14 @@
+dist/
+build/
+Screenshot and recording/
+tests/
+docs/
+*.exe
+*.mp4
+*.gif
+*.pdf
+*.spec
+__pycache__/
+*.pyc
+LANShare_Received/
+.pytest_cache/
