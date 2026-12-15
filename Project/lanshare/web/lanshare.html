@@ -144,16 +144,22 @@
     <section id="wa-list-pane" class="wa-list-pane" aria-label="Choose Device(s) on Same Network">
       <div class="list-header">
         <div class="list-title">
-          <svg width="30" height="30" viewBox="0 0 36 36" fill="none" aria-label="Custom Logo">
+          <svg class="ls-logo-svg" width="34" height="34" viewBox="0 0 40 40" fill="none" aria-label="Brand Logo">
             <defs>
-              <linearGradient id="lsLogoGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#00a884"/>
-                <stop offset="100%" stop-color="#0284c7"/>
+              <linearGradient id="lsLogoGrad" x1="2" y1="2" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#25D366"/>
+                <stop offset="55%" stop-color="#00A884"/>
+                <stop offset="100%" stop-color="#128C7E"/>
               </linearGradient>
             </defs>
-            <rect width="36" height="36" rx="10" fill="url(#lsLogoGrad)"/>
-            <path d="M11 14h11l-3-3m3 3-3 3" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M25 22H14l3 3m-3-3 3-3" stroke="#d9fdd3" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect class="ls-pulse-ring" x="1" y="1" width="38" height="38" rx="12" stroke="#25D366" stroke-width="1.5"/>
+            <path d="M20 4C11.16 4 4 10.94 4 19.5c0 3.12.96 6.02 2.61 8.44L4.7 34.8l7.08-1.84A16.2 16.2 0 0 0 20 35c8.84 0 16-6.94 16-15.5S28.84 4 20 4z" fill="url(#lsLogoGrad)"/>
+            <g class="ls-arrow-top">
+              <path d="M12.5 16h13l-3.2-3.2M25.5 16l-3.2 3.2" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+            </g>
+            <g class="ls-arrow-bot">
+              <path d="M27.5 23.5h-13l3.2 3.2M14.5 23.5l3.2-3.2" stroke="#E7FFDB" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+            </g>
           </svg>
           <span id="rx-pill" class="pill warn" style="font-size:0.68rem;">Starting...</span>
         </div>
@@ -205,17 +211,23 @@
         <!-- Welcome State (Shown when no device selected) -->
         <div id="chat-welcome" class="wa-welcome">
           <div class="welcome-card">
-            <div class="welcome-icon" style="background:transparent;padding:0;">
-              <svg width="58" height="58" viewBox="0 0 36 36" fill="none" aria-label="Custom Logo">
+            <div class="welcome-icon" style="background:transparent;padding:0;width:72px;height:72px;">
+              <svg class="ls-logo-svg" width="68" height="68" viewBox="0 0 40 40" fill="none" aria-label="Brand Logo">
                 <defs>
-                  <linearGradient id="lsLogoGradLg" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#00a884"/>
-                    <stop offset="100%" stop-color="#0284c7"/>
+                  <linearGradient id="lsLogoGradLg" x1="2" y1="2" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#25D366"/>
+                    <stop offset="55%" stop-color="#00A884"/>
+                    <stop offset="100%" stop-color="#128C7E"/>
                   </linearGradient>
                 </defs>
-                <rect width="36" height="36" rx="10" fill="url(#lsLogoGradLg)"/>
-                <path d="M11 14h11l-3-3m3 3-3 3" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-                <path d="M25 22H14l3 3m-3-3 3-3" stroke="#d9fdd3" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+                <rect class="ls-pulse-ring" x="1" y="1" width="38" height="38" rx="12" stroke="#25D366" stroke-width="1.4"/>
+                <path d="M20 4C11.16 4 4 10.94 4 19.5c0 3.12.96 6.02 2.61 8.44L4.7 34.8l7.08-1.84A16.2 16.2 0 0 0 20 35c8.84 0 16-6.94 16-15.5S28.84 4 20 4z" fill="url(#lsLogoGradLg)"/>
+                <g class="ls-arrow-top">
+                  <path d="M12.5 16h13l-3.2-3.2M25.5 16l-3.2 3.2" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+                </g>
+                <g class="ls-arrow-bot">
+                  <path d="M27.5 23.5h-13l3.2 3.2M14.5 23.5l3.2-3.2" stroke="#E7FFDB" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+                </g>
               </svg>
             </div>
             <div style="font-size:1.35rem;font-weight:800;">Fast Local Share &amp; Chat</div>
@@ -1038,7 +1050,7 @@
         const isOut = m.direction === 'out';
         const isNew = animateNew && !renderedMsgIds.has(m.id);
         const who = isOut ? 'You' : esc(m.sender_name || m.peer);
-        const check = isOut ? (m.ok ? ' &#10003;&#10003;' : ' !') : '';
+        const check = isOut ? (m.ok ? ' <span class="msg-ticks">&#10003;&#10003;</span>' : ' !') : '';
         const editedTag = m.edited ? ' (edited)' : '';
         const replyHtml = m.reply_to
           ? `<div class="reply-quote" onclick="scrollToMessage('${esc(m.reply_to.id || '')}')">

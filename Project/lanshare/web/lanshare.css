@@ -1,31 +1,34 @@
-/* LANShare — WhatsApp-Inspired Offline UI (Light + Dark Mode) */
+/* LANShare — Official WhatsApp Web Light & Dark Palette */
 :root,
 [data-theme="light"] {
   color-scheme: light;
   --rail-bg: #f0f2f5;
   --list-bg: #ffffff;
-  --chat-bg: #efeae2;
+  --chat-bg: #ece5dd;
+  --welcome-bg: #f0f2f5;
   --surface: #ffffff;
   --surface-2: #f0f2f5;
   --surface-3: #e9edef;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
+  --border: #d1d7db;
+  --border-strong: #bac4ca;
   --text: #111b21;
-  --muted: #54656f;
+  --muted: #667781;
   --wa-green: #00a884;
+  --wa-bright: #25d366;
   --wa-green-dark: #008069;
-  --wa-green-soft: rgba(0, 168, 132, 0.12);
-  --bubble-out: #d9fdd3;
+  --wa-green-soft: rgba(0, 168, 132, 0.14);
+  --wa-read: #53bdeb;
+  --bubble-out: #e7ffdb;
   --bubble-out-text: #111b21;
   --bubble-in: #ffffff;
   --bubble-in-text: #111b21;
-  --ok: #00a884;
-  --ok-soft: rgba(0, 168, 132, 0.14);
+  --ok: #25d366;
+  --ok-soft: rgba(37, 211, 102, 0.15);
   --warn: #d97706;
   --warn-soft: rgba(217, 119, 6, 0.14);
-  --err: #dc2626;
-  --err-soft: rgba(220, 38, 38, 0.14);
-  --shadow: 0 2px 10px rgba(11, 20, 26, 0.08);
+  --err: #ea0038;
+  --err-soft: rgba(234, 0, 56, 0.13);
+  --shadow: 0 2px 10px rgba(17, 27, 33, 0.08);
   --radius: 12px;
 }
 
@@ -34,27 +37,30 @@
   --rail-bg: #202c33;
   --list-bg: #111b21;
   --chat-bg: #0b141a;
+  --welcome-bg: #222e35;
   --surface: #202c33;
-  --surface-2: #111b21;
+  --surface-2: #2a3942;
   --surface-3: #2a3942;
-  --border: #2a3942;
-  --border-strong: #3b4a54;
+  --border: #222d34;
+  --border-strong: #374248;
   --text: #e9edef;
   --muted: #8696a0;
   --wa-green: #00a884;
+  --wa-bright: #25d366;
   --wa-green-dark: #008069;
-  --wa-green-soft: rgba(0, 168, 132, 0.16);
+  --wa-green-soft: rgba(0, 168, 132, 0.18);
+  --wa-read: #53bdeb;
   --bubble-out: #005c4b;
   --bubble-out-text: #e9edef;
   --bubble-in: #202c33;
   --bubble-in-text: #e9edef;
-  --ok: #00a884;
-  --ok-soft: rgba(0, 168, 132, 0.18);
+  --ok: #25d366;
+  --ok-soft: rgba(37, 211, 102, 0.18);
   --warn: #f59e0b;
   --warn-soft: rgba(245, 158, 11, 0.18);
-  --err: #ef4444;
-  --err-soft: rgba(239, 68, 68, 0.18);
-  --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  --err: #f15c6d;
+  --err-soft: rgba(241, 92, 109, 0.18);
+  --shadow: 0 4px 18px rgba(0, 0, 0, 0.42);
   --radius: 12px;
 }
 
@@ -421,6 +427,7 @@ html, body {
 /* Welcome Empty State (WhatsApp style) */
 .wa-welcome {
   flex: 1;
+  background: var(--welcome-bg);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -428,6 +435,41 @@ html, body {
   padding: 28px;
   text-align: center;
   gap: 24px;
+}
+
+/* Aesthetic Animated Brand Logo */
+.ls-logo-svg {
+  display: block;
+  filter: drop-shadow(0 3px 10px rgba(0, 168, 132, 0.28));
+  transition: transform 0.2s ease;
+}
+.ls-logo-svg:hover { transform: scale(1.05); }
+.ls-arrow-top {
+  animation: lsSlideRight 2.2s ease-in-out infinite;
+}
+.ls-arrow-bot {
+  animation: lsSlideLeft 2.2s ease-in-out infinite;
+}
+.ls-pulse-ring {
+  transform-origin: center;
+  animation: lsGlowRing 2.6s ease-in-out infinite;
+}
+@keyframes lsSlideRight {
+  0%, 100% { transform: translateX(0); opacity: 0.92; }
+  50% { transform: translateX(2.2px); opacity: 1; }
+}
+@keyframes lsSlideLeft {
+  0%, 100% { transform: translateX(0); opacity: 0.92; }
+  50% { transform: translateX(-2.2px); opacity: 1; }
+}
+@keyframes lsGlowRing {
+  0%, 100% { opacity: 0.35; transform: scale(1); }
+  50% { opacity: 0.75; transform: scale(1.03); }
+}
+
+.msg-ticks {
+  color: var(--wa-read);
+  font-weight: 700;
 }
 
 .welcome-card {
@@ -562,6 +604,8 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  background-image: radial-gradient(rgba(134, 150, 160, 0.14) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
 .msg-row {
