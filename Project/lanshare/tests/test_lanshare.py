@@ -1,12 +1,41 @@
 import socket
 from pathlib import Path
-from fastapi.testclient import TestClient
 
 from lanshare.engine import LanShareReceiver, read_history, send_path, send_path_multi
 from lanshare.protocol import discover_peers, sha256_file
 import lanshare.web_app as lanshare_web_app
 from lanshare.web_app import create_lanshare_ui_app
 from shared.netinfo import Adapter, _is_virtual, mode_broadcast_addresses, network_modes_status
+
+
+class _Resp:
+    def __init__(self, r):
+        self._r = r
+        self.status_code = r.status_code
+        self.headers = r.headers
+        self.data = r.get_data()
+
+    @property
+    def text(self):
+        return self.data.decode("utf-8", errors="replace")
+
+    def json(self):
+        return self._r.get_json()
+
+
+class _FlaskTestClient:
+    def __init__(self, flask_app):
+        self._c = flask_app.test_client()
+
+    def get(self, url, **kw):
+        return _Resp(self._c.get(url, **kw))
+
+    def post(self, url, **kw):
+        return _Resp(self._c.post(url, **kw))
+
+
+TestClient = _FlaskTestClient
+TestClient.__test__ = False
 
 
 def _free_port(kind: int) -> int:
@@ -310,3 +339,46 @@ def test_lanshare_multi_device_transfer_and_chat(tmp_path: Path):
         rx2.stop()
 
     assert c.post("/local/lanshare/netsetup", json={"action": "bogus"}).status_code == 400
+
+
+def test_flask_cloud_room_mobile_and_chunked_transfer():
+    app = create_lanshare_ui_app(cloud_mode=True)
+    c = TestClient(app)
+
+    st = c.get("/local/lanshare/status")
+    assert st.status_code == 200 and st.json()["cloud_mode"] is True
+
+    mf = c.get("/manifest.json")
+    assert mf.status_code == 200 and mf.json()["short_name"] == "LANShare"
+
+    j1 = c.post("/api/cloud/join", json={"display_name": "Desktop PC", "device_type": "desktop"}).json()
+    room = j1["room"]
+    cid1 = j1["client_id"]
+    j2 = c.post("/api/cloud/join", json={"room": room, "display_name": "iPhone", "device_type": "mobile"}).json()
+    cid2 = j2["client_id"]
+
+    cs = c.get(f"/api/cloud/status?room={room}&client_id={cid2}").json()
+    assert len(cs["peers"]) == 2
+
+    m = c.post("/api/cloud/chat/send", json={"room": room, "client_id": cid1, "sender_name": "Desktop PC", "text": "Hi Mobile!"}).json()
+    assert m["ok"] is True
+    mid = m["message"]["id"]
+    assert c.post("/api/cloud/chat/edit", json={"room": room, "id": mid, "text": "Edited Hi!"}).status_code == 200
+    assert c.get(f"/api/cloud/status?room={room}&client_id={cid2}").json()["messages"][-1]["text"] == "Edited Hi!"
+
+    payload = b"ABCD1234" * 500
+    mid_pt = len(payload) // 2
+    init = c.post("/api/cloud/upload/init", json={
+        "room": room, "client_id": cid1, "sender_name": "Desktop PC",
+        "filename": "photo.bin", "size_bytes": len(payload), "total_chunks": 2,
+    }).json()
+    fid = init["file_id"]
+    assert c.post(f"/api/cloud/upload/chunk/{fid}/1", data=payload[mid_pt:]).status_code == 200
+    assert c.post(f"/api/cloud/upload/chunk/{fid}/0", data=payload[:mid_pt]).status_code == 200
+    comp = c.post(f"/api/cloud/upload/complete/{fid}", json={}).json()
+    assert comp["ok"] is True and comp["message"]["download_url"] == f"/api/cloud/download/{fid}"
+
+    dl = c.get(f"/api/cloud/download/{fid}")
+    assert dl.status_code == 200 and dl.data == payload
+
+    assert c.post("/api/cloud/chat/delete", json={"room": room, "id": mid}).status_code == 200

@@ -1,4 +1,4 @@
-"""LANShare standalone Web UI app (127.0.0.1:8446) + TCP/UDP transfer engine."""
+"""LANShare Flask Web UI app (Desktop + Mobile LAN 0.0.0.0:8446 & Vercel Cloud Mode)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import ctypes
 import ctypes.wintypes
 import hashlib
+import io
 import json
 import os
 import socket
@@ -21,14 +22,13 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-import uvicorn
-from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from flask import Flask, Response, jsonify, make_response, request, send_from_directory
+from werkzeug.utils import secure_filename
 
+from lanshare.cloud_room import CLOUD_HUB
 from lanshare.engine import (
     LanShareReceiver, append_message, delete_message, edit_message,
     read_history, send_chat_control, send_chat_message, send_path_multi,
@@ -37,6 +37,10 @@ from lanshare.protocol import FT_PING, LANSHARE_TCP_PORT, LANSHARE_UDP_PORT, dis
 from shared.netinfo import network_modes_status, same_subnet, valid_ipv4
 from shared.web_launcher import open_app_window, web_dir
 from tools.netsetup import firewall_rules_present, is_admin, run_netsetup_action
+
+
+def is_cloud_env() -> bool:
+    return bool(os.environ.get("VERCEL") or os.environ.get("LANSHARE_CLOUD"))
 
 
 def ui_asset_hash(wdir: Path | None = None) -> str:
@@ -50,85 +54,13 @@ def ui_asset_hash(wdir: Path | None = None) -> str:
     return h.hexdigest()[:10]
 
 
-class SendBody(BaseModel):
-    target_ip: str = ""
-    target_ips: list[str] = []
-    targets: list[dict[str, Any]] = []
-    port: int = LANSHARE_TCP_PORT
-    path: str
-    compress: bool = False
-    mode: str = "lan"
+def _err(status: int, detail: str):
+    return jsonify({"detail": detail}), status
 
 
-class ChatSendBody(BaseModel):
-    target_ip: str = ""
-    target_ips: list[str] = []
-    targets: list[dict[str, Any]] = []
-    port: int = LANSHARE_TCP_PORT
-    text: str = ""
-    voice_b64: str = ""
-    voice_mime: str = "audio/webm"
-    voice_sec: float = 0.0
-    reply_to: dict[str, Any] | None = None
-    mode: str = "wifi"
-
-
-class ChatEditBody(BaseModel):
-    id: str
-    text: str
-    targets: list[dict[str, Any]] = []
-
-
-class ChatDeleteBody(BaseModel):
-    id: str
-    for_everyone: bool = False
-    targets: list[dict[str, Any]] = []
-
-
-class PeerStateBody(BaseModel):
-    ip: str
-    archived: bool | None = None
-    locked: bool | None = None
-    custom_name: str | None = None
-    hostname: str = ""
-    port: int = LANSHARE_TCP_PORT
-
-
-class LockPinBody(BaseModel):
-    pin: str = ""
-
-
-class ModeBody(BaseModel):
-    mode: str
-
-
-class RoleBody(BaseModel):
-    role: str
-
-
-class ProfileBody(BaseModel):
-    display_name: str
-
-
-class NetSetupBody(BaseModel):
-    action: str
-    role: str = "client"
-    adapter: str = ""
-    ip: str = ""
-    prefix: int = 24
-    peer: str = ""
-    dry_run: bool = False
-    force: bool = False
-
-
-class TestPeerBody(BaseModel):
-    target_ip: str
-    port: int = LANSHARE_TCP_PORT
-    mode: str = "lan"
-
-
-class PathBody(BaseModel):
-    path: str
+def _jbody() -> dict[str, Any]:
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
 
 
 def _run_elevated_netsetup(payload: dict[str, Any]) -> dict[str, Any]:
@@ -258,7 +190,7 @@ def _bring_hwnd_front(hwnd: int) -> None:
     SW_RESTORE = 9
     HWND_TOPMOST = -1
     HWND_NOTOPMOST = -2
-    SWP_FLAGS = 0x0043  # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+    SWP_FLAGS = 0x0043
     try:
         user32.ShowWindow(hwnd, SW_RESTORE)
         user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_FLAGS)
@@ -299,39 +231,52 @@ def create_lanshare_ui_app(
     auto_start_rx: bool | None = True,
     role: str = "both",
     enable_bg_discovery: bool | None = None,
-) -> FastAPI:
+    cloud_mode: bool | None = None,
+) -> Flask:
+    in_cloud = is_cloud_env() if cloud_mode is None else bool(cloud_mode)
     role = role if role in ("both", "server", "client") else "both"
-    if auto_start_rx is None:
-        auto_start_rx = role in ("both", "server")
-    if enable_bg_discovery is None:
-        enable_bg_discovery = bool(auto_start_rx)
-    base = base_dir or (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT)
-    save_dir = base / "LANShare_Received"
-    if base_dir is not None:
+    if in_cloud:
+        auto_start_rx = False
+        enable_bg_discovery = False
+    else:
+        if auto_start_rx is None:
+            auto_start_rx = role in ("both", "server")
+        if enable_bg_discovery is None:
+            enable_bg_discovery = bool(auto_start_rx)
+
+    if in_cloud:
+        base = Path(tempfile.gettempdir()) / "lanshare_cloud"
         data_dir = base
     else:
-        data_dir = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "LANShare"
-        data_dir.mkdir(parents=True, exist_ok=True)
+        base = base_dir or (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT)
+        if base_dir is not None:
+            data_dir = base
+        else:
+            data_dir = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "LANShare"
+            data_dir.mkdir(parents=True, exist_ok=True)
+
+    save_dir = base / "LANShare_Received"
     history_file = data_dir / "lanshare_history.json"
     msg_file = data_dir / "lanshare_messages.json"
     peers_file = data_dir / "lanshare_peers.json"
     profile_file = data_dir / "lanshare_profile.json"
     legacy_profile = base / "lanshare_profile.json"
 
-    default_name = socket.gethostname()
+    default_name = "Cloud Device" if in_cloud else socket.gethostname()
     saved_pin = ""
-    for pf in (profile_file, legacy_profile):
-        try:
-            if pf.exists():
-                pdata = json.loads(pf.read_text(encoding="utf-8"))
-                if isinstance(pdata, dict):
-                    if str(pdata.get("display_name", "")).strip():
-                        default_name = str(pdata["display_name"]).strip()[:40]
-                    if str(pdata.get("lock_pin", "")).strip():
-                        saved_pin = str(pdata["lock_pin"]).strip()[:12]
-                    break
-        except Exception:  # noqa: BLE001
-            pass
+    if not in_cloud:
+        for pf in (profile_file, legacy_profile):
+            try:
+                if pf.exists():
+                    pdata = json.loads(pf.read_text(encoding="utf-8"))
+                    if isinstance(pdata, dict):
+                        if str(pdata.get("display_name", "")).strip():
+                            default_name = str(pdata["display_name"]).strip()[:40]
+                        if str(pdata.get("lock_pin", "")).strip():
+                            saved_pin = str(pdata["lock_pin"]).strip()[:12]
+                        break
+            except Exception:  # noqa: BLE001
+                pass
     profile_state = {"display_name": default_name, "lock_pin": saved_pin}
 
     rx = LanShareReceiver(
@@ -340,7 +285,7 @@ def create_lanshare_ui_app(
         msg_file=msg_file,
         display_name_fn=lambda: profile_state["display_name"],
     )
-    if auto_start_rx:
+    if auto_start_rx and not in_cloud:
         try:
             rx.start()
         except OSError:
@@ -348,11 +293,9 @@ def create_lanshare_ui_app(
 
     role_state = {"role": role}
     fw_state = {"ok": True}
+    if not in_cloud:
+        threading.Thread(target=lambda: fw_state.update({"ok": firewall_rules_present()}), daemon=True).start()
 
-    def _refresh_fw_state() -> None:
-        fw_state["ok"] = firewall_rules_present()
-
-    threading.Thread(target=_refresh_fw_state, daemon=True).start()
     tx_state: dict[str, Any] = {
         "active": False,
         "stage": "idle",
@@ -365,15 +308,24 @@ def create_lanshare_ui_app(
         "files_done": 0,
         "total_files": 0,
         "file": "",
-        "mode": "lan",
+        "mode": "cloud" if in_cloud else "lan",
         "synced": False,
         "done_msg": "",
         "ok": True,
         "peers": [],
     }
-    init_net = network_modes_status()
-    init_rec = init_net.get("recommended_mode", "none")
-    init_mode = init_rec if init_rec in ("lan", "wifi") else "wifi"
+
+    if in_cloud:
+        init_net = {
+            "lan": {"available": False, "ip": "", "prefix": 24, "issue": "Cloud mode"},
+            "wifi": {"available": False, "ip": "", "prefix": 24, "issue": "Cloud mode"},
+            "recommended_mode": "cloud",
+        }
+        init_mode = "cloud"
+    else:
+        init_net = network_modes_status()
+        init_rec = init_net.get("recommended_mode", "none")
+        init_mode = init_rec if init_rec in ("lan", "wifi") else "wifi"
 
     net_cache: dict[str, Any] = {
         "net": init_net,
@@ -390,6 +342,8 @@ def create_lanshare_ui_app(
     }
 
     def _compute_alert(mode: str, net: dict[str, Any]) -> dict[str, str]:
+        if in_cloud or mode == "cloud":
+            return {"level": "ok", "title": "Cloud Room Ready", "message": "", "action_mode": ""}
         if not net_cache["ready"]:
             return {"level": "info", "title": "Checking Network", "message": "", "action_mode": ""}
         lan = net["lan"]
@@ -398,37 +352,16 @@ def create_lanshare_ui_app(
             if lan["available"]:
                 return {"level": "ok", "title": "Direct LAN Ready", "message": "", "action_mode": ""}
             if wifi["available"]:
-                return {
-                    "level": "warn",
-                    "title": "LAN Cable Not Connected",
-                    "message": lan["issue"],
-                    "action_mode": "wifi",
-                }
-            return {
-                "level": "err",
-                "title": "No Network / IP Connected",
-                "message": f"{lan['issue']} {wifi['issue']}",
-                "action_mode": "",
-            }
-        # mode == "wifi"
+                return {"level": "warn", "title": "LAN Cable Not Connected", "message": lan["issue"], "action_mode": "wifi"}
+            return {"level": "err", "title": "No Network / IP Connected", "message": f"{lan['issue']} {wifi['issue']}", "action_mode": ""}
         if wifi["available"]:
             return {"level": "ok", "title": "Same Wi-Fi Ready", "message": "", "action_mode": ""}
         if lan["available"]:
-            return {
-                "level": "warn",
-                "title": "Wi-Fi Not Connected",
-                "message": wifi["issue"],
-                "action_mode": "lan",
-            }
-        return {
-            "level": "err",
-            "title": "No Network / IP Connected",
-            "message": f"{wifi['issue']} {lan['issue']}",
-            "action_mode": "",
-        }
+            return {"level": "warn", "title": "Wi-Fi Not Connected", "message": wifi["issue"], "action_mode": "lan"}
+        return {"level": "err", "title": "No Network / IP Connected", "message": f"{wifi['issue']} {lan['issue']}", "action_mode": ""}
 
     def _refresh_net(force: bool = False) -> None:
-        if net_cache["refreshing"] and not force:
+        if in_cloud or (net_cache["refreshing"] and not force):
             return
         net_cache["refreshing"] = True
         try:
@@ -442,11 +375,7 @@ def create_lanshare_ui_app(
             net_cache["ready"] = True
             cur_mode = net_cache["selected_mode"]
             other_mode = "wifi" if cur_mode == "lan" else "lan"
-            if (
-                not net_cache["user_picked"]
-                and not net[cur_mode]["available"]
-                and net[other_mode]["available"]
-            ):
+            if not net_cache["user_picked"] and not net[cur_mode]["available"] and net[other_mode]["available"]:
                 net_cache["selected_mode"] = other_mode
         except Exception:
             pass
@@ -456,7 +385,7 @@ def create_lanshare_ui_app(
     peers_lock = threading.Lock()
 
     def _load_saved_peers() -> dict[str, dict[str, Any]]:
-        if not peers_file.exists():
+        if in_cloud or not peers_file.exists():
             return {}
         try:
             raw = json.loads(peers_file.read_text(encoding="utf-8"))
@@ -469,6 +398,8 @@ def create_lanshare_ui_app(
     saved_peers: dict[str, dict[str, Any]] = _load_saved_peers()
 
     def _persist_peers() -> None:
+        if in_cloud:
+            return
         try:
             peers_file.parent.mkdir(parents=True, exist_ok=True)
             peers_file.write_text(json.dumps(saved_peers, indent=2), encoding="utf-8")
@@ -485,7 +416,6 @@ def create_lanshare_ui_app(
                 cur = saved_peers.get(ip, {})
                 live_host = str(p.get("hostname") or "").strip()
                 prev_remote = str(cur.get("remote_name") or cur.get("hostname") or "").strip()
-                # Never overwrite a real remote name with a raw IP
                 remote_name = live_host if (live_host and live_host != ip) else (prev_remote or ip)
                 custom_name = str(cur.get("custom_name") or "").strip()
                 saved_peers[ip] = {
@@ -535,7 +465,7 @@ def create_lanshare_ui_app(
         return out
 
     def _refresh_peers(mode_norm: str = "all") -> list[dict[str, Any]]:
-        if peer_cache["scanning"]:
+        if in_cloud or peer_cache["scanning"]:
             return list(peer_cache["peers"])
         peer_cache["scanning"] = True
         try:
@@ -558,19 +488,19 @@ def create_lanshare_ui_app(
                 pass
             time.sleep(5.0)
 
-    threading.Thread(target=_refresh_net, daemon=True).start()
-    if enable_bg_discovery:
-        threading.Thread(target=_bg_peer_loop, daemon=True).start()
+    if not in_cloud:
+        threading.Thread(target=_refresh_net, daemon=True).start()
+        if enable_bg_discovery:
+            threading.Thread(target=_bg_peer_loop, daemon=True).start()
 
-    app = FastAPI(title="LANShare UI")
     wdir = web_dir()
     ui_version = ui_asset_hash(wdir)
-    app.mount("/static", StaticFiles(directory=str(wdir)), name="static")
-    app.state.rx = rx
+    app = Flask("lanshare", static_folder=str(wdir), static_url_path="/static")
+    app.config["MAX_CONTENT_LENGTH"] = 128 * 1024 * 1024
+    app.rx = rx  # type: ignore[attr-defined]
 
-    @app.middleware("http")
-    async def _no_cache_headers(request: Request, call_next):
-        resp = await call_next(request)
+    @app.after_request
+    def _no_cache_headers(resp: Response) -> Response:
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         resp.headers["Pragma"] = "no-cache"
         resp.headers["Expires"] = "0"
@@ -578,9 +508,11 @@ def create_lanshare_ui_app(
 
     def _make_favicon_png() -> bytes:
         w, h = 16, 16
-        raw = (b"\x00" + (b"\x02\x84\xc7\xff" * w)) * h
+        raw = (b"\x00" + (b"\x25\xd3\x66\xff" * w)) * h
+
         def _chunk(tag: bytes, data: bytes) -> bytes:
             return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
         ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
         return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b"")
 
@@ -591,18 +523,189 @@ def create_lanshare_ui_app(
         html = (wdir / "lanshare.html").read_text(encoding="utf-8")
         html = html.replace("/static/lanshare.css", f"/static/lanshare.css?v={ui_version}")
         html = html.replace("/favicon.ico", f"/favicon.ico?v={ui_version}")
-        return HTMLResponse(content=html)
+        resp = make_response(html)
+        resp.mimetype = "text/html"
+        return resp
 
     @app.get("/favicon.ico")
     def favicon():
-        return Response(content=favicon_png, media_type="image/png")
+        return Response(favicon_png, mimetype="image/png")
+
+    @app.get("/manifest.json")
+    def manifest():
+        return jsonify({
+            "name": "LANShare",
+            "short_name": "LANShare",
+            "start_url": "/",
+            "display": "standalone",
+            "background_color": "#0b141a",
+            "theme_color": "#25d366",
+            "icons": [{"src": "/favicon.ico", "sizes": "16x16", "type": "image/png"}],
+        })
 
     @app.get("/.well-known/appspecific/com.chrome.devtools.json")
     def devtools_well_known():
-        return {}
+        return jsonify({})
+
+    # ------------------------------------------------------------------
+    # High-Speed In-Memory Cloud Room Endpoints (Vercel + Mobile Web)
+    # ------------------------------------------------------------------
+
+    @app.post("/api/cloud/join")
+    def cloud_join():
+        body = _jbody()
+        res = CLOUD_HUB.join_room(
+            room_code=str(body.get("room") or ""),
+            client_id=str(body.get("client_id") or ""),
+            display_name=str(body.get("display_name") or "Device"),
+            device_type=str(body.get("device_type") or "desktop"),
+        )
+        return jsonify(res)
+
+    @app.get("/api/cloud/status")
+    def cloud_status():
+        room = request.args.get("room", "").strip().upper()
+        cid = request.args.get("client_id", "").strip()
+        dname = request.args.get("display_name", "").strip()
+        dtype = request.args.get("device_type", "").strip()
+        if not room:
+            return _err(400, "Room code is required.")
+        if cid:
+            CLOUD_HUB.heartbeat(room, cid, dname, dtype)
+        state = CLOUD_HUB.get_room_state(room, cid)
+        state["cloud_mode"] = True
+        state["ui_version"] = ui_version
+        return jsonify(state)
+
+    @app.post("/api/cloud/chat/send")
+    def cloud_chat_send():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        sname = str(body.get("sender_name") or "Device").strip()
+        text = str(body.get("text") or "").strip()
+        voice = str(body.get("voice_b64") or "").strip()
+        if not room:
+            return _err(400, "Room code is required.")
+        if not text and not voice:
+            return _err(400, "Message text or voice note cannot be empty.")
+        if len(voice) > 4_000_000:
+            return _err(400, "Voice note is too large (max ~3 MB).")
+        entry = CLOUD_HUB.add_message(
+            room_code=room,
+            sender_id=cid,
+            sender_name=sname,
+            text=text,
+            voice_b64=voice,
+            voice_mime=str(body.get("voice_mime") or "audio/webm"),
+            voice_sec=float(body.get("voice_sec") or 0.0),
+            reply_to=body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None,
+        )
+        return jsonify({"ok": True, "message": entry})
+
+    @app.post("/api/cloud/chat/edit")
+    def cloud_chat_edit():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        mid = str(body.get("id") or "").strip()
+        text = str(body.get("text") or "").strip()
+        if not text:
+            return _err(400, "Edited message cannot be empty.")
+        if not CLOUD_HUB.edit_message(room, mid, text):
+            return _err(404, "Message not found.")
+        return jsonify({"ok": True})
+
+    @app.post("/api/cloud/chat/delete")
+    def cloud_chat_delete():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        mid = str(body.get("id") or "").strip()
+        if not CLOUD_HUB.delete_message(room, mid):
+            return _err(404, "Message not found.")
+        return jsonify({"ok": True})
+
+    @app.post("/api/cloud/chat/clear")
+    def cloud_chat_clear():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        if room:
+            CLOUD_HUB.clear_messages(room)
+        return jsonify({"ok": True})
+
+    @app.post("/api/cloud/upload/init")
+    def cloud_upload_init():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        if not room:
+            return _err(400, "Room code is required.")
+        try:
+            res = CLOUD_HUB.init_file(
+                room_code=room,
+                filename=str(body.get("filename") or "file.bin"),
+                size_bytes=int(body.get("size_bytes") or 0),
+                total_chunks=int(body.get("total_chunks") or 1),
+                sender_id=str(body.get("client_id") or ""),
+                sender_name=str(body.get("sender_name") or "Device"),
+                mime=str(body.get("mime") or "application/octet-stream"),
+            )
+            return jsonify(res)
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/upload/chunk/<file_id>/<int:chunk_idx>")
+    def cloud_upload_chunk(file_id: str, chunk_idx: int):
+        data = request.get_data(cache=False)
+        try:
+            res = CLOUD_HUB.put_chunk(file_id, chunk_idx, data)
+            return jsonify(res)
+        except KeyError as exc:
+            return _err(404, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/upload/complete/<file_id>")
+    def cloud_upload_complete(file_id: str):
+        body = _jbody()
+        reply_to = body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None
+        try:
+            res = CLOUD_HUB.finalize_file(file_id, reply_to=reply_to)
+            return jsonify(res)
+        except KeyError as exc:
+            return _err(404, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.get("/api/cloud/download/<file_id>")
+    def cloud_download(file_id: str):
+        f = CLOUD_HUB.get_file(file_id)
+        if not f:
+            return _err(404, "File expired or not found.")
+
+        def _stream():
+            for idx in range(f["total_chunks"]):
+                chunk = f["chunks"].get(idx, b"")
+                if chunk:
+                    yield chunk
+
+        fname = f["filename"].replace('"', "")
+        return Response(
+            _stream(),
+            mimetype=f.get("mime") or "application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="{fname}"',
+                "Content-Length": str(f["stored_bytes"]),
+            },
+        )
+
+    # ------------------------------------------------------------------
+    # Local LAN / Desktop + Mobile Wi-Fi Endpoints
+    # ------------------------------------------------------------------
 
     @app.get("/local/lanshare/discover")
-    def discover(mode: str = "all"):
+    def discover():
+        mode = request.args.get("mode", "all")
+        if in_cloud:
+            return jsonify({"mode": "cloud", "peers": [], "network": init_net, "warning": ""})
         mode_norm = mode if mode in ("lan", "wifi", "all") else "all"
         _refresh_net(force=False)
         net = net_cache["net"]
@@ -613,59 +716,57 @@ def create_lanshare_ui_app(
         warning = ""
         if mode_norm in ("lan", "wifi") and not net[mode_norm]["available"]:
             warning = net[mode_norm]["issue"]
-        return {"mode": mode_norm, "peers": _merged_peers_list(), "network": net, "warning": warning}
+        return jsonify({"mode": mode_norm, "peers": _merged_peers_list(), "network": net, "warning": warning})
 
     @app.post("/local/lanshare/mode")
-    def set_mode(body: ModeBody):
-        if body.mode not in ("lan", "wifi"):
-            raise HTTPException(status_code=400, detail="Mode must be 'lan' or 'wifi'")
-        net_cache["selected_mode"] = body.mode
+    def set_mode():
+        body = _jbody()
+        mode = str(body.get("mode") or "")
+        if mode not in ("lan", "wifi"):
+            return _err(400, "Mode must be 'lan' or 'wifi'")
+        net_cache["selected_mode"] = mode
         net_cache["user_picked"] = True
         _refresh_net(force=False)
         net = net_cache["net"]
-        return {
-            "selected_mode": body.mode,
-            "network": net,
-            "network_alert": _compute_alert(body.mode, net),
-        }
-
-    @app.post("/local/lanshare/network/refresh")
-    def refresh_network():
-        if body.action in ("firewall", "wizard") and not body.dry_run:
-            fw_state["ok"] = firewall_rules_present()
-        _refresh_net(force=True)
-        mode = net_cache["selected_mode"]
-        net = net_cache["net"]
-        return {
+        return jsonify({
             "selected_mode": mode,
             "network": net,
             "network_alert": _compute_alert(mode, net),
-        }
+        })
+
+    @app.post("/local/lanshare/network/refresh")
+    def refresh_network():
+        _refresh_net(force=True)
+        mode = net_cache["selected_mode"]
+        net = net_cache["net"]
+        return jsonify({
+            "selected_mode": mode,
+            "network": net,
+            "network_alert": _compute_alert(mode, net),
+        })
 
     @app.post("/local/lanshare/test-peer")
-    def test_peer(body: TestPeerBody):
-        ip = body.target_ip.strip()
-        mode = body.mode if body.mode in ("lan", "wifi") else "lan"
+    def test_peer():
+        body = _jbody()
+        ip = str(body.get("target_ip") or "").strip()
+        port = int(body.get("port") or LANSHARE_TCP_PORT)
+        mode = str(body.get("mode") or "lan")
+        mode = mode if mode in ("lan", "wifi") else "lan"
         if not ip or not valid_ipv4(ip):
-            return {
+            return jsonify({
                 "ok": False,
                 "level": "err",
                 "message": "Receiver IP is missing or invalid. Enter a valid IPv4 address (e.g. 192.168.50.1).",
                 "latency_ms": None,
-            }
+            })
         _refresh_net(force=False)
         net = net_cache["net"]
         m_info = net[mode]
         if not ip.startswith("127.") and not m_info["available"]:
-            return {
-                "ok": False,
-                "level": "warn",
-                "message": m_info["issue"],
-                "latency_ms": None,
-            }
+            return jsonify({"ok": False, "level": "warn", "message": m_info["issue"], "latency_ms": None})
         t0 = time.perf_counter()
         try:
-            with socket.create_connection((ip, body.port), timeout=2.0) as s:
+            with socket.create_connection((ip, port), timeout=2.0) as s:
                 s.settimeout(2.0)
                 try:
                     send_frame(s, FT_PING, b"")
@@ -673,29 +774,29 @@ def create_lanshare_ui_app(
                 except OSError:
                     pass
                 ms = round((time.perf_counter() - t0) * 1000.0, 1)
-            return {
+            return jsonify({
                 "ok": True,
                 "level": "ok",
-                "message": f"Connected to {ip}:{body.port} in {ms} ms via {'Direct LAN' if mode == 'lan' else 'Same Wi-Fi'}. Ready to transfer!",
+                "message": f"Connected to {ip}:{port} in {ms} ms via {'Direct LAN' if mode == 'lan' else 'Same Wi-Fi'}. Ready to transfer!",
                 "latency_ms": ms,
-            }
+            })
         except ConnectionRefusedError:
-            return {
+            return jsonify({
                 "ok": False,
                 "level": "warn",
-                "message": f"{ip} is reachable, but Receiver Mode is not started on port {body.port}. Click 'Start Receiver' on the target PC.",
+                "message": f"{ip} is reachable, but Receiver Mode is not started on port {port}. Click 'Start Receiver' on the target PC.",
                 "latency_ms": None,
-            }
+            })
         except OSError as exc:
             extra = ""
             if not ip.startswith("127.") and m_info["ip"] and not same_subnet(m_info["ip"], ip, m_info["prefix"]):
                 extra = f" Your {mode.upper()} IP ({m_info['ip']}/{m_info['prefix']}) is on a different subnet from {ip}."
-            return {
+            return jsonify({
                 "ok": False,
                 "level": "err",
-                "message": f"Cannot reach {ip}:{body.port} ({exc}).{extra}",
+                "message": f"Cannot reach {ip}:{port} ({exc}).{extra}",
                 "latency_ms": None,
-            }
+            })
 
     def _path_meta(p_str: str) -> dict[str, Any]:
         if not p_str:
@@ -724,47 +825,47 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/pick-file")
     def pick_file():
-        return _path_meta(_pick_dialog(folder=False))
+        return jsonify(_path_meta(_pick_dialog(folder=False)))
 
     @app.post("/local/lanshare/pick-folder")
     def pick_folder():
-        return _path_meta(_pick_dialog(folder=True))
+        return jsonify(_path_meta(_pick_dialog(folder=True)))
 
     @app.post("/local/lanshare/save-dir")
-    def set_save_dir(body: PathBody):
-        p = Path(body.path)
+    def set_save_dir():
+        body = _jbody()
+        p = Path(str(body.get("path") or ""))
         p.mkdir(parents=True, exist_ok=True)
         rx.save_dir = p
-        return {"save_dir": str(p)}
+        return jsonify({"save_dir": str(p)})
 
     @app.post("/local/lanshare/open-save")
     def open_save():
         try:
             opened = _open_folder_windows(rx.save_dir)
-            return {"ok": True, "path": opened}
+            return jsonify({"ok": True, "path": opened})
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=500, detail=f"Could not open save folder: {exc}") from exc
+            return _err(500, f"Could not open save folder: {exc}")
 
     @app.post("/local/lanshare/receiver/toggle")
     def toggle_rx():
+        if in_cloud:
+            return jsonify({"running": False})
         if rx.running:
             rx.stop()
         else:
             try:
                 rx.start()
             except OSError as exc:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Could not start Receiver on TCP:{rx.tcp_port} / UDP:{rx.udp_port} ({exc})",
-                ) from exc
-        return {"running": rx.running}
+                return _err(409, f"Could not start Receiver on TCP:{rx.tcp_port} / UDP:{rx.udp_port} ({exc})")
+        return jsonify({"running": rx.running})
 
     def _parse_targets(
         target_ip: str = "",
         target_ips: list[str] | None = None,
         targets: list[dict[str, Any]] | None = None,
         default_port: int = LANSHARE_TCP_PORT,
-    ) -> list[tuple[str, int]]:
+    ) -> tuple[list[tuple[str, int]], tuple[Any, int] | None]:
         raw: list[tuple[str, int]] = []
         for item in targets or []:
             ip = str(item.get("ip", "")).strip()
@@ -778,34 +879,83 @@ def create_lanshare_ui_app(
         if target_ip.strip():
             raw.append((target_ip.strip(), int(default_port)))
         if not raw:
-            raise HTTPException(status_code=400, detail="Receiver IP is missing. Scan for peers or enter a valid IPv4 address.")
+            return [], _err(400, "Receiver IP is missing. Scan for peers or enter a valid IPv4 address.")
         out: list[tuple[str, int]] = []
         seen: set[tuple[str, int]] = set()
         for ip, pt in raw:
             if not valid_ipv4(ip):
-                raise HTTPException(status_code=400, detail=f"Invalid Receiver IPv4 address: {ip!r}")
+                return [], _err(400, f"Invalid Receiver IPv4 address: {ip!r}")
             if (ip, pt) not in seen:
                 seen.add((ip, pt))
                 out.append((ip, pt))
-        return out
+        return out, None
+
+    @app.post("/local/lanshare/upload")
+    def upload_from_browser():
+        """Accept browser/mobile file uploads on local Wi-Fi and save to rx.save_dir or relay to LAN targets."""
+        if "file" not in request.files:
+            return _err(400, "No file uploaded.")
+        up = request.files["file"]
+        fname = secure_filename(up.filename or "upload.bin") or "upload.bin"
+        rx.save_dir.mkdir(parents=True, exist_ok=True)
+        dest = rx.save_dir / fname
+        up.save(str(dest))
+        size_b = dest.stat().st_size if dest.exists() else 0
+        append_message(msg_file, {
+            "id": uuid.uuid4().hex[:12],
+            "kind": "file",
+            "direction": "in",
+            "peer": request.remote_addr or "Mobile",
+            "sender_name": request.form.get("sender_name") or request.remote_addr or "Mobile",
+            "text": f"Received {fname}",
+            "file_name": fname,
+            "file_count": 1,
+            "total_bytes": size_b,
+            "download_url": f"/local/lanshare/download/{fname}",
+            "ts": time.strftime("%H:%M:%S"),
+            "mode": "wifi",
+            "ok": True,
+        })
+        return jsonify({"ok": True, "filename": fname, "size_bytes": size_b, "path": str(dest)})
+
+    @app.get("/local/lanshare/download/<path:filename>")
+    def download_local_file(filename: str):
+        safe = secure_filename(Path(filename).name)
+        if not safe:
+            return _err(400, "Invalid filename.")
+        target = rx.save_dir / safe
+        if not target.exists() or not target.is_file():
+            return _err(404, "File not found.")
+        return send_from_directory(str(rx.save_dir), safe, as_attachment=True)
 
     @app.post("/local/lanshare/send")
-    def start_send(body: SendBody):
-        resolved_targets = _parse_targets(body.target_ip, body.target_ips, body.targets, body.port)
-        mode = body.mode if body.mode in ("lan", "wifi") else net_cache["selected_mode"]
+    def start_send():
+        body = _jbody()
+        resolved_targets, err_resp = _parse_targets(
+            str(body.get("target_ip") or ""),
+            body.get("target_ips") or [],
+            body.get("targets") or [],
+            int(body.get("port") or LANSHARE_TCP_PORT),
+        )
+        if err_resp:
+            return err_resp
+        mode = str(body.get("mode") or "")
+        mode = mode if mode in ("lan", "wifi") else net_cache["selected_mode"]
 
-        src = Path(body.path.strip())
-        if not body.path.strip() or not src.exists():
-            raise HTTPException(status_code=400, detail=f"File or folder not found: {body.path}")
+        raw_path = str(body.get("path") or "").strip()
+        src = Path(raw_path)
+        if not raw_path or not src.exists():
+            return _err(400, f"File or folder not found: {raw_path}")
 
         _refresh_net(force=False)
         net = net_cache["net"]
         if any(not ip.startswith("127.") for ip, _ in resolved_targets) and not net[mode]["available"]:
-            raise HTTPException(status_code=400, detail=net[mode]["issue"])
+            return _err(400, net[mode]["issue"])
 
         if tx_state["active"]:
-            raise HTTPException(status_code=409, detail="Transfer already in progress")
+            return _err(409, "Transfer already in progress")
 
+        compress = bool(body.get("compress", False))
         tx_state.update({
             "active": True,
             "stage": "connecting",
@@ -855,7 +1005,7 @@ def create_lanshare_ui_app(
                     resolved_targets,
                     src,
                     history_file,
-                    compress=body.compress,
+                    compress=compress,
                     mode=mode,
                     progress_detail_cb=_detail,
                     sender_name=profile_state["display_name"],
@@ -899,30 +1049,34 @@ def create_lanshare_ui_app(
                     "ok": True,
                 })
             except Exception as exc:  # noqa: BLE001
-                tx_state.update({
-                    "active": False,
-                    "stage": "error",
-                    "ok": False,
-                    "done_msg": f"ERROR: {exc}",
-                })
+                tx_state.update({"active": False, "stage": "error", "ok": False, "done_msg": f"ERROR: {exc}"})
 
         threading.Thread(target=_worker, daemon=True).start()
-        return {"started": True, "mode": mode, "target_count": len(resolved_targets)}
+        return jsonify({"started": True, "mode": mode, "target_count": len(resolved_targets)})
 
     @app.post("/local/lanshare/chat/send")
-    def chat_send(body: ChatSendBody):
-        clean_text = body.text.strip()
-        clean_voice = body.voice_b64.strip()
+    def chat_send():
+        body = _jbody()
+        clean_text = str(body.get("text") or "").strip()
+        clean_voice = str(body.get("voice_b64") or "").strip()
         if not clean_text and not clean_voice:
-            raise HTTPException(status_code=400, detail="Message text or voice note cannot be empty.")
+            return _err(400, "Message text or voice note cannot be empty.")
         if len(clean_voice) > 4_000_000:
-            raise HTTPException(status_code=400, detail="Voice note is too large (max ~3 MB).")
-        resolved_targets = _parse_targets(body.target_ip, body.target_ips, body.targets, body.port)
-        mode = body.mode if body.mode in ("lan", "wifi") else net_cache["selected_mode"]
+            return _err(400, "Voice note is too large (max ~3 MB).")
+        resolved_targets, err_resp = _parse_targets(
+            str(body.get("target_ip") or ""),
+            body.get("target_ips") or [],
+            body.get("targets") or [],
+            int(body.get("port") or LANSHARE_TCP_PORT),
+        )
+        if err_resp:
+            return err_resp
+        mode = str(body.get("mode") or "")
+        mode = mode if mode in ("lan", "wifi") else net_cache["selected_mode"]
         _refresh_net(force=False)
         net = net_cache["net"]
         if any(not ip.startswith("127.") for ip, _ in resolved_targets) and not net[mode]["available"]:
-            raise HTTPException(status_code=400, detail=net[mode]["issue"])
+            return _err(400, net[mode]["issue"])
         entry = send_chat_message(
             resolved_targets,
             clean_text,
@@ -930,174 +1084,193 @@ def create_lanshare_ui_app(
             mode=mode,
             sender_name=profile_state["display_name"],
             voice_b64=clean_voice,
-            voice_mime=body.voice_mime or "audio/webm",
-            voice_sec=float(body.voice_sec or 0.0),
-            reply_to=body.reply_to,
+            voice_mime=str(body.get("voice_mime") or "audio/webm"),
+            voice_sec=float(body.get("voice_sec") or 0.0),
+            reply_to=body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None,
         )
-        return {
+        return jsonify({
             "ok": entry["ok"],
             "message": entry,
             "delivered": entry.get("delivered", []),
             "failed": entry.get("failed", []),
-        }
+        })
 
     @app.post("/local/lanshare/chat/clear")
     def chat_clear():
         rx.clear_messages()
-        return {"ok": True}
+        return jsonify({"ok": True})
 
     @app.post("/local/lanshare/chat/edit")
-    def chat_edit(body: ChatEditBody):
-        if not body.text.strip():
-            raise HTTPException(status_code=400, detail="Edited message cannot be empty.")
-        ok = edit_message(msg_file, body.id, body.text)
-        if not ok:
-            raise HTTPException(status_code=404, detail="Message not found.")
-        if body.targets:
+    def chat_edit():
+        body = _jbody()
+        mid = str(body.get("id") or "")
+        text = str(body.get("text") or "")
+        targets = body.get("targets") or []
+        if not text.strip():
+            return _err(400, "Edited message cannot be empty.")
+        if not edit_message(msg_file, mid, text):
+            return _err(404, "Message not found.")
+        if targets:
             tlist = [(str(t.get("ip", "")).strip(), int(t.get("port") or LANSHARE_TCP_PORT))
-                     for t in body.targets if str(t.get("ip", "")).strip()]
+                     for t in targets if str(t.get("ip", "")).strip()]
             if tlist:
-                send_chat_control(tlist, "edit", body.id, body.text.strip())
-        return {"ok": True}
+                send_chat_control(tlist, "edit", mid, text.strip())
+        return jsonify({"ok": True})
 
     @app.post("/local/lanshare/chat/delete")
-    def chat_delete(body: ChatDeleteBody):
-        ok = delete_message(msg_file, body.id)
-        if not ok:
-            raise HTTPException(status_code=404, detail="Message not found.")
-        if body.for_everyone and body.targets:
+    def chat_delete():
+        body = _jbody()
+        mid = str(body.get("id") or "")
+        for_everyone = bool(body.get("for_everyone", False))
+        targets = body.get("targets") or []
+        if not delete_message(msg_file, mid):
+            return _err(404, "Message not found.")
+        if for_everyone and targets:
             tlist = [(str(t.get("ip", "")).strip(), int(t.get("port") or LANSHARE_TCP_PORT))
-                     for t in body.targets if str(t.get("ip", "")).strip()]
+                     for t in targets if str(t.get("ip", "")).strip()]
             if tlist:
-                send_chat_control(tlist, "delete", body.id)
-        return {"ok": True}
+                send_chat_control(tlist, "delete", mid)
+        return jsonify({"ok": True})
 
     @app.post("/local/lanshare/role")
-    def set_role(body: RoleBody):
-        if body.role not in ("both", "server", "client"):
-            raise HTTPException(status_code=400, detail="Role must be 'both', 'server', or 'client'")
-        role_state["role"] = body.role
-        if body.role in ("both", "server") and not rx.running:
+    def set_role():
+        body = _jbody()
+        r = str(body.get("role") or "")
+        if r not in ("both", "server", "client"):
+            return _err(400, "Role must be 'both', 'server', or 'client'")
+        role_state["role"] = r
+        if r in ("both", "server") and not rx.running and not in_cloud:
             try:
                 rx.start()
             except OSError:
                 pass
-        return {"role": role_state["role"], "receiver_running": rx.running}
+        return jsonify({"role": role_state["role"], "receiver_running": rx.running})
 
     @app.post("/local/lanshare/profile")
-    def set_profile(body: ProfileBody):
-        clean = body.display_name.strip()[:40]
+    def set_profile():
+        body = _jbody()
+        clean = str(body.get("display_name") or "").strip()[:40]
         if not clean:
-            raise HTTPException(status_code=400, detail="Display name cannot be empty.")
+            return _err(400, "Display name cannot be empty.")
         profile_state["display_name"] = clean
-        try:
-            profile_file.parent.mkdir(parents=True, exist_ok=True)
-            profile_file.write_text(
-                json.dumps({"display_name": clean, "lock_pin": profile_state.get("lock_pin", "")}),
-                encoding="utf-8",
-            )
-        except OSError:
-            pass
-        return {"ok": True, "display_name": clean}
+        if not in_cloud:
+            try:
+                profile_file.parent.mkdir(parents=True, exist_ok=True)
+                profile_file.write_text(
+                    json.dumps({"display_name": clean, "lock_pin": profile_state.get("lock_pin", "")}),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+        return jsonify({"ok": True, "display_name": clean})
 
     @app.post("/local/lanshare/peer/state")
-    def set_peer_state(body: PeerStateBody):
-        ip = body.ip.strip()
+    def set_peer_state():
+        body = _jbody()
+        ip = str(body.get("ip") or "").strip()
         if not ip:
-            raise HTTPException(status_code=400, detail="Peer IP is required.")
+            return _err(400, "Peer IP is required.")
         with peers_lock:
             cur = saved_peers.get(ip, {
                 "ip": ip,
-                "port": int(body.port or LANSHARE_TCP_PORT),
-                "hostname": body.hostname or ip,
+                "port": int(body.get("port") or LANSHARE_TCP_PORT),
+                "hostname": str(body.get("hostname") or ip),
                 "transport": net_cache.get("selected_mode", "wifi"),
                 "last_seen": time.strftime("%H:%M"),
                 "archived": False,
                 "locked": False,
             })
-            if body.archived is not None:
-                cur["archived"] = bool(body.archived)
-            if body.locked is not None:
-                cur["locked"] = bool(body.locked)
-            if body.custom_name is not None:
-                cur["custom_name"] = body.custom_name.strip()[:40]
-            if body.hostname and not cur.get("remote_name"):
-                cur["remote_name"] = body.hostname
+            if body.get("archived") is not None:
+                cur["archived"] = bool(body.get("archived"))
+            if body.get("locked") is not None:
+                cur["locked"] = bool(body.get("locked"))
+            if body.get("custom_name") is not None:
+                cur["custom_name"] = str(body.get("custom_name")).strip()[:40]
+            if body.get("hostname") and not cur.get("remote_name"):
+                cur["remote_name"] = str(body.get("hostname"))
             cur["hostname"] = cur.get("custom_name") or cur.get("remote_name") or ip
             saved_peers[ip] = cur
             _persist_peers()
-        return {"ok": True, "peer": cur}
+        return jsonify({"ok": True, "peer": cur})
 
     @app.post("/local/lanshare/lock-pin")
-    def set_lock_pin(body: LockPinBody):
-        pin = body.pin.strip()[:12]
+    def set_lock_pin():
+        body = _jbody()
+        pin = str(body.get("pin") or "").strip()[:12]
         if not pin:
-            raise HTTPException(status_code=400, detail="PIN cannot be empty.")
+            return _err(400, "PIN cannot be empty.")
         profile_state["lock_pin"] = pin
-        try:
-            profile_file.parent.mkdir(parents=True, exist_ok=True)
-            profile_file.write_text(
-                json.dumps({"display_name": profile_state["display_name"], "lock_pin": pin}),
-                encoding="utf-8",
-            )
-        except OSError:
-            pass
-        return {"ok": True, "has_lock_pin": True}
+        if not in_cloud:
+            try:
+                profile_file.parent.mkdir(parents=True, exist_ok=True)
+                profile_file.write_text(
+                    json.dumps({"display_name": profile_state["display_name"], "lock_pin": pin}),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+        return jsonify({"ok": True, "has_lock_pin": True})
 
     @app.post("/local/lanshare/unlock")
-    def verify_lock_pin(body: LockPinBody):
+    def verify_lock_pin():
+        body = _jbody()
         saved = profile_state.get("lock_pin", "")
-        if not saved or body.pin.strip() == saved:
-            return {"ok": True}
-        raise HTTPException(status_code=403, detail="Incorrect PIN.")
+        if not saved or str(body.get("pin") or "").strip() == saved:
+            return jsonify({"ok": True})
+        return _err(403, "Incorrect PIN.")
 
     @app.post("/local/lanshare/netsetup")
-    def netsetup_endpoint(body: NetSetupBody):
+    def netsetup_endpoint():
+        body = _jbody()
+        action = str(body.get("action") or "")
         allowed = ("analyze", "set", "firewall", "revert", "test", "wizard")
-        if body.action not in allowed:
-            raise HTTPException(status_code=400, detail=f"Invalid netsetup action: {body.action}")
-        needs_admin = body.action in ("set", "firewall", "revert", "wizard") and not body.dry_run
+        if action not in allowed:
+            return _err(400, f"Invalid netsetup action: {action}")
+        dry_run = bool(body.get("dry_run", False))
+        needs_admin = action in ("set", "firewall", "revert", "wizard") and not dry_run
         if needs_admin and os.name == "nt" and not is_admin():
-            res = _run_elevated_netsetup(body.model_dump())
+            res = _run_elevated_netsetup(body)
         else:
             res = run_netsetup_action(
-                action=body.action,
-                role=body.role,
-                adapter=body.adapter,
-                ip=body.ip,
-                prefix=body.prefix,
-                peer=body.peer,
-                dry_run=body.dry_run,
-                force=body.force,
+                action=action,
+                role=str(body.get("role") or "client"),
+                adapter=str(body.get("adapter") or ""),
+                ip=str(body.get("ip") or ""),
+                prefix=int(body.get("prefix") or 24),
+                peer=str(body.get("peer") or ""),
+                dry_run=dry_run,
+                force=bool(body.get("force", False)),
             )
-        if body.action in ("firewall", "wizard") and not body.dry_run:
+        if action in ("firewall", "wizard") and not dry_run:
             fw_state["ok"] = firewall_rules_present()
         _refresh_net(force=True)
         net = net_cache["net"]
         mode = net_cache["selected_mode"]
-        return {
+        return jsonify({
             **res,
             "selected_mode": mode,
             "network": net,
             "network_alert": _compute_alert(mode, net),
-        }
+        })
 
     @app.get("/local/lanshare/status")
     def status():
-        if time.monotonic() - net_cache["ts"] > 8.0 and not net_cache["refreshing"]:
+        if not in_cloud and time.monotonic() - net_cache["ts"] > 8.0 and not net_cache["refreshing"]:
             threading.Thread(target=_refresh_net, daemon=True).start()
         net = net_cache["net"]
         mode = net_cache["selected_mode"]
-        mode_ip = net[mode]["ip"] if net[mode]["ip"] else ""
+        mode_ip = net[mode]["ip"] if mode in net and net[mode]["ip"] else ""
         fallback_ip = net["lan"]["ip"] or net["wifi"]["ip"] or ""
         display_ip = mode_ip or fallback_ip or "127.0.0.1"
-        ip_missing = not net[mode]["available"]
-        return {
+        ip_missing = False if in_cloud else (not net[mode]["available"])
+        return jsonify({
+            "cloud_mode": in_cloud,
             "ui_version": ui_version,
+            "ui_port": request.host.split(":")[-1] if ":" in request.host else "8446",
             "role": role_state["role"],
             "display_name": profile_state["display_name"],
             "has_lock_pin": bool(profile_state.get("lock_pin")),
-            "is_admin": is_admin(),
+            "is_admin": False if in_cloud else is_admin(),
             "firewall_ok": fw_state["ok"],
             "ip": display_ip,
             "mode_ip": mode_ip,
@@ -1111,12 +1284,21 @@ def create_lanshare_ui_app(
             "receiver_running": rx.running,
             "rx_progress": rx.progress,
             "tx_progress": tx_state,
-            "history": read_history(history_file),
-            "messages": rx.get_messages(),
-            "peers": _merged_peers_list(),
-        }
+            "history": [] if in_cloud else read_history(history_file),
+            "messages": [] if in_cloud else rx.get_messages(),
+            "peers": [] if in_cloud else _merged_peers_list(),
+        })
 
     return app
+
+
+def _serve_flask(app: Flask, host: str, port: int) -> None:
+    try:
+        import waitress
+        waitress.serve(app, host=host, port=port, threads=16)
+    except ImportError:
+        from werkzeug.serving import make_server
+        make_server(host, port, app, threaded=True).serve_forever()
 
 
 def main() -> int:
@@ -1161,7 +1343,7 @@ def main() -> int:
                     else:
                         _run_elevated_netsetup({"action": "firewall", "role": "both"})
             threading.Thread(target=_auto_firewall, daemon=True).start()
-    uvicorn.run(app, host="127.0.0.1", port=ui_port, log_level="warning", log_config=None)
+    _serve_flask(app, "0.0.0.0", ui_port)
     return 0
 
 

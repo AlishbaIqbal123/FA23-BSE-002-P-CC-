@@ -22,15 +22,16 @@ EXCLUDES = [
     "tkinter", "scipy", "pandas", "PySide6", "PyQt6", "PyQt5",
     "IPython", "pygame", "matplotlib", "torch", "torchvision", "cv2",
 ]
-UVICORN_HIDDEN = [
-    "uvicorn.logging",
-    "uvicorn.loops.auto",
-    "uvicorn.loops.asyncio",
-    "uvicorn.protocols.http.auto",
-    "uvicorn.protocols.http.h11_impl",
-    "uvicorn.protocols.websockets.auto",
-    "uvicorn.protocols.websockets.websockets_impl",
-    "uvicorn.lifespan.on",
+FLASK_HIDDEN = [
+    "flask",
+    "werkzeug",
+    "werkzeug.serving",
+    "jinja2",
+    "markupsafe",
+    "itsdangerous",
+    "click",
+    "waitress",
+    "lanshare.cloud_room",
 ]
 
 README = """LANShare - Portable Single-Executable Browser File & Folder Transfer
@@ -68,7 +69,7 @@ def main() -> int:
     ]
     for m in EXCLUDES:
         cmd += ["--exclude-module", m]
-    for h in UVICORN_HIDDEN:
+    for h in FLASK_HIDDEN:
         cmd += ["--hidden-import", h]
     cmd.append(str(ROOT / "lanshare" / "web_app.py"))
 

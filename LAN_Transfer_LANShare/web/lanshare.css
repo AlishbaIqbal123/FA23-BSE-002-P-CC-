@@ -1111,6 +1111,121 @@ th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
   to { opacity: 1; transform: translateY(0); }
 }
 
+.mobile-back-btn { display: none; }
+
+.cloud-room-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--wa-green-soft);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+.cloud-room-bar.active { display: flex; }
+
+.file-dl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--wa-green);
+  color: #fff;
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+.file-dl-btn:hover { background: var(--wa-green-dark); }
+
 @media (max-width: 820px) {
   .wa-list-pane { width: 260px; min-width: 220px; }
+}
+
+@media (max-width: 768px) {
+  html, body {
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .wa-app {
+    flex-direction: column;
+    height: 100dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .wa-rail {
+    order: 3;
+    width: 100%;
+    height: 54px;
+    flex-direction: row;
+    justify-content: space-around;
+    padding: 4px 10px;
+    border-right: none;
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .rail-group {
+    flex-direction: row;
+    gap: 14px;
+  }
+  #sidebar-toggle-btn { display: none; }
+  .wa-list-pane {
+    order: 1;
+    width: 100% !important;
+    min-width: 0 !important;
+    flex: 1;
+    border-right: none;
+  }
+  .wa-main {
+    order: 1;
+    width: 100%;
+    flex: 1;
+  }
+  body:not(.mobile-chat-open) .wa-main { display: none; }
+  body.mobile-chat-open .wa-list-pane { display: none; }
+  body.mobile-chat-open .wa-rail { display: none; }
+  .mobile-back-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .chat-header {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .header-actions {
+    gap: 4px;
+  }
+  .header-actions .btn.sm {
+    padding: 6px 8px;
+    font-size: 0.74rem;
+  }
+  .compose-bar {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .compose-btn, .icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .msg-bubble {
+    max-width: 86vw;
+  }
+  .msg-actions {
+    opacity: 1;
+  }
+  .toast-stack {
+    left: 10px;
+    right: 10px;
+    max-width: none;
+  }
 }
