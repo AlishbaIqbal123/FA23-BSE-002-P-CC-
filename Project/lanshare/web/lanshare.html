@@ -2305,16 +2305,23 @@
       });
     }
 
+    let rtcRemoteStream = null;
     function _createRtcPc(toId) {
-      const cfg = isCloudMode ? { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] } : { iceServers: [] };
+      const cfg = isCloudMode
+        ? { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] }] }
+        : { iceServers: [] };
       const pc = new RTCPeerConnection(cfg);
+      rtcRemoteStream = new MediaStream();
       pc.onicecandidate = (ev) => {
         if (ev.candidate) sendRtcSignal(toId, 'ice', ev.candidate).catch(() => {});
       };
       pc.ontrack = (ev) => {
+        if (ev.track && !rtcRemoteStream.getTracks().some(t => t.id === ev.track.id)) {
+          rtcRemoteStream.addTrack(ev.track);
+        }
         const rv = document.getElementById('call-remote-video');
         if (rv) {
-          rv.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
+          if (rv.srcObject !== rtcRemoteStream) rv.srcObject = rtcRemoteStream;
           rv.play().catch(() => {
             rv.muted = true;
             rv.play().catch(() => {});
@@ -2324,8 +2331,20 @@
         if (lbl) lbl.textContent = 'Connected';
       };
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-          endCall(false);
+        const lbl = document.getElementById('call-status-lbl');
+        if (pc.connectionState === 'connected') {
+          if (lbl) lbl.textContent = 'Connected';
+        } else if (pc.connectionState === 'disconnected') {
+          if (lbl) lbl.textContent = 'Reconnecting...';
+        } else if (pc.connectionState === 'failed') {
+          setTimeout(() => {
+            if (rtcPc === pc && pc.connectionState === 'failed') {
+              notify('Call Connection Failed', 'Peer-to-peer connection failed across networks.', 'err', 4500);
+              endCall(false);
+            }
+          }, 3000);
+        } else if (pc.connectionState === 'closed') {
+          if (rtcPc === pc) endCall(false);
         }
       };
       return pc;
@@ -2397,7 +2416,7 @@
       rtcLocalStream.getTracks().forEach(t => rtcPc.addTrack(t, rtcLocalStream));
       const offer = await rtcPc.createOffer();
       await rtcPc.setLocalDescription(offer);
-      await _waitIceComplete(rtcPc, 1200);
+      await _waitIceComplete(rtcPc, 2500);
       await sendRtcSignal(rtcTargetId, 'offer', { sdp: rtcPc.localDescription, screen: withScreen });
       logCallHistory(withScreen ? 'Started Screen Sharing' : 'Started Video Call', withScreen ? 'screen' : 'video');
     }
@@ -2439,7 +2458,7 @@
       await _flushPendingIce();
       const ans = await rtcPc.createAnswer();
       await rtcPc.setLocalDescription(ans);
-      await _waitIceComplete(rtcPc, 1200);
+      await _waitIceComplete(rtcPc, 2500);
       await sendRtcSignal(rtcTargetId, 'answer', { sdp: rtcPc.localDescription });
     }
 
@@ -2479,10 +2498,36 @@
       document.getElementById('call-mic-btn')?.classList.toggle('active', rtcMicOn);
     }
 
-    function toggleCallCam() {
-      if (!rtcLocalStream) return;
+    async function toggleCallCam() {
+      if (!rtcPc) return;
+      const tracks = rtcLocalStream ? rtcLocalStream.getVideoTracks() : [];
+      if (!tracks.length) {
+        try {
+          const camStream = await navigator.mediaDevices.getUserMedia({ video: true });
+          const camTrack = camStream.getVideoTracks()[0];
+          if (!rtcLocalStream) rtcLocalStream = new MediaStream();
+          rtcLocalStream.addTrack(camTrack);
+          const sender = rtcPc.getSenders().find(s => s.track && s.track.kind === 'video') || rtcPc.getSenders().find(s => !s.track);
+          if (sender) await sender.replaceTrack(camTrack);
+          else {
+            rtcPc.addTrack(camTrack, rtcLocalStream);
+            const offer = await rtcPc.createOffer();
+            await rtcPc.setLocalDescription(offer);
+            await _waitIceComplete(rtcPc, 1500);
+            await sendRtcSignal(rtcTargetId, 'offer', { sdp: rtcPc.localDescription, screen: false, renegotiate: true });
+          }
+          rtcCamOn = true;
+          rtcScreenOn = false;
+          const lv = document.getElementById('call-local-video');
+          if (lv) { lv.srcObject = rtcLocalStream; lv.style.display = 'block'; }
+          document.getElementById('call-cam-btn')?.classList.add('active');
+          document.getElementById('call-screen-btn')?.classList.remove('active');
+          sendRtcSignal(rtcTargetId, 'mode', { screen: false }).catch(() => {});
+        } catch (e) {}
+        return;
+      }
       rtcCamOn = !rtcCamOn;
-      rtcLocalStream.getVideoTracks().forEach(t => { t.enabled = rtcCamOn; });
+      tracks.forEach(t => { t.enabled = rtcCamOn; });
       document.getElementById('call-cam-btn')?.classList.toggle('active', rtcCamOn);
     }
 
@@ -2492,18 +2537,30 @@
         if (!rtcScreenOn) {
           rtcScreenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
           const screenTrack = rtcScreenStream.getVideoTracks()[0];
-          const sender = rtcPc.getSenders().find(s => s.track && s.track.kind === 'video');
-          if (sender) await sender.replaceTrack(screenTrack);
+          const sender = rtcPc.getSenders().find(s => s.track && s.track.kind === 'video') || rtcPc.getSenders().find(s => !s.track);
+          if (sender) {
+            await sender.replaceTrack(screenTrack);
+          } else {
+            rtcPc.addTrack(screenTrack, rtcScreenStream);
+            const offer = await rtcPc.createOffer();
+            await rtcPc.setLocalDescription(offer);
+            await _waitIceComplete(rtcPc, 1500);
+            await sendRtcSignal(rtcTargetId, 'offer', { sdp: rtcPc.localDescription, screen: true, renegotiate: true });
+          }
           screenTrack.onended = () => { if (rtcScreenOn) toggleCallScreen(); };
           rtcScreenOn = true;
-          document.getElementById('call-local-video').srcObject = rtcScreenStream;
+          const lv = document.getElementById('call-local-video');
+          if (lv) { lv.srcObject = rtcScreenStream; lv.style.display = 'block'; }
+          sendRtcSignal(rtcTargetId, 'mode', { screen: true }).catch(() => {});
         } else {
           if (rtcScreenStream) { rtcScreenStream.getTracks().forEach(t => t.stop()); rtcScreenStream = null; }
           const camTrack = rtcLocalStream?.getVideoTracks()[0];
           const sender = rtcPc.getSenders().find(s => s.track && s.track.kind === 'video');
           if (sender && camTrack) await sender.replaceTrack(camTrack);
           rtcScreenOn = false;
-          document.getElementById('call-local-video').srcObject = rtcLocalStream;
+          const lv = document.getElementById('call-local-video');
+          if (lv) lv.srcObject = rtcLocalStream;
+          sendRtcSignal(rtcTargetId, 'mode', { screen: false }).catch(() => {});
         }
         document.getElementById('call-screen-btn')?.classList.toggle('active', rtcScreenOn);
       } catch (e) {}
@@ -2512,6 +2569,16 @@
     async function handleRtcSignals(signals) {
       for (const sig of signals) {
         if (sig.type === 'offer') {
+          if (sig.payload?.renegotiate && rtcPc && sig.payload?.sdp) {
+            await rtcPc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+            const ans = await rtcPc.createAnswer();
+            await rtcPc.setLocalDescription(ans);
+            await _waitIceComplete(rtcPc, 1500);
+            await sendRtcSignal(sig.from_id, 'answer', { sdp: rtcPc.localDescription });
+            const lbl = document.getElementById('call-status-lbl');
+            if (lbl) lbl.textContent = sig.payload?.screen ? 'Viewing Screen Share' : 'Connected (Video Call)';
+            continue;
+          }
           if (rtcPc || pendingOffer) continue;
           pendingOffer = sig;
           const label = sig.payload?.screen ? 'sharing screen' : 'calling';
@@ -2519,6 +2586,9 @@
             `${sig.from_name || 'Device'} is ${label}...`;
           document.getElementById('incoming-call-bar')?.classList.add('active');
           notify('Incoming Call', `${sig.from_name || 'Device'} is ${label}`, 'info', 6000);
+        } else if (sig.type === 'mode') {
+          const lbl = document.getElementById('call-status-lbl');
+          if (lbl) lbl.textContent = sig.payload?.screen ? 'Viewing Screen Share' : 'Connected (Video Call)';
         } else if (sig.type === 'answer' && rtcPc && sig.payload?.sdp) {
           await rtcPc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
           await _flushPendingIce();
