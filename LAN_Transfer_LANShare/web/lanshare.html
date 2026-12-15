@@ -332,7 +332,7 @@
         </div>
 
         <!-- Active Conversation + Transfer Pane (Shown when 1+ device selected) -->
-        <div id="chat-active" style="display:none;flex-direction:column;height:100%;position:relative;">
+        <div id="chat-active" style="display:none;flex-direction:column;height:100%;min-height:0;overflow:hidden;position:relative;">
           <!-- WhatsApp-Style Attachment Preview Overlay -->
           <div id="attach-preview" class="attach-preview">
             <div class="attach-top">
@@ -1348,6 +1348,19 @@
     }
 
     async function sendVoicePayload(voice_b64, voice_mime, voice_sec) {
+      if (isCloudMode) {
+        const r = await fetch('/api/cloud/chat/send', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, sender_name: myDisplayName, text: '', voice_b64, voice_mime, voice_sec }),
+        });
+        const d = await r.json();
+        if (r.ok && d.message) {
+          allMessages = mergeCloudMessages([d.message]);
+          renderMessages(allMessages);
+        }
+        return;
+      }
       const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
         ? selectedPeers[0].transport
         : selectedMode;
@@ -1416,6 +1429,17 @@
     async function deleteMsgUI(id) {
       const m = findMsgById(id);
       if (!m) return;
+      if (isCloudMode) {
+        markCloudMsgDeleted(id);
+        await fetch('/api/cloud/chat/delete', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ room: cloudRoom, id }),
+        }).catch(() => {});
+        allMessages = mergeCloudMessages([]);
+        renderMessages(allMessages);
+        return;
+      }
       const forEveryone = m.direction === 'out';
       const targets = forEveryone ? selectedPeers.map(p => ({ ip: p.ip, port: p.port })) : [];
       const r = await fetch('/local/lanshare/chat/delete', {
@@ -1512,7 +1536,16 @@
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, sender_name: myDisplayName, text, reply_to: replyToMsg }),
         });
-        if (r.ok) { inp.value = ''; cancelReplyOrEdit(); await refresh(); }
+        const d = await r.json();
+        if (r.ok) {
+          inp.value = '';
+          cancelReplyOrEdit();
+          if (d.message) {
+            allMessages = mergeCloudMessages([d.message]);
+            renderMessages(allMessages);
+          }
+          await refresh();
+        }
         return;
       }
       if (editingMsgId) {
@@ -1706,11 +1739,16 @@
       }
       try {
         await Promise.all(Array.from({ length: Math.min(CONCURRENCY, totalChunks) }, worker));
-        await fetch(`/api/cloud/upload/complete/${fid}`, {
+        const comp = await fetch(`/api/cloud/upload/complete/${fid}`, {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify({ reply_to: replyToMsg }),
         });
+        const compData = await comp.json().catch(() => ({}));
+        if (compData.message) {
+          allMessages = mergeCloudMessages([compData.message]);
+          renderMessages(allMessages);
+        }
         lastTxState = { active: false };
         notify('Sent', `${file.name} delivered to room ${cloudRoom}.`, 'ok', 3000);
       } catch (e) {
@@ -1876,6 +1914,39 @@
       updateProfileUI();
     }
 
+    function _cloudMsgsKey() { return `lanshare_cloud_msgs_${cloudRoom || 'DEFAULT'}`; }
+    function _cloudDelKey() { return `lanshare_cloud_del_${cloudRoom || 'DEFAULT'}`; }
+    function _readCloudDelSet() {
+      try { return new Set(JSON.parse(localStorage.getItem(_cloudDelKey()) || '[]')); } catch (e) { return new Set(); }
+    }
+    function markCloudMsgDeleted(id) {
+      if (!id) return;
+      const del = _readCloudDelSet();
+      del.add(id);
+      try { localStorage.setItem(_cloudDelKey(), JSON.stringify(Array.from(del).slice(-300))); } catch (e) {}
+    }
+    function mergeCloudMessages(serverMsgs) {
+      let cached = [];
+      try { cached = JSON.parse(localStorage.getItem(_cloudMsgsKey()) || '[]'); } catch (e) { cached = []; }
+      if (!Array.isArray(cached)) cached = [];
+      const del = _readCloudDelSet();
+      const map = new Map();
+      for (const m of cached) {
+        if (m && m.id && !del.has(m.id)) map.set(m.id, m);
+      }
+      for (const m of (serverMsgs || [])) {
+        if (!m || !m.id || del.has(m.id)) continue;
+        const prev = map.get(m.id);
+        map.set(m.id, prev ? { ...prev, ...m } : m);
+      }
+      const merged = Array.from(map.values())
+        .sort((a, b) => (Number(a.created_at || 0) - Number(b.created_at || 0)) || String(a.ts || '').localeCompare(String(b.ts || '')))
+        .slice(-200)
+        .map(m => ({ ...m, direction: m.sender_id === cloudClientId ? 'out' : 'in', peer: m.sender_id }));
+      try { localStorage.setItem(_cloudMsgsKey(), JSON.stringify(merged)); } catch (e) {}
+      return merged;
+    }
+
     async function ensureCloudJoined(overrideRoom = '') {
       const urlRoom = new URLSearchParams(location.search).get('room') || '';
       const savedRoom = overrideRoom || urlRoom || localStorage.getItem('lanshare_custom_room') || '';
@@ -1939,7 +2010,7 @@
           if (document.getElementById('welcome-mode-pill')) document.getElementById('welcome-mode-pill').textContent = `Cloud Room ${cd.room}`;
           if (document.getElementById('welcome-ip-pill')) document.getElementById('welcome-ip-pill').textContent = `${(cd.peers || []).length} Online`;
           knownPeers = [{ ip: cd.room, port: 0, hostname: `Room ${cd.room} (${(cd.peers || []).filter(p => p.online).length} online)`, transport: 'cloud', online: true }, ...(cd.peers || []).filter(p => !p.self)];
-          allMessages = (cd.messages || []).map(m => ({ ...m, direction: m.sender_id === cloudClientId ? 'out' : 'in', peer: m.sender_id }));
+          allMessages = mergeCloudMessages(cd.messages || []);
           renderDeviceList();
           updateActiveHeader();
           renderMessages(allMessages);

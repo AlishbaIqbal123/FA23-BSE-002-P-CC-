@@ -191,6 +191,7 @@ class InMemoryCloudHub:
                 "text": text,
                 "mode": "cloud",
                 "ts": time.strftime("%H:%M:%S"),
+                "created_at": time.time(),
                 "ok": True,
             }
             if voice_b64:
