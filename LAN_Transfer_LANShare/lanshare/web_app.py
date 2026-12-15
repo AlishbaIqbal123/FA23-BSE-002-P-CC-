@@ -508,7 +508,7 @@ def create_lanshare_ui_app(
 
     def _make_favicon_png() -> bytes:
         w, h = 16, 16
-        raw = (b"\x00" + (b"\x25\xd3\x66\xff" * w)) * h
+        raw = (b"\x00" + (b"\x00\x80\x69\xff" * w)) * h
 
         def _chunk(tag: bytes, data: bytes) -> bytes:
             return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)

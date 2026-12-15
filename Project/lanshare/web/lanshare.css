@@ -1,29 +1,29 @@
-/* LANShare — Official WhatsApp Web Light & Dark Palette */
+/* LANShare — WhatsApp Web Light & Dark Palette (deep teal accents, no bright parrot green) */
 :root,
 [data-theme="light"] {
   color-scheme: light;
   --rail-bg: #f0f2f5;
   --list-bg: #ffffff;
-  --chat-bg: #ece5dd;
+  --chat-bg: #efeae2;
   --welcome-bg: #f0f2f5;
   --surface: #ffffff;
   --surface-2: #f0f2f5;
   --surface-3: #e9edef;
-  --border: #d1d7db;
-  --border-strong: #bac4ca;
+  --border: #e9edef;
+  --border-strong: #d1d7db;
   --text: #111b21;
   --muted: #667781;
-  --wa-green: #00a884;
-  --wa-bright: #25d366;
-  --wa-green-dark: #008069;
-  --wa-green-soft: rgba(0, 168, 132, 0.14);
+  --wa-green: #008069;
+  --wa-bright: #00a884;
+  --wa-green-dark: #006b58;
+  --wa-green-soft: rgba(0, 128, 105, 0.12);
   --wa-read: #53bdeb;
-  --bubble-out: #e7ffdb;
+  --bubble-out: #d9fdd3;
   --bubble-out-text: #111b21;
   --bubble-in: #ffffff;
   --bubble-in-text: #111b21;
-  --ok: #25d366;
-  --ok-soft: rgba(37, 211, 102, 0.15);
+  --ok: #008069;
+  --ok-soft: rgba(0, 128, 105, 0.14);
   --warn: #d97706;
   --warn-soft: rgba(217, 119, 6, 0.14);
   --err: #ea0038;
@@ -46,7 +46,7 @@
   --text: #e9edef;
   --muted: #8696a0;
   --wa-green: #00a884;
-  --wa-bright: #25d366;
+  --wa-bright: #00a884;
   --wa-green-dark: #008069;
   --wa-green-soft: rgba(0, 168, 132, 0.18);
   --wa-read: #53bdeb;
@@ -54,8 +54,8 @@
   --bubble-out-text: #e9edef;
   --bubble-in: #202c33;
   --bubble-in-text: #e9edef;
-  --ok: #25d366;
-  --ok-soft: rgba(37, 211, 102, 0.18);
+  --ok: #00a884;
+  --ok-soft: rgba(0, 168, 132, 0.2);
   --warn: #f59e0b;
   --warn-soft: rgba(245, 158, 11, 0.18);
   --err: #f15c6d;
@@ -146,7 +146,7 @@ html, body {
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #00a884, #0284c7);
+  background: var(--wa-green-dark);
   color: #fff;
   font-weight: 700;
   font-size: 0.92rem;
@@ -440,7 +440,7 @@ html, body {
 /* Aesthetic Animated Brand Logo */
 .ls-logo-svg {
   display: block;
-  filter: drop-shadow(0 3px 10px rgba(0, 168, 132, 0.28));
+  filter: drop-shadow(0 2px 6px rgba(0, 59, 48, 0.28));
   transition: transform 0.2s ease;
 }
 .ls-logo-svg:hover { transform: scale(1.05); }
@@ -566,11 +566,21 @@ html, body {
 .transfer-strip {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  padding: 10px 18px;
+  padding: 6px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
+.tx-mini {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.tx-mini.show { display: flex; }
+.tx-mini #tx-msg { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tx-mini .progress-wrap { flex: 0 0 90px; width: 90px; }
 
 .transfer-row {
   display: flex;
@@ -581,7 +591,7 @@ html, body {
 
 .progress-wrap {
   width: 100%;
-  height: 8px;
+  height: 4px;
   border-radius: 999px;
   background: var(--surface-3);
   overflow: hidden;
@@ -589,7 +599,7 @@ html, body {
 .progress-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, var(--wa-green), #38bdf8);
+  background: var(--wa-green);
   transition: width 0.2s ease;
 }
 
@@ -1295,7 +1305,7 @@ th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
   aspect-ratio: 16 / 9;
   object-fit: cover;
   border-radius: 12px;
-  border: 2px solid #25d366;
+  border: 2px solid #00a884;
   background: #202c33;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   z-index: 3;
@@ -1323,6 +1333,6 @@ th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
   transition: transform 0.12s, background 0.15s;
 }
 .call-ctrl-btn:hover { background: #2a3942; transform: translateY(-1px); }
-.call-ctrl-btn.active { background: #25d366; color: #0b141a; border-color: #25d366; }
+.call-ctrl-btn.active { background: #00a884; color: #fff; border-color: #00a884; }
 .call-ctrl-btn.end { background: #ea0038; border-color: #ea0038; color: #fff; }
 .call-ctrl-btn.end:hover { background: #c80030; }
