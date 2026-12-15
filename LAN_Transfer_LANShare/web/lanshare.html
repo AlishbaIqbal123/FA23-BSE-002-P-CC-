@@ -27,6 +27,44 @@
   <input id="browser-file-input" type="file" multiple style="display:none" onchange="handleBrowserFiles(this.files)" />
   <div id="toast-stack" class="toast-stack"></div>
 
+  <!-- Incoming Call Banner -->
+  <div id="incoming-call-bar" class="incoming-call-bar">
+    <span id="incoming-call-text">Incoming call...</span>
+    <div class="row" style="gap:8px;">
+      <button class="btn sm" style="background:#fff;color:#008069;" onclick="acceptIncomingCall()">Accept</button>
+      <button class="btn sm" style="background:#ea0038;color:#fff;" onclick="declineIncomingCall()">Decline</button>
+    </div>
+  </div>
+
+  <!-- Full-Screen Video Call & Screen Share Overlay -->
+  <div id="call-overlay" class="call-overlay">
+    <div class="call-top-bar">
+      <div>
+        <div id="call-peer-title" style="font-weight:700;font-size:1.02rem;">Call</div>
+        <div id="call-status-lbl" style="font-size:0.78rem;color:#8696a0;">Connecting...</div>
+      </div>
+      <button class="btn secondary sm" onclick="endCall(true)">Minimize / End</button>
+    </div>
+    <div class="call-stage">
+      <video id="call-remote-video" class="call-remote-video" autoplay playsinline></video>
+      <video id="call-local-video" class="call-local-video" autoplay playsinline muted></video>
+    </div>
+    <div class="call-controls">
+      <button id="call-mic-btn" class="call-ctrl-btn active" title="Mute / Unmute Mic" onclick="toggleCallMic()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      </button>
+      <button id="call-cam-btn" class="call-ctrl-btn active" title="Camera On / Off" onclick="toggleCallCam()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+      </button>
+      <button id="call-screen-btn" class="call-ctrl-btn" title="Share Screen" onclick="toggleCallScreen()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      </button>
+      <button class="call-ctrl-btn end" title="End Call" onclick="endCall(true)">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>
+      </button>
+    </div>
+  </div>
+
   <!-- Profile / Display Name Modal -->
   <div id="profile-modal" class="modal-backdrop" onclick="if(event.target===this) closeProfileModal()">
     <div class="modal-card">
@@ -321,6 +359,12 @@
               </div>
             </div>
             <div class="chat-header-actions">
+              <button class="btn secondary sm" title="Video Call" onclick="startCall(false)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+              </button>
+              <button class="btn secondary sm" title="Share Screen" onclick="startCall(true)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+              </button>
               <button class="btn secondary sm" onclick="pickFile()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg> File</button>
               <button class="btn secondary sm" onclick="pickFolder()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Folder</button>
               <button class="btn secondary sm" onclick="testPeerConnection()">Test</button>
@@ -1816,6 +1860,9 @@
           renderDeviceList();
           updateActiveHeader();
           renderMessages(allMessages);
+          if (Array.isArray(cd.rtc_signals) && cd.rtc_signals.length) {
+            await handleRtcSignals(cd.rtc_signals);
+          }
           return;
         }
         if (!roleApplied && d.role) { roleApplied = true; applyRole(d.role); }
@@ -1949,7 +1996,202 @@
         if (fwBanner) fwBanner.style.display = (d.firewall_ok === false) ? 'flex' : 'none';
         chatInitialized = true;
         renderMessages(allMessages);
+        if (cloudClientId) {
+          fetch(`/api/rtc/signal?room=${encodeURIComponent(cloudRoom || 'LOCAL')}&client_id=${encodeURIComponent(cloudClientId)}`)
+            .then(res => res.json())
+            .then(sd => { if (sd.signals?.length) handleRtcSignals(sd.signals); })
+            .catch(() => {});
+        }
       } catch (e) {}
+    }
+
+    /* ---- WebRTC Video Call & Screen Share ---- */
+    let rtcPc = null;
+    let rtcLocalStream = null;
+    let rtcScreenStream = null;
+    let rtcTargetId = '*';
+    let rtcMicOn = true;
+    let rtcCamOn = true;
+    let rtcScreenOn = false;
+    let pendingOffer = null;
+
+    function _rtcSelfId() {
+      if (!cloudClientId) {
+        cloudClientId = localStorage.getItem('lanshare_cloud_cid') || ('dev-' + Math.random().toString(36).slice(2, 10));
+        try { localStorage.setItem('lanshare_cloud_cid', cloudClientId); } catch (e) {}
+      }
+      return cloudClientId;
+    }
+
+    async function sendRtcSignal(toId, type, payload) {
+      await fetch('/api/rtc/signal', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          room: cloudRoom || 'LOCAL',
+          from_id: _rtcSelfId(),
+          from_name: myDisplayName,
+          to_id: toId || '*',
+          type,
+          payload,
+        }),
+      });
+    }
+
+    function _createRtcPc(toId) {
+      const cfg = isCloudMode ? { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] } : { iceServers: [] };
+      const pc = new RTCPeerConnection(cfg);
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate) sendRtcSignal(toId, 'ice', ev.candidate).catch(() => {});
+      };
+      pc.ontrack = (ev) => {
+        const rv = document.getElementById('call-remote-video');
+        if (rv && ev.streams && ev.streams[0]) rv.srcObject = ev.streams[0];
+        const lbl = document.getElementById('call-status-lbl');
+        if (lbl) lbl.textContent = 'Connected';
+      };
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+          endCall(false);
+        }
+      };
+      return pc;
+    }
+
+    async function startCall(withScreen = false) {
+      if (!navigator.mediaDevices) {
+        return notify('Call Unavailable', 'Camera/Screen API requires HTTPS or localhost.', 'err', 5000);
+      }
+      if (!selectedPeers.length && !isCloudMode) {
+        return notify('Select Device', 'Pick a device on the left first.', 'warn');
+      }
+      rtcTargetId = (selectedPeers[0]?.ip && selectedPeers[0].ip !== cloudRoom) ? selectedPeers[0].ip : '*';
+      try {
+        if (withScreen && navigator.mediaDevices.getDisplayMedia) {
+          rtcLocalStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+          rtcScreenOn = true;
+          rtcCamOn = false;
+        } else {
+          rtcLocalStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          rtcScreenOn = false;
+          rtcCamOn = true;
+        }
+      } catch (e) {
+        return notify('Media Permission Denied', String(e), 'err', 4500);
+      }
+      rtcMicOn = true;
+      document.getElementById('call-local-video').srcObject = rtcLocalStream;
+      document.getElementById('call-peer-title').textContent = selectedPeers[0]?.hostname || `Room ${cloudRoom || 'LOCAL'}`;
+      document.getElementById('call-status-lbl').textContent = withScreen ? 'Sharing Screen · Ringing...' : 'Calling...';
+      document.getElementById('call-screen-btn')?.classList.toggle('active', rtcScreenOn);
+      document.getElementById('call-cam-btn')?.classList.toggle('active', rtcCamOn);
+      document.getElementById('call-overlay')?.classList.add('active');
+
+      rtcPc = _createRtcPc(rtcTargetId);
+      rtcLocalStream.getTracks().forEach(t => rtcPc.addTrack(t, rtcLocalStream));
+      const offer = await rtcPc.createOffer();
+      await rtcPc.setLocalDescription(offer);
+      await sendRtcSignal(rtcTargetId, 'offer', { sdp: offer, screen: withScreen });
+    }
+
+    async function acceptIncomingCall() {
+      if (!pendingOffer) return;
+      const sig = pendingOffer;
+      pendingOffer = null;
+      document.getElementById('incoming-call-bar')?.classList.remove('active');
+      rtcTargetId = sig.from_id;
+      try {
+        rtcLocalStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      } catch (e) {
+        rtcLocalStream = new MediaStream();
+      }
+      document.getElementById('call-local-video').srcObject = rtcLocalStream;
+      document.getElementById('call-peer-title').textContent = sig.from_name || 'Peer';
+      document.getElementById('call-status-lbl').textContent = 'Connecting...';
+      document.getElementById('call-overlay')?.classList.add('active');
+
+      rtcPc = _createRtcPc(rtcTargetId);
+      rtcLocalStream.getTracks().forEach(t => rtcPc.addTrack(t, rtcLocalStream));
+      await rtcPc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+      const ans = await rtcPc.createAnswer();
+      await rtcPc.setLocalDescription(ans);
+      await sendRtcSignal(rtcTargetId, 'answer', { sdp: ans });
+    }
+
+    function declineIncomingCall() {
+      if (pendingOffer) {
+        sendRtcSignal(pendingOffer.from_id, 'hangup', {}).catch(() => {});
+        pendingOffer = null;
+      }
+      document.getElementById('incoming-call-bar')?.classList.remove('active');
+    }
+
+    function endCall(notifyPeer = true) {
+      if (notifyPeer && rtcPc) {
+        sendRtcSignal(rtcTargetId, 'hangup', {}).catch(() => {});
+      }
+      if (rtcPc) { try { rtcPc.close(); } catch (e) {} rtcPc = null; }
+      if (rtcLocalStream) { rtcLocalStream.getTracks().forEach(t => t.stop()); rtcLocalStream = null; }
+      if (rtcScreenStream) { rtcScreenStream.getTracks().forEach(t => t.stop()); rtcScreenStream = null; }
+      rtcScreenOn = false;
+      document.getElementById('call-overlay')?.classList.remove('active');
+      document.getElementById('incoming-call-bar')?.classList.remove('active');
+    }
+
+    function toggleCallMic() {
+      if (!rtcLocalStream) return;
+      rtcMicOn = !rtcMicOn;
+      rtcLocalStream.getAudioTracks().forEach(t => { t.enabled = rtcMicOn; });
+      document.getElementById('call-mic-btn')?.classList.toggle('active', rtcMicOn);
+    }
+
+    function toggleCallCam() {
+      if (!rtcLocalStream) return;
+      rtcCamOn = !rtcCamOn;
+      rtcLocalStream.getVideoTracks().forEach(t => { t.enabled = rtcCamOn; });
+      document.getElementById('call-cam-btn')?.classList.toggle('active', rtcCamOn);
+    }
+
+    async function toggleCallScreen() {
+      if (!rtcPc || !navigator.mediaDevices?.getDisplayMedia) return;
+      try {
+        if (!rtcScreenOn) {
+          rtcScreenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+          const screenTrack = rtcScreenStream.getVideoTracks()[0];
+          const sender = rtcPc.getSenders().find(s => s.track && s.track.kind === 'video');
+          if (sender) await sender.replaceTrack(screenTrack);
+          screenTrack.onended = () => { if (rtcScreenOn) toggleCallScreen(); };
+          rtcScreenOn = true;
+          document.getElementById('call-local-video').srcObject = rtcScreenStream;
+        } else {
+          if (rtcScreenStream) { rtcScreenStream.getTracks().forEach(t => t.stop()); rtcScreenStream = null; }
+          const camTrack = rtcLocalStream?.getVideoTracks()[0];
+          const sender = rtcPc.getSenders().find(s => s.track && s.track.kind === 'video');
+          if (sender && camTrack) await sender.replaceTrack(camTrack);
+          rtcScreenOn = false;
+          document.getElementById('call-local-video').srcObject = rtcLocalStream;
+        }
+        document.getElementById('call-screen-btn')?.classList.toggle('active', rtcScreenOn);
+      } catch (e) {}
+    }
+
+    async function handleRtcSignals(signals) {
+      for (const sig of signals) {
+        if (sig.type === 'offer') {
+          pendingOffer = sig;
+          document.getElementById('incoming-call-text').textContent =
+            `${sig.from_name || 'Device'} is ${sig.payload?.screen ? 'sharing screen' : 'calling'}...`;
+          document.getElementById('incoming-call-bar')?.classList.add('active');
+        } else if (sig.type === 'answer' && rtcPc && sig.payload?.sdp) {
+          await rtcPc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+          document.getElementById('call-status-lbl').textContent = 'Connected';
+        } else if (sig.type === 'ice' && rtcPc && sig.payload) {
+          try { await rtcPc.addIceCandidate(new RTCIceCandidate(sig.payload)); } catch (e) {}
+        } else if (sig.type === 'hangup') {
+          endCall(false);
+          notify('Call Ended', `${sig.from_name || 'Peer'} ended the call.`, 'info', 2500);
+        }
+      }
     }
 
     (function init() {

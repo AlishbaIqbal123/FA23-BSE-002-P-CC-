@@ -320,5 +320,58 @@ class InMemoryCloudHub:
             f["updated_at"] = time.time()
             return f
 
+    # --- WebRTC Video Call & Screen Share Signaling ---
+
+    def push_rtc_signal(
+        self,
+        room_code: str,
+        from_id: str,
+        from_name: str,
+        to_id: str,
+        sig_type: str,
+        payload: Any = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            room = self._get_or_create_room_locked(room_code)
+            signals = room.setdefault("rtc_signals", deque(maxlen=400))
+            item = {
+                "id": uuid.uuid4().hex[:10],
+                "from_id": from_id,
+                "from_name": (from_name or "Device").strip()[:40],
+                "to_id": to_id or "*",
+                "type": sig_type,
+                "payload": payload,
+                "ts": time.time(),
+            }
+            signals.append(item)
+            return item
+
+    def pop_rtc_signals(self, room_code: str, client_id: str) -> list[dict[str, Any]]:
+        if not room_code or not client_id:
+            return []
+        with self._lock:
+            room = self._rooms.get(room_code.upper())
+            if not room or "rtc_signals" not in room:
+                return []
+            now = time.time()
+            keep: deque[dict[str, Any]] = deque(maxlen=400)
+            out: list[dict[str, Any]] = []
+            for s in room["rtc_signals"]:
+                if now - s.get("ts", 0) > 60.0:
+                    continue
+                target = s.get("to_id", "*")
+                if s.get("from_id") != client_id and target in (client_id, "*"):
+                    out.append(s)
+                    # Keep broadcast signals only for other peers by tracking seen_by
+                    if target == "*":
+                        seen = s.setdefault("_seen", set())
+                        seen.add(client_id)
+                        if len(seen) < max(1, len(room.get("peers", {})) - 1):
+                            keep.append(s)
+                else:
+                    keep.append(s)
+            room["rtc_signals"] = keep
+            return [{k: v for k, v in item.items() if k != "_seen"} for item in out]
+
 
 CLOUD_HUB = InMemoryCloudHub()

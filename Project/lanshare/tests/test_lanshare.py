@@ -381,4 +381,14 @@ def test_flask_cloud_room_mobile_and_chunked_transfer():
     dl = c.get(f"/api/cloud/download/{fid}")
     assert dl.status_code == 200 and dl.data == payload
 
+    # WebRTC Video Call & Screen Share signaling
+    sig_post = c.post("/api/rtc/signal", json={
+        "room": room, "from_id": cid1, "from_name": "Desktop PC",
+        "to_id": cid2, "type": "offer", "payload": {"sdp": {"type": "offer", "sdp": "v=0"}, "screen": True},
+    })
+    assert sig_post.status_code == 200
+    cs_sig = c.get(f"/api/cloud/status?room={room}&client_id={cid2}").json()
+    assert len(cs_sig["rtc_signals"]) == 1 and cs_sig["rtc_signals"][0]["type"] == "offer"
+    assert c.get(f"/api/rtc/signal?room={room}&client_id={cid2}").json()["signals"] == []
+
     assert c.post("/api/cloud/chat/delete", json={"room": room, "id": mid}).status_code == 200

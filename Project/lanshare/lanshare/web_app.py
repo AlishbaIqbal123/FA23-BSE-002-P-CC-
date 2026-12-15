@@ -575,6 +575,7 @@ def create_lanshare_ui_app(
         state = CLOUD_HUB.get_room_state(room, cid)
         state["cloud_mode"] = True
         state["ui_version"] = ui_version
+        state["rtc_signals"] = CLOUD_HUB.pop_rtc_signals(room, cid) if cid else []
         return jsonify(state)
 
     @app.post("/api/cloud/chat/send")
@@ -696,6 +697,32 @@ def create_lanshare_ui_app(
                 "Content-Length": str(f["stored_bytes"]),
             },
         )
+
+    @app.post("/api/rtc/signal")
+    def rtc_signal_post():
+        body = _jbody()
+        room = str(body.get("room") or "LOCAL").strip().upper()
+        from_id = str(body.get("from_id") or "").strip()
+        from_name = str(body.get("from_name") or profile_state["display_name"]).strip()
+        to_id = str(body.get("to_id") or "*").strip()
+        sig_type = str(body.get("type") or "").strip()
+        if not from_id or not sig_type:
+            return _err(400, "from_id and type are required.")
+        item = CLOUD_HUB.push_rtc_signal(
+            room_code=room,
+            from_id=from_id,
+            from_name=from_name,
+            to_id=to_id,
+            sig_type=sig_type,
+            payload=body.get("payload"),
+        )
+        return jsonify({"ok": True, "id": item["id"]})
+
+    @app.get("/api/rtc/signal")
+    def rtc_signal_get():
+        room = request.args.get("room", "LOCAL").strip().upper()
+        cid = request.args.get("client_id", "").strip()
+        return jsonify({"signals": CLOUD_HUB.pop_rtc_signals(room, cid)})
 
     # ------------------------------------------------------------------
     # Local LAN / Desktop + Mobile Wi-Fi Endpoints
