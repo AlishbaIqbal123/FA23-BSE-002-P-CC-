@@ -324,6 +324,7 @@ class InMemoryCloudHub:
                     "file_id": file_id,
                     "file_name": f["filename"],
                     "file_bytes": f["stored_bytes"],
+                    "total_bytes": f["stored_bytes"],
                     "download_url": f"/api/cloud/download/{file_id}",
                 },
             )

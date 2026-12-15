@@ -1029,6 +1029,9 @@
     }
 
     function lastMsgForPeer(ip) {
+      if (isCloudMode && ip === cloudRoom) {
+        return allMessages.length ? allMessages[allMessages.length - 1] : null;
+      }
       for (let i = allMessages.length - 1; i >= 0; i--) {
         const m = allMessages[i];
         if (m.peer === ip || (m.targets || []).some(t => t.ip === ip)) return m;
@@ -1130,6 +1133,9 @@
       const isRoomView = isCloudMode && peerSet.has(cloudRoom);
       const list = (msgs || []).filter(m => {
         if (!peerSet.size || isRoomView) return true;
+        if (isCloudMode) {
+          return peerSet.has(m.sender_id) || m.sender_id === cloudClientId;
+        }
         if (peerSet.has(m.peer)) return true;
         return (m.targets || []).some(t => peerSet.has(t.ip));
       });
@@ -1168,7 +1174,7 @@
           : '';
         let bodyHtml = esc(m.text) + audioHtml;
         if (m.kind === 'file') {
-          const mb = ((Number(m.total_bytes || 0)) / (1024 * 1024)).toFixed(2);
+          const mb = ((Number(m.total_bytes ?? m.file_bytes ?? 0)) / (1024 * 1024)).toFixed(2);
           const fcnt = Number(m.file_count || 1);
           bodyHtml = `
             <div class="file-card-msg">
