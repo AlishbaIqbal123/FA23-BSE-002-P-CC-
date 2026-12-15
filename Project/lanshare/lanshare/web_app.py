@@ -648,6 +648,10 @@ def create_lanshare_ui_app(
             return _err(400, "Message text or voice note cannot be empty.")
         if len(voice) > 4_000_000:
             return _err(400, "Voice note is too large (max ~3 MB).")
+        kind = str(body.get("kind") or "text")
+        if kind not in ("text", "call"):
+            kind = "text"
+        extra_meta = {"call_mode": str(body.get("call_mode") or "video")} if kind == "call" else None
         entry = CLOUD_HUB.add_message(
             room_code=room,
             sender_id=cid,
@@ -657,6 +661,8 @@ def create_lanshare_ui_app(
             voice_mime=str(body.get("voice_mime") or "audio/webm"),
             voice_sec=float(body.get("voice_sec") or 0.0),
             reply_to=body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None,
+            kind=kind,
+            file_meta=extra_meta,
         )
         return jsonify({"ok": True, "message": entry})
 

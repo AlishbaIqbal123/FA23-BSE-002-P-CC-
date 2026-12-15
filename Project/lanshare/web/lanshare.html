@@ -1183,7 +1183,19 @@
           ? `<audio controls preload="metadata" class="voice-audio" src="data:${mime};base64,${m.voice_b64}"></audio>`
           : '';
         let bodyHtml = esc(m.text) + audioHtml;
-        if (m.kind === 'file') {
+        if (m.kind === 'call') {
+          const iconSvg = m.call_mode === 'screen'
+            ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>'
+            : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>';
+          bodyHtml = `
+            <div class="file-card-msg">
+              <div class="file-card-ico">${iconSvg}</div>
+              <div style="flex:1;min-width:0;">
+                <div style="font-weight:700;font-size:0.86rem;">${esc(m.text || 'Video Call')}</div>
+                <div class="metric-sub" style="font-size:0.74rem;">${m.call_mode === 'screen' ? 'Screen Share' : 'Video Call'} &middot; ${esc(m.ts || '')}</div>
+              </div>
+            </div>`;
+        } else if (m.kind === 'file') {
           const mb = ((Number(m.total_bytes ?? m.file_bytes ?? 0)) / (1024 * 1024)).toFixed(2);
           const fcnt = Number(m.file_count || 1);
           const dlHref = m.file_b64
@@ -2220,12 +2232,10 @@
         if (fwBanner) fwBanner.style.display = (d.firewall_ok === false) ? 'flex' : 'none';
         chatInitialized = true;
         renderMessages(allMessages);
-        if (cloudClientId) {
-          fetch(`/api/rtc/signal?room=${encodeURIComponent(cloudRoom || 'LOCAL')}&client_id=${encodeURIComponent(cloudClientId)}`)
-            .then(res => res.json())
-            .then(sd => { if (sd.signals?.length) handleRtcSignals(sd.signals); })
-            .catch(() => {});
-        }
+        fetch(`/api/rtc/signal?room=${encodeURIComponent(cloudRoom || 'LOCAL')}&client_id=${encodeURIComponent(_rtcSelfId())}`)
+          .then(res => res.json())
+          .then(sd => { if (sd.signals?.length) handleRtcSignals(sd.signals); })
+          .catch(() => {});
       } catch (e) {}
     }
 
@@ -2238,6 +2248,8 @@
     let rtcCamOn = true;
     let rtcScreenOn = false;
     let pendingOffer = null;
+    let pendingIceCandidates = [];
+    let callStartedAt = 0;
 
     function _rtcSelfId() {
       if (!cloudClientId) {
@@ -2245,6 +2257,37 @@
         try { localStorage.setItem('lanshare_cloud_cid', cloudClientId); } catch (e) {}
       }
       return cloudClientId;
+    }
+
+    async function logCallHistory(text, callMode = 'video') {
+      if (isCloudMode) {
+        const r = await fetch('/api/cloud/chat/send', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            room: cloudRoom,
+            client_id: _rtcSelfId(),
+            sender_name: myDisplayName,
+            text,
+            kind: 'call',
+            call_mode: callMode,
+          }),
+        }).catch(() => null);
+        if (r && r.ok) {
+          const d = await r.json().catch(() => ({}));
+          if (d.message) {
+            allMessages = mergeCloudMessages([{ ...d.message, kind: 'call', call_mode: callMode }]);
+            renderMessages(allMessages);
+          }
+        }
+      } else if (selectedPeers.length) {
+        const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
+        fetch('/local/lanshare/chat/send', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ targets, text, mode: selectedMode }),
+        }).then(() => refresh()).catch(() => {});
+      }
     }
 
     async function sendRtcSignal(toId, type, payload) {
@@ -2270,7 +2313,10 @@
       };
       pc.ontrack = (ev) => {
         const rv = document.getElementById('call-remote-video');
-        if (rv && ev.streams && ev.streams[0]) rv.srcObject = ev.streams[0];
+        if (rv) {
+          rv.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
+          rv.play().catch(() => {});
+        }
         const lbl = document.getElementById('call-status-lbl');
         if (lbl) lbl.textContent = 'Connected';
       };
@@ -2282,6 +2328,14 @@
       return pc;
     }
 
+    async function _flushPendingIce() {
+      if (!rtcPc || !rtcPc.remoteDescription) return;
+      const items = pendingIceCandidates.splice(0, pendingIceCandidates.length);
+      for (const c of items) {
+        try { await rtcPc.addIceCandidate(new RTCIceCandidate(c)); } catch (e) {}
+      }
+    }
+
     async function startCall(withScreen = false) {
       if (!navigator.mediaDevices) {
         return notify('Call Unavailable', 'Camera/Screen API requires HTTPS or localhost.', 'err', 5000);
@@ -2290,6 +2344,7 @@
         return notify('Select Device', 'Pick a device on the left first.', 'warn');
       }
       rtcTargetId = (selectedPeers[0]?.ip && selectedPeers[0].ip !== cloudRoom) ? selectedPeers[0].ip : '*';
+      pendingIceCandidates = [];
       try {
         if (withScreen && navigator.mediaDevices.getDisplayMedia) {
           rtcLocalStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
@@ -2304,6 +2359,7 @@
         return notify('Media Permission Denied', String(e), 'err', 4500);
       }
       rtcMicOn = true;
+      callStartedAt = Date.now();
       document.getElementById('call-local-video').srcObject = rtcLocalStream;
       document.getElementById('call-peer-title').textContent = selectedPeers[0]?.hostname || `Room ${cloudRoom || 'LOCAL'}`;
       document.getElementById('call-status-lbl').textContent = withScreen ? 'Sharing Screen · Ringing...' : 'Calling...';
@@ -2316,6 +2372,7 @@
       const offer = await rtcPc.createOffer();
       await rtcPc.setLocalDescription(offer);
       await sendRtcSignal(rtcTargetId, 'offer', { sdp: offer, screen: withScreen });
+      logCallHistory(withScreen ? 'Started Screen Sharing' : 'Started Video Call', withScreen ? 'screen' : 'video');
     }
 
     async function acceptIncomingCall() {
@@ -2324,19 +2381,22 @@
       pendingOffer = null;
       document.getElementById('incoming-call-bar')?.classList.remove('active');
       rtcTargetId = sig.from_id;
+      const isScreenCall = Boolean(sig.payload?.screen);
       try {
-        rtcLocalStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        rtcLocalStream = await navigator.mediaDevices.getUserMedia({ video: !isScreenCall, audio: true });
       } catch (e) {
         rtcLocalStream = new MediaStream();
       }
+      callStartedAt = Date.now();
       document.getElementById('call-local-video').srcObject = rtcLocalStream;
       document.getElementById('call-peer-title').textContent = sig.from_name || 'Peer';
-      document.getElementById('call-status-lbl').textContent = 'Connecting...';
+      document.getElementById('call-status-lbl').textContent = isScreenCall ? 'Viewing Screen Share...' : 'Connecting...';
       document.getElementById('call-overlay')?.classList.add('active');
 
       rtcPc = _createRtcPc(rtcTargetId);
       rtcLocalStream.getTracks().forEach(t => rtcPc.addTrack(t, rtcLocalStream));
       await rtcPc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+      await _flushPendingIce();
       const ans = await rtcPc.createAnswer();
       await rtcPc.setLocalDescription(ans);
       await sendRtcSignal(rtcTargetId, 'answer', { sdp: ans });
@@ -2345,15 +2405,24 @@
     function declineIncomingCall() {
       if (pendingOffer) {
         sendRtcSignal(pendingOffer.from_id, 'hangup', {}).catch(() => {});
+        logCallHistory('Declined call', pendingOffer.payload?.screen ? 'screen' : 'video');
         pendingOffer = null;
       }
+      pendingIceCandidates = [];
       document.getElementById('incoming-call-bar')?.classList.remove('active');
     }
 
     function endCall(notifyPeer = true) {
+      const wasActive = Boolean(rtcPc);
       if (notifyPeer && rtcPc) {
         sendRtcSignal(rtcTargetId, 'hangup', {}).catch(() => {});
       }
+      if (wasActive && callStartedAt) {
+        const secs = Math.max(1, Math.round((Date.now() - callStartedAt) / 1000));
+        logCallHistory(`Call ended (${secs}s)`, rtcScreenOn ? 'screen' : 'video');
+      }
+      callStartedAt = 0;
+      pendingIceCandidates = [];
       if (rtcPc) { try { rtcPc.close(); } catch (e) {} rtcPc = null; }
       if (rtcLocalStream) { rtcLocalStream.getTracks().forEach(t => t.stop()); rtcLocalStream = null; }
       if (rtcScreenStream) { rtcScreenStream.getTracks().forEach(t => t.stop()); rtcScreenStream = null; }
@@ -2403,14 +2472,21 @@
       for (const sig of signals) {
         if (sig.type === 'offer') {
           pendingOffer = sig;
+          const label = sig.payload?.screen ? 'sharing screen' : 'calling';
           document.getElementById('incoming-call-text').textContent =
-            `${sig.from_name || 'Device'} is ${sig.payload?.screen ? 'sharing screen' : 'calling'}...`;
+            `${sig.from_name || 'Device'} is ${label}...`;
           document.getElementById('incoming-call-bar')?.classList.add('active');
+          notify('Incoming Call', `${sig.from_name || 'Device'} is ${label}`, 'info', 6000);
         } else if (sig.type === 'answer' && rtcPc && sig.payload?.sdp) {
           await rtcPc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+          await _flushPendingIce();
           document.getElementById('call-status-lbl').textContent = 'Connected';
-        } else if (sig.type === 'ice' && rtcPc && sig.payload) {
-          try { await rtcPc.addIceCandidate(new RTCIceCandidate(sig.payload)); } catch (e) {}
+        } else if (sig.type === 'ice' && sig.payload) {
+          if (rtcPc && rtcPc.remoteDescription) {
+            try { await rtcPc.addIceCandidate(new RTCIceCandidate(sig.payload)); } catch (e) {}
+          } else {
+            pendingIceCandidates.push(sig.payload);
+          }
         } else if (sig.type === 'hangup') {
           endCall(false);
           notify('Call Ended', `${sig.from_name || 'Peer'} ended the call.`, 'info', 2500);
