@@ -1325,6 +1325,21 @@ th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
   z-index: 3;
 }
 
+.call-remote-cam-pip {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: min(170px, 28vw);
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 2px solid #53bdeb;
+  background: #202c33;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  z-index: 3;
+  display: none;
+}
+
 .call-controls {
   display: flex;
   align-items: center;
