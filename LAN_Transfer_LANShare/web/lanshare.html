@@ -222,6 +222,14 @@
         </div>
       </div>
 
+      <div id="cloud-room-bar" class="cloud-room-bar">
+        <span style="font-weight:700;">Room: <code id="cloud-room-code">--</code></span>
+        <div class="row" style="gap:4px;">
+          <button class="btn secondary sm" onclick="copyCloudRoomLink()">Share Link</button>
+          <button class="btn secondary sm" onclick="switchCloudRoomPrompt()">Join Room</button>
+        </div>
+      </div>
+
       <div id="install-banner" class="install-banner">
         <img src="/static/icons/icon-192.png" width="34" height="34" alt="" style="border-radius:9px;" />
         <div style="flex:1;min-width:0;">
@@ -1119,8 +1127,9 @@
       const box = document.getElementById('chat-messages');
       if (!box) return;
       const peerSet = new Set(selectedPeers.map(p => p.ip));
+      const isRoomView = isCloudMode && peerSet.has(cloudRoom);
       const list = (msgs || []).filter(m => {
-        if (!peerSet.size) return true;
+        if (!peerSet.size || isRoomView) return true;
         if (peerSet.has(m.peer)) return true;
         return (m.targets || []).some(t => peerSet.has(t.ip));
       });
@@ -1861,9 +1870,9 @@
       updateProfileUI();
     }
 
-    async function ensureCloudJoined() {
+    async function ensureCloudJoined(overrideRoom = '') {
       const urlRoom = new URLSearchParams(location.search).get('room') || '';
-      const savedRoom = urlRoom || localStorage.getItem('lanshare_cloud_room') || '';
+      const savedRoom = overrideRoom || urlRoom || localStorage.getItem('lanshare_custom_room') || '';
       cloudClientId = localStorage.getItem('lanshare_cloud_cid') || '';
       const devType = isMobileUA ? 'mobile' : 'desktop';
       const r = await fetch('/api/cloud/join', {
@@ -1875,13 +1884,38 @@
       cloudRoom = d.room;
       cloudClientId = d.client_id;
       try {
-        localStorage.setItem('lanshare_cloud_room', cloudRoom);
         localStorage.setItem('lanshare_cloud_cid', cloudClientId);
+        if (overrideRoom) localStorage.setItem('lanshare_custom_room', cloudRoom);
       } catch (e) {}
-      if (!selectedPeers.length) {
+      document.getElementById('cloud-room-bar')?.classList.add('active');
+      if (document.getElementById('cloud-room-code')) document.getElementById('cloud-room-code').textContent = cloudRoom;
+      if (!selectedPeers.length || overrideRoom) {
         selectedPeers = [{ ip: cloudRoom, port: 0, hostname: `Room ${cloudRoom}`, transport: 'cloud', online: true }];
         updateActiveHeader();
       }
+    }
+
+    function copyCloudRoomLink() {
+      if (!cloudRoom) return;
+      const url = `${location.origin}/?room=${encodeURIComponent(cloudRoom)}`;
+      navigator.clipboard?.writeText(url).catch(() => {});
+      notify('Invite Link Copied', `Share ${url} with any device.`, 'ok', 3500);
+    }
+
+    async function switchCloudRoomPrompt() {
+      const code = prompt('Enter a Room Code to join (leave blank for same Wi-Fi auto-room):', cloudRoom || '');
+      if (code === null) return;
+      const clean = code.trim().toUpperCase();
+      try {
+        if (!clean) localStorage.removeItem('lanshare_custom_room');
+      } catch (e) {}
+      await ensureCloudJoined(clean);
+      if (!clean) {
+        // Re-join with empty string so server uses same-Wi-Fi IP room
+        cloudRoom = '';
+        await ensureCloudJoined('');
+      }
+      await refresh();
     }
 
     async function refresh() {

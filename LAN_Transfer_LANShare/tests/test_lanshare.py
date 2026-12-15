@@ -351,6 +351,11 @@ def test_flask_cloud_room_mobile_and_chunked_transfer():
     mf = c.get("/manifest.json")
     assert mf.status_code == 200 and mf.json()["short_name"] == "LANShare"
 
+    # Same-Wi-Fi auto-room by X-Forwarded-For public IP
+    w1 = c.post("/api/cloud/join", json={"display_name": "Laptop"}, headers={"X-Forwarded-For": "203.0.113.5"}).json()
+    w2 = c.post("/api/cloud/join", json={"display_name": "Phone"}, headers={"X-Forwarded-For": "203.0.113.5"}).json()
+    assert w1["room"].startswith("WIFI-") and w1["room"] == w2["room"]
+
     j1 = c.post("/api/cloud/join", json={"display_name": "Desktop PC", "device_type": "desktop"}).json()
     room = j1["room"]
     cid1 = j1["client_id"]

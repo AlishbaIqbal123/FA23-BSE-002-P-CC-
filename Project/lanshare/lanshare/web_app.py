@@ -587,8 +587,18 @@ def create_lanshare_ui_app(
     @app.post("/api/cloud/join")
     def cloud_join():
         body = _jbody()
+        req_room = str(body.get("room") or "").strip().upper()
+        if not req_room:
+            pub_ip = (
+                request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+                or request.headers.get("X-Real-IP", "").strip()
+                or request.remote_addr
+                or ""
+            )
+            if pub_ip:
+                req_room = "WIFI-" + hashlib.sha256(pub_ip.encode("utf-8")).hexdigest()[:4].upper()
         res = CLOUD_HUB.join_room(
-            room_code=str(body.get("room") or ""),
+            room_code=req_room,
             client_id=str(body.get("client_id") or ""),
             display_name=str(body.get("display_name") or "Device"),
             device_type=str(body.get("device_type") or "desktop"),
