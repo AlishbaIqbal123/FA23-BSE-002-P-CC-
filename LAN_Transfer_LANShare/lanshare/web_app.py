@@ -697,13 +697,38 @@ def create_lanshare_ui_app(
                 "latency_ms": None,
             }
 
+    def _path_meta(p_str: str) -> dict[str, Any]:
+        if not p_str:
+            return {"path": ""}
+        p = Path(p_str)
+        is_dir = p.is_dir()
+        size_b = 0
+        file_cnt = 1
+        try:
+            if is_dir:
+                files = [f for f in p.rglob("*") if f.is_file()]
+                file_cnt = len(files)
+                size_b = sum(f.stat().st_size for f in files)
+            elif p.exists():
+                size_b = p.stat().st_size
+        except OSError:
+            pass
+        return {
+            "path": p_str,
+            "name": p.name,
+            "is_dir": is_dir,
+            "size_bytes": size_b,
+            "file_count": file_cnt,
+            "ext": "FOLDER" if is_dir else (p.suffix.lstrip(".").upper() or "FILE"),
+        }
+
     @app.post("/local/lanshare/pick-file")
     def pick_file():
-        return {"path": _pick_dialog(folder=False)}
+        return _path_meta(_pick_dialog(folder=False))
 
     @app.post("/local/lanshare/pick-folder")
     def pick_folder():
-        return {"path": _pick_dialog(folder=True)}
+        return _path_meta(_pick_dialog(folder=True))
 
     @app.post("/local/lanshare/save-dir")
     def set_save_dir(body: PathBody):

@@ -112,6 +112,9 @@
     <!-- 1. Far-Left Slim Icon Rail -->
     <aside class="wa-rail">
       <div class="rail-group">
+        <button id="sidebar-toggle-btn" class="rail-btn" title="Collapse / Expand Sidebar" onclick="toggleSidebar()">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </button>
         <button class="rail-btn active" data-nav="chats" title="Chats &amp; File Transfer" onclick="showMainView('chats')">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span id="chat-unread-badge" class="rail-badge">0</span>
@@ -138,7 +141,7 @@
     </aside>
 
     <!-- 2. Left-Middle WhatsApp Device / Chat List -->
-    <section class="wa-list-pane" aria-label="Choose Device(s) on Same Network">
+    <section id="wa-list-pane" class="wa-list-pane" aria-label="Choose Device(s) on Same Network">
       <div class="list-header">
         <div class="list-title">
           <svg width="30" height="30" viewBox="0 0 36 36" fill="none" aria-label="Custom Logo">
@@ -251,7 +254,40 @@
         </div>
 
         <!-- Active Conversation + Transfer Pane (Shown when 1+ device selected) -->
-        <div id="chat-active" style="display:none;flex-direction:column;height:100%;">
+        <div id="chat-active" style="display:none;flex-direction:column;height:100%;position:relative;">
+          <!-- WhatsApp-Style Attachment Preview Overlay -->
+          <div id="attach-preview" class="attach-preview">
+            <div class="attach-top">
+              <button class="icon-btn" title="Cancel" onclick="closeAttachPreview()">&#10005;</button>
+              <div id="attach-filename" class="attach-filename">File</div>
+              <div style="width:34px;"></div>
+            </div>
+            <div class="attach-center">
+              <div class="attach-card">
+                <div id="attach-card-ico" style="color:var(--wa-green);">
+                  <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                </div>
+                <div id="attach-status-lbl" style="font-weight:700;font-size:1rem;">Ready to send</div>
+                <div id="attach-meta" class="metric-sub">--</div>
+                <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;margin-top:6px;cursor:pointer;">
+                  <input id="attach-zip-chk" type="checkbox" onchange="document.getElementById('zip-chk').checked=this.checked" />
+                  Compress as .zip
+                </label>
+              </div>
+              <input id="attach-caption" class="attach-caption" placeholder="Add a caption (optional)..."
+                     onkeydown="if(event.key==='Enter'){ event.preventDefault(); confirmAttachSend(); }" />
+            </div>
+            <div class="attach-bottom">
+              <div style="width:52px;"></div>
+              <div class="attach-thumbs">
+                <div id="attach-thumb-ext" class="attach-thumb">FILE</div>
+                <button class="attach-add" title="Choose another file" onclick="pickFile()">&#43;</button>
+              </div>
+              <button class="attach-send-btn" title="Send" onclick="confirmAttachSend()">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              </button>
+            </div>
+          </div>
           <header class="chat-header">
             <div class="chat-peer-info">
               <span id="active-peer-avatar" class="avatar-circle">PC</span>
@@ -1387,16 +1423,70 @@
     }
 
     /* ---- File & Folder Transfers ---- */
+    function toggleSidebar() {
+      const pane = document.getElementById('wa-list-pane');
+      if (!pane) return;
+      pane.classList.toggle('collapsed');
+      document.getElementById('sidebar-toggle-btn')?.classList.toggle('active', pane.classList.contains('collapsed'));
+    }
+
+    function openAttachPreview(meta) {
+      if (!meta || !meta.path) return;
+      document.getElementById('src-path').value = meta.path;
+      const mb = ((Number(meta.size_bytes || 0)) / (1024 * 1024)).toFixed(2);
+      const ext = meta.ext || (meta.is_dir ? 'FOLDER' : 'FILE');
+      document.getElementById('attach-filename').textContent = meta.name || meta.path;
+      document.getElementById('attach-meta').textContent = meta.is_dir
+        ? `${meta.file_count || 0} file(s) · ${mb} MB · Folder`
+        : `${mb} MB · ${ext}`;
+      document.getElementById('attach-thumb-ext').textContent = ext.slice(0, 6);
+      document.getElementById('attach-zip-chk').checked = document.getElementById('zip-chk')?.checked || false;
+      document.getElementById('attach-caption').value = '';
+      document.getElementById('attach-preview')?.classList.add('open');
+      setTimeout(() => document.getElementById('attach-caption')?.focus(), 50);
+    }
+
+    function closeAttachPreview() {
+      document.getElementById('attach-preview')?.classList.remove('open');
+    }
+
+    async function confirmAttachSend() {
+      const cap = (document.getElementById('attach-caption')?.value || '').trim();
+      const zipOn = document.getElementById('attach-zip-chk')?.checked || false;
+      if (document.getElementById('zip-chk')) document.getElementById('zip-chk').checked = zipOn;
+      closeAttachPreview();
+      if (cap && selectedPeers.length) {
+        const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
+        const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
+          ? selectedPeers[0].transport
+          : selectedMode;
+        fetch('/local/lanshare/chat/send', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ targets, text: cap, mode: targetMode }),
+        }).catch(() => {});
+      }
+      await startSend();
+    }
+
     async function pickFile() {
       const r = await fetch('/local/lanshare/pick-file', { method: 'POST' });
       const d = await r.json();
-      if (d.path) document.getElementById('src-path').value = d.path;
+      if (d.path) {
+        document.getElementById('src-path').value = d.path;
+        if (!selectedPeers.length && knownPeers.length) selectSingleDevice(knownPeers[0]);
+        if (selectedPeers.length) openAttachPreview(d);
+      }
       return d.path || '';
     }
     async function pickFolder() {
       const r = await fetch('/local/lanshare/pick-folder', { method: 'POST' });
       const d = await r.json();
-      if (d.path) document.getElementById('src-path').value = d.path;
+      if (d.path) {
+        document.getElementById('src-path').value = d.path;
+        if (!selectedPeers.length && knownPeers.length) selectSingleDevice(knownPeers[0]);
+        if (selectedPeers.length) openAttachPreview(d);
+      }
       return d.path || '';
     }
     async function quickPickAndStart(kind) {
