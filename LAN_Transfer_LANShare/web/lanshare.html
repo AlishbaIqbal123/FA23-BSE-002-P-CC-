@@ -45,7 +45,7 @@
         <div id="call-peer-title" style="font-weight:700;font-size:1.02rem;">Call</div>
         <div id="call-status-lbl" style="font-size:0.78rem;color:#8696a0;">Connecting...</div>
       </div>
-      <button class="btn secondary sm" onclick="endCall(true)">Minimize / End</button>
+      <button class="btn secondary sm" onclick="endCall(true)">End Call</button>
     </div>
     <div class="call-stage">
       <video id="call-remote-video" class="call-remote-video" autoplay playsinline></video>
@@ -2337,12 +2337,13 @@
         } else if (pc.connectionState === 'disconnected') {
           if (lbl) lbl.textContent = 'Reconnecting...';
         } else if (pc.connectionState === 'failed') {
+          if (lbl) lbl.textContent = 'Connection weak (retrying)...';
           setTimeout(() => {
             if (rtcPc === pc && pc.connectionState === 'failed') {
               notify('Call Connection Failed', 'Peer-to-peer connection failed across networks.', 'err', 4500);
               endCall(false);
             }
-          }, 3000);
+          }, 10000);
         } else if (pc.connectionState === 'closed') {
           if (rtcPc === pc) endCall(false);
         }
@@ -2448,13 +2449,10 @@
       document.getElementById('call-overlay')?.classList.add('active');
 
       rtcPc = _createRtcPc(rtcTargetId);
+      await rtcPc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
       if (rtcLocalStream.getTracks().length) {
         rtcLocalStream.getTracks().forEach(t => rtcPc.addTrack(t, rtcLocalStream));
-      } else {
-        rtcPc.addTransceiver('video', { direction: 'recvonly' });
-        rtcPc.addTransceiver('audio', { direction: 'recvonly' });
       }
-      await rtcPc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
       await _flushPendingIce();
       const ans = await rtcPc.createAnswer();
       await rtcPc.setLocalDescription(ans);
@@ -2486,6 +2484,9 @@
       if (rtcPc) { try { rtcPc.close(); } catch (e) {} rtcPc = null; }
       if (rtcLocalStream) { rtcLocalStream.getTracks().forEach(t => t.stop()); rtcLocalStream = null; }
       if (rtcScreenStream) { rtcScreenStream.getTracks().forEach(t => t.stop()); rtcScreenStream = null; }
+      rtcRemoteStream = null;
+      const rv = document.getElementById('call-remote-video'); if (rv) rv.srcObject = null;
+      const lv = document.getElementById('call-local-video'); if (lv) lv.srcObject = null;
       rtcScreenOn = false;
       document.getElementById('call-overlay')?.classList.remove('active');
       document.getElementById('incoming-call-bar')?.classList.remove('active');
