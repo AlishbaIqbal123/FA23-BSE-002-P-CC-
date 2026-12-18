@@ -921,6 +921,26 @@ def create_lanshare_ui_app(
         )
         return jsonify({"ok": True, **res})
 
+    @app.get("/api/admin/groups")
+    @_require_super_admin
+    def admin_list_groups():
+        return jsonify({"ok": True, "groups": hub.list_all_groups(admin_mgr=admin)})
+
+    @app.delete("/api/admin/groups/<room_code>/<group_id>")
+    @_require_super_admin
+    def admin_delete_group(room_code: str, group_id: str):
+        try:
+            res = hub.delete_group(room_code, group_id, actor_id="SUPER_ADMIN", is_super_admin=True)
+        except KeyError as exc:
+            return _err(404, str(exc))
+        admin.log_audit(
+            "group.delete",
+            f"{res['room']}/{res['name']} ({group_id})",
+            f"Removed group and {res['removed_files']} file(s)",
+            actor_ip=_client_ip(),
+        )
+        return jsonify(res)
+
     @app.get("/api/admin/audit")
     @_require_super_admin
     def admin_get_audit():
@@ -952,12 +972,26 @@ def create_lanshare_ui_app(
                 display_name=str(body.get("display_name") or "Device"),
                 device_type=str(body.get("device_type") or "desktop"),
                 client_ip=pub_ip,
+                pub_key_jwk=body.get("pub_key_jwk") if isinstance(body.get("pub_key_jwk"), dict) else None,
+                key_fingerprint=str(body.get("key_fingerprint") or ""),
                 admin_mgr=admin,
                 is_admin=bool(_current_admin()),
             )
             return jsonify(res)
         except PolicyError as exc:
             return _err(exc.status_code, str(exc))
+
+    @app.post("/api/cloud/keys")
+    def cloud_update_keys():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        pub_key_jwk = body.get("pub_key_jwk")
+        fp = str(body.get("key_fingerprint") or "")
+        if not room or not cid or not isinstance(pub_key_jwk, dict):
+            return _err(400, "room, client_id, and pub_key_jwk are required.")
+        hub.update_peer_key(room, cid, pub_key_jwk, fp)
+        return jsonify({"ok": True})
 
     @app.post("/api/cloud/profile")
     def cloud_profile():
@@ -996,6 +1030,8 @@ def create_lanshare_ui_app(
                     "policies": admin.public_policies(),
                     "peers": [],
                     "messages": [],
+                    "dm_messages": [],
+                    "groups": [],
                     "rtc_signals": [],
                 }), 403
         state = hub.get_room_state(room, cid, admin_mgr=admin)
@@ -1013,14 +1049,18 @@ def create_lanshare_ui_app(
         sname = str(body.get("sender_name") or "Device").strip()
         text = str(body.get("text") or "").strip()
         voice = str(body.get("voice_b64") or "").strip()
+        recipient_id = str(body.get("recipient_id") or "").strip()
+        group_id = str(body.get("group_id") or "").strip()
+        e2ee = body.get("e2ee") if isinstance(body.get("e2ee"), dict) else None
+        has_ct = bool(e2ee and e2ee.get("ct"))
         if not room:
             return _err(400, "Room code is required.")
-        if not text and not voice:
-            return _err(400, "Message text or voice note cannot be empty.")
-        if len(voice) > 4_000_000:
-            return _err(400, "Voice note is too large (max ~3 MB).")
+        if not text and not voice and not has_ct:
+            return _err(400, "Message text, voice note, or encrypted payload cannot be empty.")
+        if len(voice) > 4_000_000 or (has_ct and len(str(e2ee.get("ct", ""))) > 5_500_000):
+            return _err(400, "Message payload is too large.")
         kind = str(body.get("kind") or "text")
-        if kind not in ("text", "call"):
+        if kind not in ("text", "call", "voice"):
             kind = "text"
         extra_meta = {"call_mode": str(body.get("call_mode") or "video")} if kind == "call" else None
         try:
@@ -1035,6 +1075,9 @@ def create_lanshare_ui_app(
                 reply_to=body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None,
                 kind=kind,
                 file_meta=extra_meta,
+                recipient_id=recipient_id,
+                group_id=group_id,
+                e2ee=e2ee if has_ct else None,
                 client_ip=_client_ip(),
                 admin_mgr=admin,
                 is_admin=bool(_current_admin()),
@@ -1049,9 +1092,22 @@ def create_lanshare_ui_app(
         room = str(body.get("room") or "").strip().upper()
         mid = str(body.get("id") or "").strip()
         text = str(body.get("text") or "").strip()
-        if not text:
+        e2ee = body.get("e2ee") if isinstance(body.get("e2ee"), dict) else None
+        if not text and not (e2ee and e2ee.get("ct")):
             return _err(400, "Edited message cannot be empty.")
-        if not hub.edit_message(room, mid, text):
+        try:
+            ok = hub.edit_message(
+                room,
+                mid,
+                new_text=text,
+                e2ee=e2ee,
+                sender_id=str(body.get("client_id") or "").strip(),
+                recipient_id=str(body.get("recipient_id") or "").strip(),
+                group_id=str(body.get("group_id") or "").strip(),
+            )
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        if not ok:
             return _err(404, "Message not found.")
         return jsonify({"ok": True})
 
@@ -1060,7 +1116,15 @@ def create_lanshare_ui_app(
         body = _jbody()
         room = str(body.get("room") or "").strip().upper()
         mid = str(body.get("id") or "").strip()
-        if not hub.delete_message(room, mid):
+        ok = hub.delete_message(
+            room,
+            mid,
+            sender_id=str(body.get("client_id") or "").strip(),
+            recipient_id=str(body.get("recipient_id") or "").strip(),
+            group_id=str(body.get("group_id") or "").strip(),
+            is_admin=bool(_current_admin()),
+        )
+        if not ok:
             return _err(404, "Message not found.")
         return jsonify({"ok": True})
 
@@ -1069,8 +1133,180 @@ def create_lanshare_ui_app(
         body = _jbody()
         room = str(body.get("room") or "").strip().upper()
         if room:
-            hub.clear_messages(room)
+            hub.clear_messages(
+                room,
+                sender_id=str(body.get("client_id") or "").strip(),
+                recipient_id=str(body.get("recipient_id") or "").strip(),
+                group_id=str(body.get("group_id") or "").strip(),
+                is_admin=bool(_current_admin()),
+            )
         return jsonify({"ok": True})
+
+    # --- WhatsApp-Style Cloud Group Endpoints ---
+
+    @app.post("/api/cloud/groups/create")
+    def cloud_group_create():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        cname = str(body.get("creator_name") or "Device").strip()
+        name = str(body.get("name") or "").strip()
+        if not room or not cid:
+            return _err(400, "room and client_id are required.")
+        try:
+            grp = hub.create_group(
+                room_code=room,
+                creator_id=cid,
+                creator_name=cname,
+                name=name,
+                member_ids=body.get("member_ids") or [],
+                member_keys=body.get("member_keys") if isinstance(body.get("member_keys"), dict) else None,
+                description=str(body.get("description") or ""),
+                only_admins_send=bool(body.get("only_admins_send", False)),
+                client_ip=_client_ip(),
+                admin_mgr=admin,
+                is_admin=bool(_current_admin()),
+            )
+            return jsonify({"ok": True, "group": grp})
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/groups/<group_id>/members/add")
+    def cloud_group_add_members(group_id: str):
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        try:
+            grp = hub.add_group_members(
+                room_code=room,
+                group_id=group_id,
+                actor_id=cid,
+                member_ids=body.get("member_ids") or [],
+                member_keys=body.get("member_keys") if isinstance(body.get("member_keys"), dict) else None,
+                is_super_admin=bool(_current_admin()),
+            )
+            return jsonify({"ok": True, "group": grp})
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except KeyError as exc:
+            return _err(404, str(exc))
+
+    @app.post("/api/cloud/groups/<group_id>/members/remove")
+    def cloud_group_remove_member(group_id: str):
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        target_id = str(body.get("target_id") or "").strip()
+        try:
+            grp = hub.remove_group_member(
+                room_code=room,
+                group_id=group_id,
+                actor_id=cid,
+                target_id=target_id,
+                rotated_member_keys=body.get("member_keys") if isinstance(body.get("member_keys"), dict) else None,
+                is_super_admin=bool(_current_admin()),
+            )
+            return jsonify({"ok": True, "group": grp})
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except KeyError as exc:
+            return _err(404, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/groups/<group_id>/role")
+    def cloud_group_role(group_id: str):
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        target_id = str(body.get("target_id") or "").strip()
+        role = str(body.get("role") or "member").strip()
+        try:
+            grp = hub.set_group_member_role(
+                room_code=room,
+                group_id=group_id,
+                actor_id=cid,
+                target_id=target_id,
+                role=role,
+                is_super_admin=bool(_current_admin()),
+            )
+            return jsonify({"ok": True, "group": grp})
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except KeyError as exc:
+            return _err(404, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/groups/<group_id>/settings")
+    def cloud_group_settings(group_id: str):
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        try:
+            grp = hub.update_group_settings(
+                room_code=room,
+                group_id=group_id,
+                actor_id=cid,
+                name=body.get("name") if "name" in body else None,
+                description=body.get("description") if "description" in body else None,
+                only_admins_send=body.get("only_admins_send") if "only_admins_send" in body else None,
+                is_super_admin=bool(_current_admin()),
+            )
+            return jsonify({"ok": True, "group": grp})
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except KeyError as exc:
+            return _err(404, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/groups/<group_id>/keys/rotate")
+    def cloud_group_rotate_keys(group_id: str):
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        try:
+            grp = hub.rotate_group_keys(
+                room_code=room,
+                group_id=group_id,
+                actor_id=cid,
+                member_keys=body.get("member_keys") if isinstance(body.get("member_keys"), dict) else {},
+                is_super_admin=bool(_current_admin()),
+            )
+            return jsonify({"ok": True, "group": grp})
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except KeyError as exc:
+            return _err(404, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/groups/<group_id>/leave")
+    def cloud_group_leave(group_id: str):
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        try:
+            res = hub.leave_group(room, group_id, cid)
+            return jsonify(res)
+        except KeyError as exc:
+            return _err(404, str(exc))
+
+    @app.delete("/api/cloud/groups/<group_id>")
+    def cloud_group_delete(group_id: str):
+        body = _jbody()
+        room = str(body.get("room") or request.args.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or request.args.get("client_id") or "").strip()
+        try:
+            res = hub.delete_group(room, group_id, actor_id=cid, is_super_admin=bool(_current_admin()))
+            return jsonify(res)
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except KeyError as exc:
+            return _err(404, str(exc))
 
     @app.post("/api/cloud/upload/init")
     def cloud_upload_init():
@@ -1087,6 +1323,10 @@ def create_lanshare_ui_app(
                 sender_id=str(body.get("client_id") or ""),
                 sender_name=str(body.get("sender_name") or "Device"),
                 mime=str(body.get("mime") or "application/octet-stream"),
+                recipient_id=str(body.get("recipient_id") or ""),
+                group_id=str(body.get("group_id") or ""),
+                e2ee_file=bool(body.get("e2ee_file", False)),
+                e2ee=body.get("e2ee") if isinstance(body.get("e2ee"), dict) else None,
                 client_ip=_client_ip(),
                 admin_mgr=admin,
                 is_admin=bool(_current_admin()),
@@ -1112,8 +1352,9 @@ def create_lanshare_ui_app(
     def cloud_upload_complete(file_id: str):
         body = _jbody()
         reply_to = body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None
+        e2ee = body.get("e2ee") if isinstance(body.get("e2ee"), dict) else None
         try:
-            res = hub.finalize_file(file_id, reply_to=reply_to, admin_mgr=admin, is_admin=bool(_current_admin()))
+            res = hub.finalize_file(file_id, reply_to=reply_to, e2ee=e2ee, admin_mgr=admin, is_admin=bool(_current_admin()))
             return jsonify(res)
         except KeyError as exc:
             return _err(404, str(exc))
@@ -1129,6 +1370,15 @@ def create_lanshare_ui_app(
         if not room:
             return _err(400, "Room code is required.")
         data = up.read()
+        e2ee_raw = request.form.get("e2ee") or ""
+        e2ee_obj = None
+        if e2ee_raw:
+            try:
+                parsed = json.loads(e2ee_raw)
+                if isinstance(parsed, dict):
+                    e2ee_obj = parsed
+            except json.JSONDecodeError:
+                pass
         try:
             res = hub.add_direct_file(
                 room_code=room,
@@ -1137,6 +1387,10 @@ def create_lanshare_ui_app(
                 sender_id=str(request.form.get("client_id") or ""),
                 sender_name=str(request.form.get("sender_name") or "Device"),
                 mime=up.mimetype or "application/octet-stream",
+                recipient_id=str(request.form.get("recipient_id") or ""),
+                group_id=str(request.form.get("group_id") or ""),
+                e2ee_file=str(request.form.get("e2ee_file") or "") in ("1", "true", "yes"),
+                e2ee=e2ee_obj,
                 client_ip=_client_ip(),
                 admin_mgr=admin,
                 is_admin=bool(_current_admin()),

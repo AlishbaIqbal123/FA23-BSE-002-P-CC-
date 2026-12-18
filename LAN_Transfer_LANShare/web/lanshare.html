@@ -192,6 +192,94 @@
     </div>
   </div>
 
+  <!-- Create WhatsApp Group Modal -->
+  <div id="create-group-modal" class="modal-backdrop" onclick="if(event.target===this) closeCreateGroupModal()">
+    <div class="modal-card" style="width:min(460px,94vw);">
+      <div class="card-head">
+        <div>
+          <div class="card-title">New Encrypted Group</div>
+          <div class="metric-sub">End-to-end encrypted group chat &amp; file sharing</div>
+        </div>
+        <button class="icon-btn" onclick="closeCreateGroupModal()">&#10005;</button>
+      </div>
+      <input id="cg-name" maxlength="50" placeholder="Group name (e.g. Project Team)" />
+      <input id="cg-desc" maxlength="200" placeholder="Group description (optional)" />
+      <label class="sa-toggle-row" style="padding:8px 10px;">
+        <span style="font-size:0.8rem;"><strong>Only Admins Can Send</strong><div class="metric-sub" style="font-size:0.72rem;">Announcement-style group</div></span>
+        <input id="cg-admins-only" type="checkbox" />
+      </label>
+      <div>
+        <div class="metric-sub" style="font-weight:700;margin-bottom:6px;">Select People / Devices to Add</div>
+        <div id="cg-member-list" class="member-pick-list"></div>
+      </div>
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn secondary" onclick="closeCreateGroupModal()">Cancel</button>
+        <button class="btn" onclick="submitCreateGroup()">Create Group</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- WhatsApp Group Info & Member Management Modal -->
+  <div id="group-info-modal" class="modal-backdrop" onclick="if(event.target===this) closeGroupInfoModal()">
+    <div class="modal-card wide" style="width:min(560px,95vw);">
+      <div class="card-head">
+        <div>
+          <div id="gi-title" class="card-title">Group Info</div>
+          <div id="gi-sub" class="metric-sub">--</div>
+        </div>
+        <button class="icon-btn" onclick="closeGroupInfoModal()">&#10005;</button>
+      </div>
+      <div id="gi-admin-settings" style="display:none;flex-direction:column;gap:8px;">
+        <div class="row">
+          <input id="gi-edit-name" style="flex:1;" maxlength="50" placeholder="Group name" />
+          <button class="btn sm" onclick="saveGroupSettingsUI()">Save Info</button>
+        </div>
+        <input id="gi-edit-desc" maxlength="200" placeholder="Group description" />
+        <label class="sa-toggle-row" style="padding:8px 10px;">
+          <span style="font-size:0.8rem;"><strong>Only Admins Can Send Messages</strong></span>
+          <input id="gi-admins-only" type="checkbox" onchange="saveGroupSettingsUI()" />
+        </label>
+      </div>
+      <div>
+        <div class="card-title" style="font-size:0.86rem;margin-bottom:6px;">Members</div>
+        <div id="gi-members-list" class="member-pick-list" style="max-height:200px;"></div>
+      </div>
+      <div id="gi-add-section" style="display:none;flex-direction:column;gap:6px;">
+        <div class="card-title" style="font-size:0.86rem;">Add People / Devices</div>
+        <div id="gi-add-list" class="member-pick-list" style="max-height:140px;"></div>
+        <div class="row" style="justify-content:flex-end;">
+          <button class="btn sm" onclick="submitAddGroupMembers()">Add Selected</button>
+        </div>
+      </div>
+      <div class="row" style="justify-content:space-between;border-top:1px solid var(--border);padding-top:10px;">
+        <div class="row">
+          <button id="gi-rotate-btn" class="btn secondary sm" style="display:none;" onclick="rotateGroupKeyUI()">Rotate E2EE Key</button>
+          <button class="btn secondary sm" onclick="openSecurityModal()">E2EE Security</button>
+        </div>
+        <div class="row">
+          <button class="btn danger sm" onclick="leaveActiveGroupUI()">Leave Group</button>
+          <button id="gi-delete-btn" class="btn danger sm" style="display:none;" onclick="deleteActiveGroupUI()">Delete Group</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- End-to-End Encryption Security Code Modal -->
+  <div id="security-modal" class="modal-backdrop" onclick="if(event.target===this) closeSecurityModal()">
+    <div class="modal-card" style="width:min(440px,94vw);">
+      <div class="card-head">
+        <div class="card-title">End-to-End Encryption</div>
+        <button class="icon-btn" onclick="closeSecurityModal()">&#10005;</button>
+      </div>
+      <div id="sec-desc" class="metric-sub">Messages, voice notes, and files in this chat are secured with ECDH P-256 + AES-256-GCM encryption. Even the server and Super Admin cannot read plaintext messages.</div>
+      <div id="sec-code-box" class="safety-code-box">--</div>
+      <div id="sec-details" class="metric-sub" style="font-family:Consolas,monospace;font-size:0.75rem;"></div>
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn sm" onclick="closeSecurityModal()">Done</button>
+      </div>
+    </div>
+  </div>
+
   <div class="wa-app">
     <!-- 1. Far-Left Slim Icon Rail -->
     <aside class="wa-rail">
@@ -254,23 +342,27 @@
           <span id="rx-pill" class="pill warn" style="font-size:0.68rem;">Starting...</span>
         </div>
         <div class="row" style="gap:2px;">
+          <button id="new-group-btn" class="icon-btn" title="New Encrypted Group" onclick="openCreateGroupModal()">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+          </button>
           <button class="icon-btn" title="Refresh Devices" onclick="discoverPeers(true)">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
-          <button class="icon-btn" title="Add Device by IP" onclick="openAddIpModal()">
+          <button id="add-ip-btn" class="icon-btn" title="Add Device by IP" onclick="openAddIpModal()">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           </button>
-          <button class="icon-btn" title="Select All (Broadcast)" onclick="selectAllDevices()">
+          <button id="select-all-btn" class="icon-btn" title="Select All (Broadcast)" onclick="selectAllDevices()">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           </button>
         </div>
       </div>
 
       <div id="cloud-room-bar" class="cloud-room-bar">
-        <span style="font-weight:700;">Room: <code id="cloud-room-code">--</code></span>
+        <span style="font-weight:700;">Network: <code id="cloud-room-code">--</code></span>
         <div class="row" style="gap:4px;">
-          <button class="btn secondary sm" onclick="copyCloudRoomLink()">Share Link</button>
-          <button class="btn secondary sm" onclick="switchCloudRoomPrompt()">Join Room</button>
+          <button class="btn secondary sm" onclick="openCreateGroupModal()">+ Group</button>
+          <button class="btn secondary sm" onclick="copyCloudRoomLink()">Invite</button>
+          <button class="btn secondary sm" onclick="switchCloudRoomPrompt()">Switch</button>
         </div>
       </div>
 
@@ -289,6 +381,9 @@
       </div>
 
       <div class="filter-pills">
+        <button id="fp-all" class="f-pill" style="display:none;" onclick="setListFilter('all')">All</button>
+        <button id="fp-people" class="f-pill" style="display:none;" onclick="setListFilter('people')">People</button>
+        <button id="fp-groups" class="f-pill" style="display:none;" onclick="setListFilter('groups')">Groups (<span id="cnt-groups">0</span>)</button>
         <button id="fp-wifi" class="f-pill active" onclick="setListFilter('wifi')">Through Same Wi-Fi</button>
         <button id="fp-lan" class="f-pill" onclick="setListFilter('lan')">Through Direct LAN</button>
         <button id="fp-archived" class="f-pill" onclick="setListFilter('archived')">Archived (<span id="cnt-archived">0</span>)</button>
@@ -429,6 +524,10 @@
               <div style="min-width:0;">
                 <div class="row" style="gap:6px;flex-wrap:nowrap;">
                   <div id="active-peer-name" style="font-weight:700;font-size:0.98rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Device</div>
+                  <button id="hdr-e2ee-pill" class="e2ee-pill" style="display:none;" title="Verify End-to-End Encryption" onclick="openSecurityModal()">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    <span>E2EE</span>
+                  </button>
                   <button id="hdr-rename-btn" class="icon-btn" style="width:26px;height:26px;" title="Rename Contact" onclick="openContactModal()">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                   </button>
@@ -437,6 +536,7 @@
               </div>
             </div>
             <div class="chat-header-actions">
+              <button id="hdr-group-info-btn" class="btn secondary sm" style="display:none;" onclick="openGroupInfoModal()">Group Info</button>
               <button class="btn secondary sm" title="Video Call (Camera)" onclick="startCall({ cam: true, screen: false })">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
               </button>
@@ -811,6 +911,21 @@
                 </table>
               </div>
             </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">Active WhatsApp Groups (E2EE Metadata)</div>
+                <button class="btn secondary sm" onclick="saLoadGroups()">Reload</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Group</th><th>Network</th><th>Members</th><th>Msgs</th><th>E2EE Key</th><th>Actions</th></tr>
+                  </thead>
+                  <tbody id="sa-groups-body"></tbody>
+                </table>
+              </div>
+            </div>
           </div>
 
           <!-- Sub-tab 3: Users & Bans -->
@@ -983,6 +1098,314 @@
     let pendingBrowserFiles = [];
     const isMobileUA = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
     const isLocalHost = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+
+    /* ---- Web Crypto End-to-End Encryption Engine (ECDH P-256 + HKDF-SHA256 + AES-256-GCM) ---- */
+    let cloudGroups = [];
+    let cloudDmMessages = [];
+    let cloudUiInitialized = false;
+    const unreadByConv = new Map();
+    const seenAdminNoticeIds = new Set();
+    const e2eeDecryptedCache = new Map(); // msg.id + edited -> decrypted payload
+
+    const E2EE = {
+      available: Boolean(window.crypto && window.crypto.subtle),
+      privKey: null,
+      pubKey: null,
+      pubJwk: null,
+      fingerprint: '',
+      dmKeyCache: new Map(),    // peerId:pubHash -> CryptoKey
+      groupKeyCache: new Map(), // gid:vN -> { key: CryptoKey, raw: Uint8Array }
+
+      b64Encode(bytes) {
+        const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        let bin = '';
+        const step = 0x8000;
+        for (let i = 0; i < u8.length; i += step) {
+          bin += String.fromCharCode.apply(null, u8.subarray(i, i + step));
+        }
+        return btoa(bin);
+      },
+
+      b64Decode(b64) {
+        const bin = atob(b64);
+        const u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        return u8;
+      },
+
+      async fingerprintForJwk(jwk) {
+        if (!this.available || !jwk) return '';
+        const canon = JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y });
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canon));
+        const hex = Array.from(new Uint8Array(digest)).slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+        return hex.match(/.{1,4}/g).join('-');
+      },
+
+      async init() {
+        if (!this.available) return false;
+        if (this.privKey && this.pubJwk) return true;
+        try {
+          const saved = JSON.parse(localStorage.getItem('lanshare_e2ee_id_v1') || 'null');
+          if (saved && saved.privJwk && saved.pubJwk) {
+            this.privKey = await crypto.subtle.importKey('jwk', saved.privJwk, { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey', 'deriveBits']);
+            this.pubKey = await crypto.subtle.importKey('jwk', saved.pubJwk, { name: 'ECDH', namedCurve: 'P-256' }, true, []);
+            this.pubJwk = saved.pubJwk;
+            this.fingerprint = saved.fingerprint || await this.fingerprintForJwk(saved.pubJwk);
+            return true;
+          }
+        } catch (e) {}
+        const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey', 'deriveBits']);
+        const pubJwk = await crypto.subtle.exportKey('jwk', kp.publicKey);
+        const privJwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+        const fp = await this.fingerprintForJwk(pubJwk);
+        this.privKey = kp.privateKey;
+        this.pubKey = kp.publicKey;
+        this.pubJwk = pubJwk;
+        this.fingerprint = fp;
+        try {
+          localStorage.setItem('lanshare_e2ee_id_v1', JSON.stringify({ pubJwk, privJwk, fingerprint: fp }));
+        } catch (e) {}
+        return true;
+      },
+
+      async deriveSharedAesKey(peerPubJwk, infoStr) {
+        await this.init();
+        if (!this.available || !peerPubJwk || !this.privKey) return null;
+        const cacheKey = `${infoStr}:${peerPubJwk.x}:${peerPubJwk.y}`;
+        if (this.dmKeyCache.has(cacheKey)) return this.dmKeyCache.get(cacheKey);
+        const peerPub = await crypto.subtle.importKey('jwk', peerPubJwk, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+        const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: peerPub }, this.privKey, 256);
+        const hkdfKey = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+        const aesKey = await crypto.subtle.deriveKey(
+          {
+            name: 'HKDF',
+            hash: 'SHA-256',
+            salt: new TextEncoder().encode('lanshare-e2ee-v1'),
+            info: new TextEncoder().encode(infoStr),
+          },
+          hkdfKey,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['encrypt', 'decrypt']
+        );
+        this.dmKeyCache.set(cacheKey, aesKey);
+        return aesKey;
+      },
+
+      async getDmKey(peerId, peerPubJwk) {
+        const pair = [cloudClientId || '', peerId || ''].sort().join(':');
+        return this.deriveSharedAesKey(peerPubJwk, `dm:${pair}`);
+      },
+
+      async encryptJson(aesKey, obj) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const pt = new TextEncoder().encode(JSON.stringify(obj));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, pt);
+        return { iv: this.b64Encode(iv), ct: this.b64Encode(new Uint8Array(ct)) };
+      },
+
+      async decryptJson(aesKey, ivB64, ctB64) {
+        const iv = this.b64Decode(ivB64);
+        const ct = this.b64Decode(ctB64);
+        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ct);
+        return JSON.parse(new TextDecoder().decode(pt));
+      },
+
+      async encryptBytes(aesKey, arrayBuf) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, arrayBuf);
+        return { iv: this.b64Encode(iv), bytes: new Uint8Array(ct) };
+      },
+
+      async decryptBytes(aesKey, ivB64, arrayBuf) {
+        const iv = this.b64Decode(ivB64);
+        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, arrayBuf);
+        return new Uint8Array(pt);
+      },
+
+      async generateGroupKeyRaw() {
+        const raw = crypto.getRandomValues(new Uint8Array(32));
+        const key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+        return { key, raw };
+      },
+
+      async wrapGroupKeyForPeer(rawBytes, peerId, peerPubJwk) {
+        const wrapKey = await this.deriveSharedAesKey(peerPubJwk, `grp-wrap:${peerId}`);
+        if (!wrapKey) return null;
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, wrapKey, rawBytes);
+        return { iv: this.b64Encode(iv), ct: this.b64Encode(new Uint8Array(ct)), from_pub: this.pubJwk };
+      },
+
+      async unwrapGroupKey(groupId, keyVersion, myKeyEnv) {
+        const cKey = `${groupId}:v${keyVersion || 1}`;
+        if (this.groupKeyCache.has(cKey)) return this.groupKeyCache.get(cKey);
+        // Check localStorage cache first
+        try {
+          const rawB64 = localStorage.getItem(`lanshare_gkey_${cKey}`);
+          if (rawB64) {
+            const raw = this.b64Decode(rawB64);
+            const key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+            const entry = { key, raw };
+            this.groupKeyCache.set(cKey, entry);
+            return entry;
+          }
+        } catch (e) {}
+        if (!myKeyEnv || !myKeyEnv.iv || !myKeyEnv.ct || !myKeyEnv.from_pub) return null;
+        try {
+          const wrapKey = await this.deriveSharedAesKey(myKeyEnv.from_pub, `grp-wrap:${cloudClientId}`);
+          if (!wrapKey) return null;
+          const rawBuf = await crypto.subtle.decrypt(
+            { name: 'AES-GCM', iv: this.b64Decode(myKeyEnv.iv) },
+            wrapKey,
+            this.b64Decode(myKeyEnv.ct)
+          );
+          const raw = new Uint8Array(rawBuf);
+          const key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+          const entry = { key, raw };
+          this.groupKeyCache.set(cKey, entry);
+          try { localStorage.setItem(`lanshare_gkey_${cKey}`, this.b64Encode(raw)); } catch (e) {}
+          return entry;
+        } catch (e) {
+          return null;
+        }
+      },
+
+      async storeGroupKey(groupId, keyVersion, rawBytes, keyObj) {
+        const cKey = `${groupId}:v${keyVersion || 1}`;
+        const key = keyObj || await crypto.subtle.importKey('raw', rawBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+        this.groupKeyCache.set(cKey, { key, raw: rawBytes });
+        try { localStorage.setItem(`lanshare_gkey_${cKey}`, this.b64Encode(rawBytes)); } catch (e) {}
+      },
+
+      async pairSafetyCode(peerPubJwk) {
+        if (!this.available || !peerPubJwk || !this.fingerprint) return 'Unavailable';
+        const peerFp = await this.fingerprintForJwk(peerPubJwk);
+        const joined = [this.fingerprint, peerFp].sort().join(':');
+        const dig = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(joined));
+        const hex = Array.from(new Uint8Array(dig)).slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+        return hex.match(/.{1,6}/g).join(' ');
+      },
+    };
+
+    function _getActiveCloudTarget() {
+      if (!isCloudMode || !selectedPeers.length) return null;
+      const s = selectedPeers[0];
+      if (s.isGroup || s.chatType === 'group') {
+        const grp = cloudGroups.find(g => g.id === s.ip);
+        return grp ? { type: 'group', id: grp.id, group: grp } : { type: 'group', id: s.ip, group: null };
+      }
+      const peer = cloudPeerCache.get(s.ip) || knownPeers.find(k => k.ip === s.ip && !k.isGroup) || s;
+      return { type: 'dm', id: s.ip, peer };
+    }
+
+    function _peerPubKey(peerId) {
+      const p = cloudPeerCache.get(peerId) || knownPeers.find(x => x.ip === peerId && !x.isGroup);
+      if (p?.pub_key_jwk) return p.pub_key_jwk;
+      for (const g of cloudGroups) {
+        const m = (g.members || []).find(x => x.client_id === peerId);
+        if (m?.pub_key_jwk) return m.pub_key_jwk;
+      }
+      return null;
+    }
+
+    async function _encryptPayloadForTarget(target, plainObj) {
+      if (!E2EE.available || !target) return null;
+      await E2EE.init();
+      if (target.type === 'dm') {
+        const peerPub = _peerPubKey(target.id);
+        if (!peerPub) return null;
+        const key = await E2EE.getDmKey(target.id, peerPub);
+        if (!key) return null;
+        const enc = await E2EE.encryptJson(key, plainObj);
+        return { v: 1, alg: 'ECDH-P256-AES256GCM', iv: enc.iv, ct: enc.ct, sender_pub: E2EE.pubJwk };
+      }
+      if (target.type === 'group' && target.group) {
+        const g = target.group;
+        const kv = g.key_version || 1;
+        const gk = await E2EE.unwrapGroupKey(g.id, kv, g.my_key);
+        if (!gk) return null;
+        const enc = await E2EE.encryptJson(gk.key, plainObj);
+        return { v: 1, alg: 'GROUP-AES256GCM', iv: enc.iv, ct: enc.ct, key_version: kv };
+      }
+      return null;
+    }
+
+    async function _decryptCloudMessage(m, groupObj = null) {
+      if (!m || !m.e2ee || !m.e2ee.ct || !m.e2ee.iv) return m;
+      const cacheKey = `${m.id}:${m.edited ? '1' : '0'}:${m.e2ee.iv}`;
+      if (e2eeDecryptedCache.has(cacheKey)) {
+        return { ...m, ...e2eeDecryptedCache.get(cacheKey), _e2ee: true };
+      }
+      if (!E2EE.available) {
+        return { ...m, text: '[Encrypted message — HTTPS required to decrypt]', _e2ee: true };
+      }
+      try {
+        let aesKey = null;
+        if (m.conv_type === 'group' || groupObj) {
+          const g = groupObj || cloudGroups.find(x => x.id === (m.group_id || m.conv_id));
+          const kv = m.e2ee.key_version || g?.key_version || 1;
+          const gk = await E2EE.unwrapGroupKey(g?.id || m.group_id, kv, g?.my_key);
+          aesKey = gk?.key || null;
+        } else {
+          const otherId = m.sender_id === cloudClientId ? (m.recipient_id || '') : m.sender_id;
+          const peerPub = (m.sender_id !== cloudClientId && m.e2ee.sender_pub) ? m.e2ee.sender_pub : _peerPubKey(otherId);
+          if (peerPub) aesKey = await E2EE.getDmKey(otherId, peerPub);
+        }
+        if (!aesKey) {
+          return { ...m, text: '[Encrypted — waiting for key exchange]', _e2ee: true };
+        }
+        const dec = await E2EE.decryptJson(aesKey, m.e2ee.iv, m.e2ee.ct);
+        const patch = {
+          text: dec.text ?? m.text ?? '',
+          voice_b64: dec.voice_b64 || '',
+          voice_mime: dec.voice_mime || 'audio/webm',
+          voice_sec: dec.voice_sec || 0,
+          reply_to: dec.reply_to || null,
+          ...(dec.file_name ? { file_name: dec.file_name } : {}),
+          ...(dec.file_mime ? { file_mime: dec.file_mime } : {}),
+          ...(dec.file_iv ? { file_iv: dec.file_iv } : {}),
+          ...(dec.file_key_version ? { file_key_version: dec.file_key_version } : {}),
+        };
+        e2eeDecryptedCache.set(cacheKey, patch);
+        return { ...m, ...patch, _e2ee: true };
+      } catch (e) {
+        return { ...m, text: '[Encrypted message — key mismatch or rotated]', _e2ee: true };
+      }
+    }
+
+    async function downloadEncryptedCloudFile(msgId) {
+      const m = findMsgById(msgId);
+      if (!m || !m.download_url) return notify('Download Error', 'File link unavailable.', 'err');
+      try {
+        notify('Decrypting File', `Downloading & decrypting ${m.file_name || 'file'}...`, 'info', 2500);
+        const r = await fetch(m.download_url);
+        if (!r.ok) return notify('Download Failed', 'File expired or removed.', 'err');
+        const cipherBuf = await r.arrayBuffer();
+        let aesKey = null;
+        if (m.conv_type === 'group' || m.group_id) {
+          const g = cloudGroups.find(x => x.id === (m.group_id || m.conv_id));
+          const kv = m.file_key_version || m.e2ee?.key_version || g?.key_version || 1;
+          const gk = await E2EE.unwrapGroupKey(g?.id || m.group_id, kv, g?.my_key);
+          aesKey = gk?.key || null;
+        } else {
+          const otherId = m.sender_id === cloudClientId ? (m.recipient_id || '') : m.sender_id;
+          const peerPub = (m.sender_id !== cloudClientId && m.e2ee?.sender_pub) ? m.e2ee.sender_pub : _peerPubKey(otherId);
+          if (peerPub) aesKey = await E2EE.getDmKey(otherId, peerPub);
+        }
+        if (!aesKey || !m.file_iv) return notify('Decryption Failed', 'Missing encryption key for this file.', 'err');
+        const plainBytes = await E2EE.decryptBytes(aesKey, m.file_iv, cipherBuf);
+        const blob = new Blob([plainBytes], { type: m.file_mime || 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = m.file_name || 'decrypted_file';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      } catch (e) {
+        notify('Decryption Error', String(e), 'err', 4000);
+      }
+    }
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1176,13 +1599,13 @@
         return;
       }
       listFilter = f;
-      document.getElementById('fp-wifi')?.classList.toggle('active', f === 'wifi');
-      document.getElementById('fp-lan')?.classList.toggle('active', f === 'lan');
-      document.getElementById('fp-archived')?.classList.toggle('active', f === 'archived');
-      document.getElementById('fp-locked')?.classList.toggle('active', f === 'locked');
-      if (f === 'wifi' || f === 'lan') {
+      ['all', 'people', 'groups', 'wifi', 'lan', 'archived', 'locked'].forEach(k => {
+        document.getElementById('fp-' + k)?.classList.toggle('active', f === k);
+      });
+      if ((f === 'wifi' || f === 'lan') && !isCloudMode) {
         selectMode(f);
       }
+      lastDeviceListSig = '';
       renderDeviceList();
     }
 
@@ -1307,7 +1730,7 @@
 
     function selectSingleDevice(peer) {
       const tr = peer.transport || selectedMode;
-      if (!peer.manual && (tr === 'lan' || tr === 'wifi') && tr !== selectedMode && (listFilter === 'wifi' || listFilter === 'lan')) {
+      if (!isCloudMode && !peer.manual && (tr === 'lan' || tr === 'wifi') && tr !== selectedMode && (listFilter === 'wifi' || listFilter === 'lan')) {
         selectMode(tr);
       }
       selectedPeers = [{
@@ -1315,11 +1738,16 @@
         port: Number(peer.port || 9443),
         hostname: peer.hostname || peer.ip,
         transport: tr,
+        isGroup: Boolean(peer.isGroup),
+        chatType: peer.isGroup ? 'group' : 'dm',
         online: peer.online !== false,
         last_seen: peer.last_seen || '',
         archived: Boolean(peer.archived),
         locked: Boolean(peer.locked),
       }];
+      unreadByConv.delete(peer.ip);
+      lastRenderedMsgSig = '';
+      lastDeviceListSig = '';
       showMainView('chats');
       document.body.classList.add('mobile-chat-open');
       renderDeviceList();
@@ -1356,18 +1784,45 @@
       const nm = document.getElementById('active-peer-name');
       const sb = document.getElementById('active-peer-sub');
       const btn = document.getElementById('send-btn');
+      const e2eePill = document.getElementById('hdr-e2ee-pill');
+      const grpInfoBtn = document.getElementById('hdr-group-info-btn');
 
       if (selectedPeers.length === 1) {
         const p = knownPeers.find(x => x.ip === selectedPeers[0].ip) || selectedPeers[0];
-        if (av) av.textContent = initials(p.hostname);
+        if (p.isGroup) {
+          const grp = cloudGroups.find(g => g.id === p.ip);
+          const names = (grp?.members || []).map(m => m.client_id === cloudClientId ? 'You' : m.name).join(', ');
+          if (av) { av.textContent = initials(p.hostname); av.classList.add('grp'); }
+          if (nm) nm.textContent = p.hostname;
+          if (sb) sb.textContent = `${grp?.member_count || 0} members · ${names || 'Group'}`;
+          if (btn) btn.textContent = 'Send File';
+          if (e2eePill) e2eePill.style.display = E2EE.available ? 'inline-flex' : 'none';
+          if (grpInfoBtn) grpInfoBtn.style.display = 'inline-flex';
+          const rb = document.getElementById('hdr-rename-btn');
+          const ab = document.getElementById('hdr-archive-btn');
+          const lb = document.getElementById('hdr-lock-btn');
+          if (rb) rb.style.display = 'none';
+          if (ab) { ab.style.display = 'inline-flex'; ab.textContent = p.archived ? 'Unarchive' : 'Archive'; }
+          if (lb) { lb.style.display = 'inline-flex'; lb.textContent = p.locked ? 'Unlock' : 'Lock'; }
+          return;
+        }
+        if (av) { av.textContent = initials(p.hostname); av.classList.remove('grp'); }
         if (nm) nm.textContent = p.hostname;
         if (sb) {
           const aliasNote = (p.custom_name && p.remote_name && p.custom_name !== p.remote_name) ? ` (~${p.remote_name})` : '';
-          sb.textContent = p.online === false
-            ? `This device is offline · Last seen ${p.last_seen || '--'}${aliasNote}`
-            : `${p.ip}:${p.port} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}${aliasNote}`;
+          if (isCloudMode) {
+            sb.textContent = p.online === false
+              ? `Offline · Last seen ${p.last_seen || '--'}${aliasNote}`
+              : `Online · Private 1-to-1 Chat${aliasNote}`;
+          } else {
+            sb.textContent = p.online === false
+              ? `This device is offline · Last seen ${p.last_seen || '--'}${aliasNote}`
+              : `${p.ip}:${p.port} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}${aliasNote}`;
+          }
         }
         if (btn) btn.textContent = 'Send File';
+        if (e2eePill) e2eePill.style.display = (isCloudMode && E2EE.available) ? 'inline-flex' : 'none';
+        if (grpInfoBtn) grpInfoBtn.style.display = 'none';
         const rb = document.getElementById('hdr-rename-btn');
         const ab = document.getElementById('hdr-archive-btn');
         const lb = document.getElementById('hdr-lock-btn');
@@ -1375,10 +1830,12 @@
         if (ab) { ab.style.display = 'inline-flex'; ab.textContent = p.archived ? 'Unarchive' : 'Archive'; }
         if (lb) { lb.style.display = 'inline-flex'; lb.textContent = p.locked ? 'Unlock' : 'Lock'; }
       } else {
-        if (av) av.textContent = String(selectedPeers.length);
+        if (av) { av.textContent = String(selectedPeers.length); av.classList.remove('grp'); }
         if (nm) nm.textContent = `Broadcast (${selectedPeers.length} Devices)`;
         if (sb) sb.textContent = selectedPeers.map(p => p.hostname).join(', ');
         if (btn) btn.textContent = `Send to ${selectedPeers.length}`;
+        if (e2eePill) e2eePill.style.display = 'none';
+        if (grpInfoBtn) grpInfoBtn.style.display = 'none';
         const rb = document.getElementById('hdr-rename-btn');
         const ab = document.getElementById('hdr-archive-btn');
         const lb = document.getElementById('hdr-lock-btn');
@@ -1426,9 +1883,20 @@
       }
     }
 
-    function lastMsgForPeer(ip) {
-      if (isCloudMode && ip === cloudRoom) {
-        return allMessages.length ? allMessages[allMessages.length - 1] : null;
+    function lastMsgForPeer(ip, isGroup = false) {
+      if (isCloudMode) {
+        if (isGroup) {
+          for (let i = allMessages.length - 1; i >= 0; i--) {
+            const m = allMessages[i];
+            if (m.group_id === ip || m.conv_id === ip) return m;
+          }
+          return null;
+        }
+        for (let i = allMessages.length - 1; i >= 0; i--) {
+          const m = allMessages[i];
+          if (m.conv_type === 'dm' && (m.sender_id === ip || m.recipient_id === ip)) return m;
+        }
+        return null;
       }
       for (let i = allMessages.length - 1; i >= 0; i--) {
         const m = allMessages[i];
@@ -1442,8 +1910,10 @@
       if (!box) return;
       const archCnt = knownPeers.filter(p => p.archived && !p.locked).length;
       const lockCnt = knownPeers.filter(p => p.locked).length;
+      const grpCnt = knownPeers.filter(p => p.isGroup && !p.archived && !p.locked).length;
       if (document.getElementById('cnt-archived')) document.getElementById('cnt-archived').textContent = String(archCnt);
       if (document.getElementById('cnt-locked')) document.getElementById('cnt-locked').textContent = String(lockCnt);
+      if (document.getElementById('cnt-groups')) document.getElementById('cnt-groups').textContent = String(grpCnt);
 
       const q = (document.getElementById('peer-search')?.value || '').trim().toLowerCase();
       const filtered = knownPeers.filter(p => {
@@ -1453,44 +1923,66 @@
           if (!p.locked) return false;
         } else {
           if (p.archived || p.locked) return false;
+          if (listFilter === 'groups' && !p.isGroup) return false;
+          if (listFilter === 'people' && p.isGroup) return false;
         }
         return !q || (p.hostname || '').toLowerCase().includes(q) || (p.ip || '').includes(q);
       });
       if (!filtered.length) {
         const emptyTxt = listFilter === 'archived'
           ? 'No archived chats.'
-          : (listFilter === 'locked' ? 'No locked chats.' : 'No devices found yet.<br/>Open LANShare on another PC or click <b>+</b> above.');
-        if (lastDeviceListSig === `empty:${listFilter}`) return;
-        lastDeviceListSig = `empty:${listFilter}`;
+          : (listFilter === 'locked'
+            ? 'No locked chats.'
+            : (listFilter === 'groups'
+              ? 'No groups yet.<br/>Click <b>+ Group</b> above to create an encrypted group.'
+              : (isCloudMode
+                ? 'No other people online in this network yet.<br/>Share the <b>Invite</b> link or open on another device.'
+                : 'No devices found yet.<br/>Open LANShare on another PC or click <b>+</b> above.')));
+        if (lastDeviceListSig === `empty:${listFilter}:${isCloudMode}`) return;
+        lastDeviceListSig = `empty:${listFilter}:${isCloudMode}`;
         box.innerHTML = `<div class="metric-sub" style="padding:16px;text-align:center;">${emptyTxt}</div>`;
         return;
       }
       const listSig = JSON.stringify(filtered.map(p => {
-        const lm = lastMsgForPeer(p.ip);
-        return [p.ip, p.port, p.hostname, p.online, p.last_seen, p.archived, p.locked, selectedPeers.some(s => s.ip === p.ip), lm?.id, lm?.text, lm?.ts];
+        const lm = lastMsgForPeer(p.ip, p.isGroup);
+        const unr = unreadByConv.get(p.ip) || 0;
+        return [p.ip, p.port, p.hostname, p.isGroup, p.member_count, p.online, p.last_seen, p.archived, p.locked, selectedPeers.some(s => s.ip === p.ip), lm?.id, lm?.text, lm?.ts, unr];
       }));
       if (listSig === lastDeviceListSig) return;
       lastDeviceListSig = listSig;
       box.innerHTML = filtered.map(p => {
-        const on = selectedPeers.some(s => s.ip === p.ip && Number(s.port) === Number(p.port || 9443));
-        const lm = lastMsgForPeer(p.ip);
+        const on = selectedPeers.some(s => s.ip === p.ip && Number(s.port || 0) === Number(p.port || 0));
+        const lm = lastMsgForPeer(p.ip, p.isGroup);
         const isOffline = p.online === false;
-        const sub = isOffline
-          ? `This device is offline · Last seen ${p.last_seen || '--'}`
-          : (lm ? (lm.direction === 'out' ? `You: ${lm.text}` : lm.text) : `${p.ip} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}`);
-        const tm = lm ? lm.ts : (isOffline ? (p.last_seen || 'Offline') : (p.transport === 'lan' ? 'LAN' : 'Wi-Fi'));
+        const unr = unreadByConv.get(p.ip) || 0;
+        let sub = '';
+        if (p.isGroup) {
+          sub = lm
+            ? (lm.kind === 'system' ? lm.text : (lm.direction === 'out' ? `You: ${lm.text}` : `${lm.sender_name}: ${lm.text}`))
+            : `${p.member_count || 1} member(s) · Encrypted Group`;
+        } else if (isOffline) {
+          sub = `Offline · Last seen ${p.last_seen || '--'}`;
+        } else if (lm) {
+          sub = lm.direction === 'out' ? `You: ${lm.text}` : lm.text;
+        } else {
+          sub = isCloudMode ? 'Private E2EE Chat · Online' : `${p.ip} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}`;
+        }
+        const tm = lm ? lm.ts : (p.isGroup ? 'Group' : (isOffline ? (p.last_seen || 'Offline') : (isCloudMode ? 'Online' : (p.transport === 'lan' ? 'LAN' : 'Wi-Fi'))));
         return `
-          <div class="chat-row ${on ? 'selected' : ''}" onclick='selectSingleDevice(${JSON.stringify(p)})'>
+          <div class="chat-row ${on ? 'selected' : ''}" onclick='selectSingleDevice(${JSON.stringify(p).replace(/'/g, "&#39;")})'>
             <div class="chat-row-avatar">
-              <span class="avatar-circle">${esc(initials(p.hostname))}</span>
-              ${(p.manual || isOffline) ? '' : '<span class="online-dot"></span>'}
+              <span class="avatar-circle${p.isGroup ? ' grp' : ''}">${esc(initials(p.hostname))}</span>
+              ${(p.manual || isOffline || p.isGroup) ? '' : '<span class="online-dot"></span>'}
             </div>
             <div class="chat-row-body">
               <div class="chat-row-top">
                 <span class="chat-row-name">${esc(p.hostname)}</span>
                 <span class="chat-row-time">${esc(tm)}</span>
               </div>
-              <div class="chat-row-sub">${esc(sub)}</div>
+              <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:6px;">
+                <div class="chat-row-sub" style="flex:1;min-width:0;">${esc(sub)}</div>
+                ${unr > 0 ? `<span class="unread-pill">${unr > 99 ? '99+' : unr}</span>` : ''}
+              </div>
             </div>
           </div>`;
       }).join('');
@@ -1531,17 +2023,32 @@
       } catch (e) {}
     }
 
-    /* ---- Messaging (Anti-Blink) ---- */
+    const SENDER_COLORS = ['#008069', '#0284c7', '#7c3aed', '#db2777', '#d97706', '#059669', '#2563eb', '#dc2626'];
+    function _senderColor(id) {
+      let h = 0;
+      const s = String(id || '');
+      for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+      return SENDER_COLORS[Math.abs(h) % SENDER_COLORS.length];
+    }
+
+    /* ---- Messaging (Anti-Blink, Isolated 1-to-1 DMs & E2EE Groups) ---- */
     function renderMessages(msgs) {
       const box = document.getElementById('chat-messages');
       if (!box) return;
       const peerSet = new Set(selectedPeers.map(p => p.ip));
-      const isRoomView = isCloudMode && peerSet.has(cloudRoom);
+      const activeTarget = isCloudMode ? _getActiveCloudTarget() : null;
       const list = (msgs || []).filter(m => {
-        if (!peerSet.size || isRoomView) return true;
         if (isCloudMode) {
-          return peerSet.has(m.sender_id) || m.sender_id === cloudClientId;
+          if (!activeTarget) return false;
+          if (activeTarget.type === 'group') {
+            return m.group_id === activeTarget.id || m.conv_id === activeTarget.id;
+          }
+          return m.conv_type === 'dm' && (
+            (m.sender_id === cloudClientId && m.recipient_id === activeTarget.id) ||
+            (m.sender_id === activeTarget.id && m.recipient_id === cloudClientId)
+          );
         }
+        if (!peerSet.size) return true;
         if (peerSet.has(m.peer)) return true;
         return (m.targets || []).some(t => peerSet.has(t.ip));
       });
@@ -1551,23 +2058,41 @@
           ? { dir: 'in', file: lastRxState.file, stage: lastRxState.stage, pct: Number(lastRxState.percent || 0), mbps: lastRxState.mbps || 0, eta: lastRxState.eta_s || 0 }
           : null);
       const progSig = activeProg ? [activeProg.dir, activeProg.file, activeProg.stage, Math.round(activeProg.pct)] : null;
-      const sig = JSON.stringify({ m: list.map(m => [m.id, m.direction, m.kind, m.ok, m.text, m.edited, m.ts, Boolean(m.voice_b64), (m.delivered || []).length]), p: progSig });
+      const targetSig = activeTarget ? `${activeTarget.type}:${activeTarget.id}` : 'local';
+      const sig = JSON.stringify({ t: targetSig, m: list.map(m => [m.id, m.direction, m.kind, m.ok, m.text, m.edited, m.ts, Boolean(m.voice_b64), Boolean(m._e2ee), (m.delivered || []).length]), p: progSig });
       if (sig === lastRenderedMsgSig) return;
       lastRenderedMsgSig = sig;
 
       const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 80;
+      const e2eeTopHtml = (isCloudMode && activeTarget && E2EE.available)
+        ? `<div class="e2ee-banner" onclick="openSecurityModal()">
+             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+             <span>Messages, voice notes &amp; files are End-to-End Encrypted. Tap to verify security code.</span>
+           </div>`
+        : '';
       if (!list.length && !activeProg) {
         renderedMsgIds.clear();
-        box.innerHTML = '<div class="metric-sub" style="margin:auto;">No messages yet. Say hello or send a file!</div>';
+        box.innerHTML = `${e2eeTopHtml}<div class="metric-sub" style="margin:auto;">No messages yet. Say hello or send an encrypted file!</div>`;
         return;
       }
       const animateNew = renderedMsgIds.size > 0;
-      let html = list.map(m => {
+      const isGroupChat = Boolean(activeTarget && activeTarget.type === 'group');
+      let html = e2eeTopHtml + list.map(m => {
         const isOut = m.direction === 'out';
         const isNew = animateNew && !renderedMsgIds.has(m.id);
+        if (m.kind === 'system') {
+          return `
+            <div class="msg-row sys-event${isNew ? ' msg-new' : ''}" data-msg-id="${esc(m.id)}">
+              <div class="msg-bubble">${esc(m.text)}</div>
+            </div>`;
+        }
         const who = isOut ? 'You' : esc(m.sender_name || m.peer);
         const check = isOut ? (m.ok ? ' <span class="msg-ticks">&#10003;&#10003;</span>' : ' !') : '';
         const editedTag = m.edited ? ' (edited)' : '';
+        const lockTag = (m._e2ee || m.e2ee) ? ' &#128274;' : '';
+        const senderTopHtml = (isGroupChat && !isOut)
+          ? `<div class="msg-sender-lbl" style="color:${_senderColor(m.sender_id)};">${who}</div>`
+          : '';
         const replyHtml = m.reply_to
           ? `<div class="reply-quote" onclick="scrollToMessage('${esc(m.reply_to.id || '')}')">
                <div class="reply-quote-who">${esc(m.reply_to.sender || 'Message')}</div>
@@ -1604,25 +2129,29 @@
         } else if (m.kind === 'file') {
           const mb = ((Number(m.total_bytes ?? m.file_bytes ?? 0)) / (1024 * 1024)).toFixed(2);
           const fcnt = Number(m.file_count || 1);
+          const isEncFile = Boolean(m.e2ee_file && m.file_iv);
           const dlHref = m.file_b64
             ? `data:${esc(m.file_mime || 'application/octet-stream')};base64,${m.file_b64}`
             : (m.download_url ? esc(m.download_url) : '');
+          const dlBtnHtml = isEncFile
+            ? `<button class="file-dl-btn" style="border:none;cursor:pointer;" onclick="downloadEncryptedCloudFile('${esc(m.id)}')">Decrypt &amp; Download</button>`
+            : (dlHref ? `<a class="file-dl-btn" href="${dlHref}" download="${esc(m.file_name || 'file')}">Download</a>` : '');
           bodyHtml = `
             <div class="file-card-msg">
               <div class="file-card-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
               <div style="flex:1;min-width:0;">
                 <div style="font-weight:700;font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(m.file_name || m.text)}</div>
-                <div class="metric-sub" style="font-size:0.74rem;">${fcnt} file(s) &middot; ${mb} MB &middot; SHA-256 &#10003;</div>
-                ${dlHref ? `<a class="file-dl-btn" href="${dlHref}" download="${esc(m.file_name || 'file')}">Download</a>` : ''}
+                <div class="metric-sub" style="font-size:0.74rem;">${fcnt} file(s) &middot; ${mb} MB &middot; ${isEncFile ? 'E2EE AES-256 &#10003;' : 'SHA-256 &#10003;'}</div>
+                ${dlBtnHtml}
               </div>
-              ${(!isOut && !dlHref) ? '<button class="btn secondary sm" onclick="openSaveDir()">Open</button>' : ''}
+              ${(!isOut && !dlHref && !isEncFile) ? '<button class="btn secondary sm" onclick="openSaveDir()">Open</button>' : ''}
             </div>`;
         }
         const canEdit = isOut && m.kind !== 'file' && !m.voice_b64;
         return `
           <div class="msg-row ${isOut ? 'out' : 'in'}${isNew ? ' msg-new' : ''}" data-msg-id="${esc(m.id)}">
-            <div class="msg-bubble">${replyHtml}${bodyHtml}</div>
-            <div class="msg-meta"><span>${who}</span><span>${esc(m.ts || '')}${editedTag}${check}</span></div>
+            <div class="msg-bubble">${senderTopHtml}${replyHtml}${bodyHtml}</div>
+            <div class="msg-meta"><span>${who}</span><span>${esc(m.ts || '')}${editedTag}${lockTag}${check}</span></div>
             <div class="msg-actions">
               <button class="msg-act-btn" onclick="startReply('${esc(m.id)}')">Reply</button>
               <button class="msg-act-btn" onclick="openForwardModal('${esc(m.id)}')">Forward</button>
@@ -1780,17 +2309,26 @@
 
     async function sendVoicePayload(voice_b64, voice_mime, voice_sec) {
       if (isCloudMode) {
+        const target = _getActiveCloudTarget();
+        if (!target) return notify('Select Chat', 'Choose a person or group first.', 'warn');
+        const plainText = `Voice message (${Math.max(1, Math.round(voice_sec))}s)`;
+        const e2eeEnv = await _encryptPayloadForTarget(target, { text: plainText, voice_b64, voice_mime, voice_sec });
+        const payload = {
+          room: cloudRoom,
+          client_id: cloudClientId,
+          sender_name: myDisplayName,
+          kind: 'voice',
+          ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
+          ...(e2eeEnv ? { e2ee: e2eeEnv } : { text: plainText, voice_b64, voice_mime, voice_sec }),
+        };
         const r = await fetch('/api/cloud/chat/send', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, sender_name: myDisplayName, text: '', voice_b64, voice_mime, voice_sec }),
+          body: JSON.stringify(payload),
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) return notify('Voice Blocked', d.detail || 'Could not send voice note.', 'err', 4500);
-        if (d.message) {
-          allMessages = mergeCloudMessages([d.message]);
-          renderMessages(allMessages);
-        }
+        await refresh();
         return;
       }
       const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
@@ -1863,12 +2401,19 @@
       if (!m) return;
       if (isCloudMode) {
         markCloudMsgDeleted(id);
+        const target = _getActiveCloudTarget();
         await fetch('/api/cloud/chat/delete', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ room: cloudRoom, id }),
+          body: JSON.stringify({
+            room: cloudRoom,
+            client_id: cloudClientId,
+            id,
+            ...(target?.type === 'group' ? { group_id: target.id } : { recipient_id: target?.id || '' }),
+          }),
         }).catch(() => {});
-        allMessages = mergeCloudMessages([]);
+        allMessages = allMessages.filter(x => x.id !== id);
+        lastRenderedMsgSig = '';
         renderMessages(allMessages);
         return;
       }
@@ -1891,14 +2436,14 @@
       document.getElementById('forward-preview').textContent = m.kind === 'file' ? `File: ${m.file_name || m.text}` : (m.text || 'Voice note');
       const listEl = document.getElementById('forward-peer-list');
       if (!knownPeers.length) {
-        listEl.innerHTML = '<div class="metric-sub">No devices discovered yet.</div>';
+        listEl.innerHTML = '<div class="metric-sub">No chats or groups available yet.</div>';
       } else {
         listEl.innerHTML = knownPeers.map(p => `
-          <div class="chat-row" onclick="forwardToPeer('${esc(p.ip)}', ${Number(p.port || 9443)}, '${esc(p.transport || selectedMode)}')">
-            <span class="avatar-circle sm">${esc(initials(p.hostname))}</span>
+          <div class="chat-row" onclick="forwardToPeer('${esc(p.ip)}', ${Number(p.port || 9443)}, '${esc(p.transport || selectedMode)}', ${Boolean(p.isGroup)})">
+            <span class="avatar-circle sm${p.isGroup ? ' grp' : ''}">${esc(initials(p.hostname))}</span>
             <div style="flex:1;min-width:0;">
               <div class="chat-row-name">${esc(p.hostname)}</div>
-              <div class="chat-row-sub">${esc(p.ip)}:${Number(p.port || 9443)}</div>
+              <div class="chat-row-sub">${p.isGroup ? 'Encrypted Group' : (isCloudMode ? 'Private 1-to-1 Chat' : esc(p.ip) + ':' + Number(p.port || 9443))}</div>
             </div>
             <span class="btn sm">Send</span>
           </div>`).join('');
@@ -1911,35 +2456,43 @@
       document.getElementById('forward-modal')?.classList.remove('open');
     }
 
-    async function forwardToPeer(ip, port, transport) {
+    async function forwardToPeer(ip, port, transport, isGroup = false) {
       const m = forwardMsgObj;
       closeForwardModal();
       if (!m) return;
       if (isCloudMode) {
-        const targetRoom = cloudRoom;
+        const target = isGroup
+          ? { type: 'group', id: ip, group: cloudGroups.find(g => g.id === ip) || null }
+          : { type: 'dm', id: ip, peer: cloudPeerCache.get(ip) || null };
         const fwdText = m.kind === 'file'
           ? `Forwarded file: ${m.file_name || m.text}${m.download_url ? ' (' + location.origin + m.download_url + ')' : ''}`
-          : (m.voice_b64 ? '' : (m.text || ''));
+          : (m.voice_b64 ? (m.text || 'Voice message') : (m.text || ''));
+        const e2eeEnv = await _encryptPayloadForTarget(target, {
+          text: fwdText,
+          voice_b64: m.voice_b64 || '',
+          voice_mime: m.voice_mime || 'audio/webm',
+          voice_sec: Number(m.voice_sec || 0),
+        });
         const r = await fetch('/api/cloud/chat/send', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify({
-            room: targetRoom,
+            room: cloudRoom,
             client_id: cloudClientId,
             sender_name: myDisplayName,
-            text: fwdText,
-            voice_b64: m.voice_b64 || '',
-            voice_mime: m.voice_mime || 'audio/webm',
-            voice_sec: Number(m.voice_sec || 0),
+            ...(isGroup ? { group_id: ip } : { recipient_id: ip }),
+            ...(e2eeEnv ? { e2ee: e2eeEnv } : {
+              text: fwdText,
+              voice_b64: m.voice_b64 || '',
+              voice_mime: m.voice_mime || 'audio/webm',
+              voice_sec: Number(m.voice_sec || 0),
+            }),
           }),
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) return notify('Forward Blocked', d.detail || 'Could not forward message.', 'err', 4000);
-        if (d.message) {
-          allMessages = mergeCloudMessages([d.message]);
-          renderMessages(allMessages);
-        }
-        notify('Forwarded', `Forwarded in room ${targetRoom}.`, 'ok', 2500);
+        notify('Forwarded', 'Message forwarded securely.', 'ok', 2500);
+        await refresh();
         return;
       }
       const mode = (transport === 'lan' || transport === 'wifi') ? transport : selectedMode;
@@ -1981,19 +2534,36 @@
       const text = (inp?.value || '').trim();
       if (!text) return;
       if (isCloudMode) {
+        const target = _getActiveCloudTarget();
+        if (!target) return notify('Select Chat', 'Choose a person or group on the left first.', 'warn');
         if (editingMsgId) {
+          const orig = findMsgById(editingMsgId);
+          const e2eeEnv = await _encryptPayloadForTarget(target, { text, reply_to: orig?.reply_to || null });
           const r = await fetch('/api/cloud/chat/edit', {
             method: 'POST',
             headers: {'Content-Type':'application/json'},
-            body: JSON.stringify({ room: cloudRoom, id: editingMsgId, text }),
+            body: JSON.stringify({
+              room: cloudRoom,
+              client_id: cloudClientId,
+              id: editingMsgId,
+              ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
+              ...(e2eeEnv ? { e2ee: e2eeEnv } : { text }),
+            }),
           });
           if (r.ok) { inp.value = ''; cancelReplyOrEdit(); await refresh(); }
           return;
         }
+        const e2eeEnv = await _encryptPayloadForTarget(target, { text, reply_to: replyToMsg || null });
         const r = await fetch('/api/cloud/chat/send', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, sender_name: myDisplayName, text, reply_to: replyToMsg }),
+          body: JSON.stringify({
+            room: cloudRoom,
+            client_id: cloudClientId,
+            sender_name: myDisplayName,
+            ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
+            ...(e2eeEnv ? { e2ee: e2eeEnv } : { text, reply_to: replyToMsg }),
+          }),
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) {
@@ -2001,10 +2571,6 @@
         }
         inp.value = '';
         cancelReplyOrEdit();
-        if (d.message) {
-          allMessages = mergeCloudMessages([d.message]);
-          renderMessages(allMessages);
-        }
         await refresh();
         return;
       }
@@ -2050,20 +2616,19 @@
 
     async function clearChatHistory() {
       if (isCloudMode) {
+        const target = _getActiveCloudTarget();
+        if (!target) return;
         await fetch('/api/cloud/chat/clear', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ room: cloudRoom }),
+          body: JSON.stringify({
+            room: cloudRoom,
+            client_id: cloudClientId,
+            ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
+          }),
         }).catch(() => {});
-        try {
-          localStorage.removeItem(_cloudMsgsKey());
-          localStorage.removeItem(_cloudDelKey());
-        } catch (e) {}
-        allMessages = [];
-        seenMsgIds.clear();
-        renderedMsgIds.clear();
         lastRenderedMsgSig = '';
-        renderMessages([]);
+        await refresh();
         return;
       }
       await fetch('/local/lanshare/chat/clear', { method: 'POST' });
@@ -2108,13 +2673,21 @@
       closeAttachPreview();
       if (cap && (isCloudMode || selectedPeers.length)) {
         if (isCloudMode) {
-          fetch('/api/cloud/chat/send', {
-            method: 'POST',
-            headers: {'Content-Type':'application/json'},
-            body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, sender_name: myDisplayName, text: cap }),
-          }).then(r => r.json()).then(d => {
-            if (d.message) { allMessages = mergeCloudMessages([d.message]); renderMessages(allMessages); }
-          }).catch(() => {});
+          const target = _getActiveCloudTarget();
+          if (target) {
+            const e2eeEnv = await _encryptPayloadForTarget(target, { text: cap });
+            fetch('/api/cloud/chat/send', {
+              method: 'POST',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({
+                room: cloudRoom,
+                client_id: cloudClientId,
+                sender_name: myDisplayName,
+                ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
+                ...(e2eeEnv ? { e2ee: e2eeEnv } : { text: cap }),
+              }),
+            }).catch(() => {});
+          }
         } else {
           const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
           const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
@@ -2195,23 +2768,58 @@
       await refresh();
     }
 
+    async function _getAesKeyForTarget(target) {
+      if (!E2EE.available || !target) return null;
+      await E2EE.init();
+      if (target.type === 'dm') {
+        const pub = _peerPubKey(target.id);
+        return pub ? { key: await E2EE.getDmKey(target.id, pub), kv: 1 } : null;
+      }
+      if (target.type === 'group' && target.group) {
+        const kv = target.group.key_version || 1;
+        const gk = await E2EE.unwrapGroupKey(target.group.id, kv, target.group.my_key);
+        return gk ? { key: gk.key, kv } : null;
+      }
+      return null;
+    }
+
     async function uploadCloudDirect(file) {
-      lastTxState = { active: true, file: file.name, stage: 'uploading', percent: 35, mbps: 0, eta_s: 0 };
+      const target = _getActiveCloudTarget();
+      if (!target) return notify('Select Chat', 'Choose a person or group first.', 'warn');
+      lastTxState = { active: true, file: file.name, stage: 'encrypting', percent: 20, mbps: 0, eta_s: 0 };
       renderMessages(allMessages);
       const fd = new FormData();
-      fd.append('file', file);
+      const keyInfo = await _getAesKeyForTarget(target);
+      if (keyInfo && keyInfo.key) {
+        const plainBuf = await file.arrayBuffer();
+        const encBytes = await E2EE.encryptBytes(keyInfo.key, plainBuf);
+        const encBlob = new Blob([encBytes.bytes], { type: 'application/octet-stream' });
+        const metaEnv = await _encryptPayloadForTarget(target, {
+          text: `Sent ${file.name}`,
+          file_name: file.name,
+          file_mime: file.type || 'application/octet-stream',
+          file_iv: encBytes.iv,
+          file_key_version: keyInfo.kv,
+        });
+        fd.append('file', encBlob, 'encrypted.bin');
+        fd.append('e2ee_file', '1');
+        if (metaEnv) fd.append('e2ee', JSON.stringify(metaEnv));
+      } else {
+        fd.append('file', file);
+      }
       fd.append('room', cloudRoom);
       fd.append('client_id', cloudClientId);
       fd.append('sender_name', myDisplayName);
+      if (target.type === 'group') fd.append('group_id', target.id);
+      else fd.append('recipient_id', target.id);
+
+      lastTxState = { active: true, file: file.name, stage: 'uploading', percent: 55, mbps: 0, eta_s: 0 };
+      renderMessages(allMessages);
       const r = await fetch('/api/cloud/upload/direct', { method: 'POST', body: fd });
       const d = await r.json().catch(() => ({}));
       lastTxState = { active: false };
       if (!r.ok) return notify('Upload Failed', d.detail || 'Error uploading file.', 'err');
-      if (d.message) {
-        allMessages = mergeCloudMessages([d.message]);
-        renderMessages(allMessages);
-      }
-      notify('Sent', `${file.name} delivered to room ${cloudRoom}.`, 'ok', 3000);
+      notify('Sent Securely', `${file.name} delivered${keyInfo ? ' (E2EE)' : ''}.`, 'ok', 3000);
     }
 
     async function uploadLocalBrowserFile(file) {
@@ -2226,8 +2834,29 @@
     }
 
     async function uploadCloudChunked(file) {
+      const target = _getActiveCloudTarget();
+      if (!target) return notify('Select Chat', 'Choose a person or group first.', 'warn');
+      let uploadBlob = file;
+      let e2eeFile = false;
+      let metaEnv = null;
+      const keyInfo = await _getAesKeyForTarget(target);
+      if (keyInfo && keyInfo.key && file.size <= 40 * 1024 * 1024) {
+        lastTxState = { active: true, file: file.name, stage: 'encrypting', percent: 5, mbps: 0, eta_s: 0 };
+        renderMessages(allMessages);
+        const plainBuf = await file.arrayBuffer();
+        const encBytes = await E2EE.encryptBytes(keyInfo.key, plainBuf);
+        uploadBlob = new Blob([encBytes.bytes], { type: 'application/octet-stream' });
+        e2eeFile = true;
+        metaEnv = await _encryptPayloadForTarget(target, {
+          text: `Sent ${file.name}`,
+          file_name: file.name,
+          file_mime: file.type || 'application/octet-stream',
+          file_iv: encBytes.iv,
+          file_key_version: keyInfo.kv,
+        });
+      }
       const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB binary chunks (< 4.5 MB Vercel limit)
-      const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+      const totalChunks = Math.max(1, Math.ceil(uploadBlob.size / CHUNK_SIZE));
       const initRes = await fetch('/api/cloud/upload/init', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
@@ -2235,14 +2864,20 @@
           room: cloudRoom,
           client_id: cloudClientId,
           sender_name: myDisplayName,
-          filename: file.name,
-          size_bytes: file.size,
+          filename: e2eeFile ? 'encrypted.bin' : file.name,
+          size_bytes: uploadBlob.size,
           total_chunks: totalChunks,
-          mime: file.type || 'application/octet-stream',
+          mime: e2eeFile ? 'application/octet-stream' : (file.type || 'application/octet-stream'),
+          ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
+          e2ee_file: e2eeFile,
+          e2ee: metaEnv,
         }),
       });
       const initData = await initRes.json();
-      if (!initRes.ok) return notify('Upload Failed', initData.detail || 'Init failed.', 'err');
+      if (!initRes.ok) {
+        lastTxState = { active: false };
+        return notify('Upload Failed', initData.detail || 'Init failed.', 'err');
+      }
       const fid = initData.file_id;
       let done = 0;
       const CONCURRENCY = 3;
@@ -2251,7 +2886,7 @@
         while (queue.length) {
           const idx = queue.shift();
           const start = idx * CHUNK_SIZE;
-          const slice = file.slice(start, Math.min(file.size, start + CHUNK_SIZE));
+          const slice = uploadBlob.slice(start, Math.min(uploadBlob.size, start + CHUNK_SIZE));
           const up = await fetch(`/api/cloud/upload/chunk/${fid}/${idx}`, {
             method: 'POST',
             headers: {'Content-Type':'application/octet-stream'},
@@ -2266,18 +2901,13 @@
       }
       try {
         await Promise.all(Array.from({ length: Math.min(CONCURRENCY, totalChunks) }, worker));
-        const comp = await fetch(`/api/cloud/upload/complete/${fid}`, {
+        await fetch(`/api/cloud/upload/complete/${fid}`, {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ reply_to: replyToMsg }),
+          body: JSON.stringify({ reply_to: replyToMsg, e2ee: metaEnv }),
         });
-        const compData = await comp.json().catch(() => ({}));
-        if (compData.message) {
-          allMessages = mergeCloudMessages([compData.message]);
-          renderMessages(allMessages);
-        }
         lastTxState = { active: false };
-        notify('Sent', `${file.name} delivered to room ${cloudRoom}.`, 'ok', 3000);
+        notify('Sent Securely', `${file.name} delivered${e2eeFile ? ' (E2EE)' : ''}.`, 'ok', 3000);
       } catch (e) {
         lastTxState = { active: false };
         notify('Upload Failed', String(e), 'err');
@@ -2497,6 +3127,7 @@
     }
 
     async function ensureCloudJoined(overrideRoom = '') {
+      await E2EE.init();
       const urlRoom = new URLSearchParams(location.search).get('room') || '';
       const savedRoom = overrideRoom || urlRoom || localStorage.getItem('lanshare_custom_room') || '';
       cloudClientId = localStorage.getItem('lanshare_cloud_cid') || '';
@@ -2504,11 +3135,18 @@
       const r = await fetch('/api/cloud/join', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ room: savedRoom, client_id: cloudClientId, display_name: myDisplayName, device_type: devType }),
+        body: JSON.stringify({
+          room: savedRoom,
+          client_id: cloudClientId,
+          display_name: myDisplayName,
+          device_type: devType,
+          pub_key_jwk: E2EE.pubJwk,
+          key_fingerprint: E2EE.fingerprint,
+        }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) {
-        notify('Cannot Join Room', d.detail || 'Access blocked by Super Admin policy.', 'err', 5500);
+        notify('Cannot Join Network', d.detail || 'Access blocked by Super Admin policy.', 'err', 5500);
         return false;
       }
       cloudRoom = d.room;
@@ -2519,8 +3157,10 @@
       } catch (e) {}
       document.getElementById('cloud-room-bar')?.classList.add('active');
       if (document.getElementById('cloud-room-code')) document.getElementById('cloud-room-code').textContent = cloudRoom;
-      if (!selectedPeers.length || overrideRoom) {
-        selectedPeers = [{ ip: cloudRoom, port: 0, hostname: `Room ${cloudRoom}`, transport: 'cloud', online: true }];
+      if (overrideRoom) {
+        selectedPeers = [];
+        cloudPeerCache.clear();
+        cloudGroups = [];
         updateActiveHeader();
       }
       return true;
@@ -2575,13 +3215,21 @@
         if (d.policies) applyGlobalPolicies(d.policies);
         if (d.cloud_mode) {
           isCloudMode = true;
+          if (!cloudUiInitialized) {
+            cloudUiInitialized = true;
+            ['fp-all', 'fp-people', 'fp-groups'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'inline-flex'; });
+            ['fp-wifi', 'fp-lan'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
+            const addIpBtn = document.getElementById('add-ip-btn'); if (addIpBtn) addIpBtn.style.display = 'none';
+            const selAllBtn = document.getElementById('select-all-btn'); if (selAllBtn) selAllBtn.style.display = 'none';
+            setListFilter('all');
+          }
           hasLockPin = Boolean(localStorage.getItem('lanshare_cloud_pin'));
           if (!cloudRoom) {
             loadCloudName();
             const joined = await ensureCloudJoined();
             if (!joined) { setPollInterval(3000); return; }
           }
-          if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `Room ${cloudRoom}`;
+          if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `${cloudRoom}${E2EE.fingerprint ? ' · E2EE' : ''}`;
           const cr = await fetch(`/api/cloud/status?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&display_name=${encodeURIComponent(myDisplayName)}&device_type=${isMobileUA ? 'mobile' : 'desktop'}`);
           const cd = await cr.json().catch(() => ({}));
           if (cd.policies) applyGlobalPolicies(cd.policies);
@@ -2589,7 +3237,7 @@
             const reason = cd.reason || cd.detail || 'Access restricted by Super Admin.';
             if (reason !== lastCloudPolicyNotice) {
               lastCloudPolicyNotice = reason;
-              notify(cd.banned ? 'Banned' : (cd.kicked ? 'Removed from Room' : 'Room Access Denied'), reason, 'err', 7000);
+              notify(cd.banned ? 'Banned' : (cd.kicked ? 'Removed from Network' : 'Access Denied'), reason, 'err', 7000);
             }
             if (cd.kicked || cd.room_closed) {
               cloudRoom = '';
@@ -2598,14 +3246,23 @@
             return;
           }
           lastCloudPolicyNotice = '';
+          // Ensure our own E2EE public key is registered on the server
+          const selfPeer = (cd.peers || []).find(p => p.self);
+          if (E2EE.available && E2EE.pubJwk && selfPeer && !selfPeer.pub_key_jwk) {
+            fetch('/api/cloud/keys', {
+              method: 'POST',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, pub_key_jwk: E2EE.pubJwk, key_fingerprint: E2EE.fingerprint }),
+            }).catch(() => {});
+          }
           const frozenEl = document.getElementById('chat-frozen-banner');
           if (frozenEl) {
             frozenEl.style.display = cd.room_frozen ? 'flex' : 'none';
           }
           const rxPill = document.getElementById('rx-pill');
-          if (rxPill) { rxPill.className = 'pill ok'; rxPill.textContent = `Room ${cd.room}`; }
-          if (document.getElementById('welcome-mode-pill')) document.getElementById('welcome-mode-pill').textContent = `Cloud Room ${cd.room}`;
-          if (document.getElementById('welcome-ip-pill')) document.getElementById('welcome-ip-pill').textContent = `${(cd.peers || []).length} Online`;
+          if (rxPill) { rxPill.className = 'pill ok'; rxPill.textContent = E2EE.available ? 'E2EE Online' : 'Online'; }
+          if (document.getElementById('welcome-mode-pill')) document.getElementById('welcome-mode-pill').textContent = `Network ${cd.room}`;
+          if (document.getElementById('welcome-ip-pill')) document.getElementById('welcome-ip-pill').textContent = `${(cd.peers || []).length} Online · ${(cd.groups || []).length} Groups`;
           const nowMs = Date.now();
           const prefs = _readCloudPeerPrefs();
           (cd.peers || []).filter(p => !p.self).forEach(p => {
@@ -2613,6 +3270,7 @@
             const cname = pf.custom_name || '';
             cloudPeerCache.set(p.ip, {
               ...p,
+              isGroup: false,
               custom_name: cname,
               hostname: cname || p.remote_name || p.hostname,
               archived: Boolean(pf.archived),
@@ -2621,11 +3279,79 @@
             });
           });
           for (const [k, v] of cloudPeerCache.entries()) {
-            if (nowMs - v._seenAt > 30000) cloudPeerCache.delete(k);
+            if (nowMs - v._seenAt > 60000) cloudPeerCache.delete(k);
           }
+
+          // Update WhatsApp groups list & unwrap group E2EE keys
+          cloudGroups = cd.groups || [];
+          const groupRows = cloudGroups.map(g => {
+            const pf = prefs[g.id] || {};
+            return {
+              ip: g.id,
+              port: 0,
+              hostname: g.name,
+              remote_name: g.name,
+              custom_name: '',
+              isGroup: true,
+              chatType: 'group',
+              member_count: g.member_count,
+              my_role: g.my_role,
+              key_version: g.key_version,
+              transport: 'cloud',
+              online: true,
+              archived: Boolean(pf.archived),
+              locked: Boolean(pf.locked),
+            };
+          });
           const activeCloudPeers = Array.from(cloudPeerCache.values());
-          knownPeers = [{ ip: cd.room, port: 0, hostname: `Room ${cd.room} (${activeCloudPeers.filter(p => p.online !== false).length + 1} online)`, transport: 'cloud', online: true }, ...activeCloudPeers];
-          allMessages = mergeCloudMessages(cd.messages || []);
+          // Strictly isolated sidebar: Groups + individual People ONLY (no shared Wi-Fi room chat!)
+          knownPeers = [...groupRows, ...activeCloudPeers];
+
+          // Decrypt strictly-scoped 1-to-1 DM messages + member Group messages
+          const delSet = _readCloudDelSet();
+          const rawDm = (cd.dm_messages || []).filter(m => m && m.id && !delSet.has(m.id));
+          const decDm = await Promise.all(rawDm.map(m => _decryptCloudMessage(m, null)));
+          const decGrpAll = [];
+          for (const g of cloudGroups) {
+            const gms = (g.messages || []).filter(m => m && m.id && !delSet.has(m.id));
+            const dec = await Promise.all(gms.map(m => _decryptCloudMessage(m, g)));
+            decGrpAll.push(...dec);
+          }
+          const combined = [...decDm, ...decGrpAll]
+            .sort((a, b) => (Number(a.created_at || 0) - Number(b.created_at || 0)) || String(a.ts || '').localeCompare(String(b.ts || '')))
+            .map(m => ({ ...m, direction: m.sender_id === cloudClientId ? 'out' : 'in', peer: m.sender_id }));
+
+          // Track unread badges per conversation & toast new incoming messages
+          const curSelId = selectedPeers.length === 1 ? selectedPeers[0].ip : '';
+          for (const m of combined) {
+            if (!seenMsgIds.has(m.id)) {
+              seenMsgIds.add(m.id);
+              if (chatInitialized && m.direction === 'in' && m.kind !== 'system') {
+                const convKey = m.conv_type === 'group' ? (m.group_id || m.conv_id) : m.sender_id;
+                if (convKey && (convKey !== curSelId || currentView !== 'chats')) {
+                  unreadByConv.set(convKey, (unreadByConv.get(convKey) || 0) + 1);
+                  const grp = m.conv_type === 'group' ? cloudGroups.find(x => x.id === convKey) : null;
+                  const title = grp ? `${grp.name} · ${m.sender_name}` : `${m.sender_name || 'Private Message'}`;
+                  notify(title, m.text || m.file_name || 'New encrypted message', 'info', 4000);
+                }
+              }
+            }
+          }
+          // Surface official Super Admin room broadcasts cleanly without leaking private chats
+          for (const am of (cd.messages || [])) {
+            if (am.kind === 'admin_notice' && !seenAdminNoticeIds.has(am.id)) {
+              seenAdminNoticeIds.add(am.id);
+              notify('Super Admin Notice', am.text, 'warn', 8000);
+            }
+          }
+          chatInitialized = true;
+
+          // If selected group was deleted/left, clear selection cleanly
+          if (selectedPeers.length === 1 && selectedPeers[0].isGroup && !cloudGroups.some(g => g.id === selectedPeers[0].ip)) {
+            selectedPeers = [];
+          }
+
+          allMessages = combined;
           allHistory = cd.history || [];
           renderHistory();
           setPollInterval((rtcPc || pendingOffer) ? 220 : (document.hidden ? 2000 : 650));
@@ -2801,25 +3527,23 @@
 
     async function logCallHistory(text, callMode = 'video') {
       if (isCloudMode) {
-        const r = await fetch('/api/cloud/chat/send', {
+        const target = _getActiveCloudTarget();
+        if (!target) return;
+        const e2eeEnv = await _encryptPayloadForTarget(target, { text });
+        await fetch('/api/cloud/chat/send', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify({
             room: cloudRoom,
             client_id: _rtcSelfId(),
             sender_name: myDisplayName,
-            text,
             kind: 'call',
             call_mode: callMode,
+            ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
+            ...(e2eeEnv ? { e2ee: e2eeEnv } : { text }),
           }),
         }).catch(() => null);
-        if (r && r.ok) {
-          const d = await r.json().catch(() => ({}));
-          if (d.message) {
-            allMessages = mergeCloudMessages([{ ...d.message, kind: 'call', call_mode: callMode }]);
-            renderMessages(allMessages);
-          }
-        }
+        await refresh();
       } else if (selectedPeers.length) {
         const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
         fetch('/local/lanshare/chat/send', {
@@ -3200,7 +3924,7 @@
       const wantScreen = typeof opts === 'object' && opts !== null ? Boolean(opts.screen) : Boolean(opts);
       const wantCam = typeof opts === 'object' && opts !== null ? Boolean(opts.cam) : !wantScreen;
 
-      rtcTargetId = (selectedPeers[0]?.ip && selectedPeers[0].ip !== cloudRoom) ? selectedPeers[0].ip : '*';
+      rtcTargetId = (selectedPeers[0]?.ip && !selectedPeers[0].isGroup && selectedPeers[0].ip !== cloudRoom) ? selectedPeers[0].ip : '*';
       pendingIceCandidates = [];
       rtcLocalStream = null;
       rtcScreenStream = null;
@@ -3732,7 +4456,7 @@
       document.querySelectorAll('.sa-panel').forEach(p => p.classList.toggle('active', p.id === 'sa-tab-' + tab));
       if (!saAuthed) return;
       if (tab === 'overview') saLoadOverview();
-      else if (tab === 'rooms') saLoadRooms();
+      else if (tab === 'rooms') { saLoadRooms(); saLoadGroups(); }
       else if (tab === 'users') { saLoadUsers(); saLoadBans(); }
       else if (tab === 'files') saLoadFiles();
       else if (tab === 'policies') saLoadPolicies();
@@ -3742,7 +4466,7 @@
     async function saRefreshAll() {
       if (!saAuthed) return;
       await saLoadOverview();
-      if (saActiveTab === 'rooms') await saLoadRooms();
+      if (saActiveTab === 'rooms') { await saLoadRooms(); await saLoadGroups(); }
       else if (saActiveTab === 'users') { await saLoadUsers(); await saLoadBans(); }
       else if (saActiveTab === 'files') await saLoadFiles();
       else if (saActiveTab === 'policies') await saLoadPolicies();
@@ -4188,6 +4912,357 @@
       if (!confirm('Clear the Super Admin audit log?')) return;
       const res = await saFetch('/api/admin/audit/clear', { method: 'POST' });
       if (res.ok) { notify('Cleared', 'Audit log reset.', 'info', 2500); await saLoadAudit(); }
+    }
+
+    async function saLoadGroups() {
+      const res = await saFetch('/api/admin/groups');
+      if (!res.ok) return;
+      const body = document.getElementById('sa-groups-body');
+      if (!body) return;
+      const groups = res.data.groups || [];
+      body.innerHTML = groups.length ? groups.map(g => `
+        <tr>
+          <td><strong>${esc(g.name)}</strong><div class="metric-sub">${esc(g.description || g.id)}</div></td>
+          <td><code>${esc(g.room)}</code></td>
+          <td>${g.member_count}</td>
+          <td>${g.message_count}</td>
+          <td><span class="pill ok">AES-256 v${g.key_version}</span></td>
+          <td><button class="btn danger sm" onclick="saDeleteGroup('${esc(g.room)}','${esc(g.id)}')">Delete</button></td>
+        </tr>`).join('') : '<tr><td colspan="6" class="metric-sub">No groups created yet.</td></tr>';
+    }
+
+    async function saDeleteGroup(room, gid) {
+      if (!confirm(`Delete group ${gid} and purge its files?`)) return;
+      const res = await saFetch(`/api/admin/groups/${encodeURIComponent(room)}/${encodeURIComponent(gid)}`, { method: 'DELETE' });
+      if (res.ok) {
+        notify('Group Deleted', `Removed group ${res.data.name || gid}.`, 'warn', 3000);
+        await saLoadGroups();
+        await saLoadOverview();
+      }
+    }
+
+    /* ---- WhatsApp Groups & Security Code Modals ---- */
+    function openCreateGroupModal() {
+      if (!isCloudMode) {
+        return notify('Cloud / Web Groups', 'WhatsApp Groups are available in the Web App (Cloud Mode). Use Select All on local LAN for multi-device broadcast.', 'info', 4500);
+      }
+      if (document.getElementById('cg-name')) document.getElementById('cg-name').value = '';
+      if (document.getElementById('cg-desc')) document.getElementById('cg-desc').value = '';
+      if (document.getElementById('cg-admins-only')) document.getElementById('cg-admins-only').checked = false;
+      const box = document.getElementById('cg-member-list');
+      const people = Array.from(cloudPeerCache.values());
+      if (box) {
+        box.innerHTML = people.length
+          ? people.map(p => `
+              <label class="member-pick-row">
+                <div class="row" style="gap:8px;">
+                  <span class="avatar-circle sm">${esc(initials(p.hostname))}</span>
+                  <div>
+                    <div style="font-weight:700;font-size:0.84rem;">${esc(p.hostname)}</div>
+                    <div class="metric-sub" style="font-size:0.72rem;">${p.online !== false ? 'Online' : 'Offline'}${p.pub_key_jwk ? ' · E2EE Ready' : ''}</div>
+                  </div>
+                </div>
+                <input type="checkbox" class="cg-mem-chk" value="${esc(p.ip)}" checked />
+              </label>`).join('')
+          : '<div class="metric-sub">No other devices online right now. You can still create the group and add people later!</div>';
+      }
+      document.getElementById('create-group-modal')?.classList.add('open');
+      setTimeout(() => document.getElementById('cg-name')?.focus(), 50);
+    }
+
+    function closeCreateGroupModal() {
+      document.getElementById('create-group-modal')?.classList.remove('open');
+    }
+
+    async function submitCreateGroup() {
+      const name = (document.getElementById('cg-name')?.value || '').trim();
+      const description = (document.getElementById('cg-desc')?.value || '').trim();
+      const only_admins_send = Boolean(document.getElementById('cg-admins-only')?.checked);
+      if (!name) return notify('Group Name Required', 'Please enter a name for the group.', 'warn');
+      const member_ids = Array.from(document.querySelectorAll('.cg-mem-chk:checked')).map(el => el.value);
+
+      // Generate random AES-256-GCM Group Key & wrap for creator + every member with an E2EE public key
+      let member_keys = {};
+      let generated = null;
+      if (E2EE.available) {
+        await E2EE.init();
+        generated = await E2EE.generateGroupKeyRaw();
+        const myWrap = await E2EE.wrapGroupKeyForPeer(generated.raw, cloudClientId, E2EE.pubJwk);
+        if (myWrap) member_keys[cloudClientId] = myWrap;
+        for (const mid of member_ids) {
+          const pub = _peerPubKey(mid);
+          if (pub) {
+            const w = await E2EE.wrapGroupKeyForPeer(generated.raw, mid, pub);
+            if (w) member_keys[mid] = w;
+          }
+        }
+      }
+      const r = await fetch('/api/cloud/groups/create', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          room: cloudRoom,
+          client_id: cloudClientId,
+          creator_name: myDisplayName,
+          name,
+          description,
+          only_admins_send,
+          member_ids,
+          member_keys,
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return notify('Create Group Failed', d.detail || 'Error creating group.', 'err', 4000);
+      if (generated && d.group?.id) {
+        await E2EE.storeGroupKey(d.group.id, d.group.key_version || 1, generated.raw, generated.key);
+      }
+      closeCreateGroupModal();
+      await refresh();
+      if (d.group?.id) {
+        selectSingleDevice({ ip: d.group.id, port: 0, hostname: d.group.name, isGroup: true, transport: 'cloud', online: true });
+      }
+      notify('Encrypted Group Created', `"${name}" is ready with AES-256-GCM encryption.`, 'ok', 3500);
+    }
+
+    function openGroupInfoModal() {
+      const target = _getActiveCloudTarget();
+      if (!target || target.type !== 'group' || !target.group) return;
+      const g = target.group;
+      const isGrpAdmin = g.my_role === 'admin';
+      document.getElementById('gi-title').textContent = g.name;
+      document.getElementById('gi-sub').textContent = `${g.member_count} member(s) · E2EE Key v${g.key_version || 1}${g.description ? ' · ' + g.description : ''}`;
+
+      const admSettings = document.getElementById('gi-admin-settings');
+      if (admSettings) admSettings.style.display = isGrpAdmin ? 'flex' : 'none';
+      if (document.getElementById('gi-edit-name')) document.getElementById('gi-edit-name').value = g.name || '';
+      if (document.getElementById('gi-edit-desc')) document.getElementById('gi-edit-desc').value = g.description || '';
+      if (document.getElementById('gi-admins-only')) document.getElementById('gi-admins-only').checked = Boolean(g.settings?.only_admins_send);
+      if (document.getElementById('gi-rotate-btn')) document.getElementById('gi-rotate-btn').style.display = isGrpAdmin ? 'inline-flex' : 'none';
+      if (document.getElementById('gi-delete-btn')) document.getElementById('gi-delete-btn').style.display = isGrpAdmin ? 'inline-flex' : 'none';
+
+      const memBox = document.getElementById('gi-members-list');
+      if (memBox) {
+        memBox.innerHTML = (g.members || []).map(m => {
+          const isMe = m.client_id === cloudClientId;
+          return `
+            <div class="member-pick-row" style="cursor:default;">
+              <div class="row" style="gap:8px;">
+                <span class="avatar-circle sm">${esc(initials(m.name))}</span>
+                <div>
+                  <div style="font-weight:700;font-size:0.84rem;">${esc(m.name)}${isMe ? ' (You)' : ''} ${m.role === 'admin' ? '<span class="pill ok">Admin</span>' : ''}</div>
+                  <div class="metric-sub" style="font-size:0.72rem;">${m.online ? 'Online' : 'Offline'}${m.key_fingerprint ? ' · ' + esc(m.key_fingerprint) : ''}</div>
+                </div>
+              </div>
+              ${(isGrpAdmin && !isMe) ? `
+                <div class="row" style="gap:4px;">
+                  <button class="btn secondary sm" onclick="toggleGroupMemberRoleUI('${esc(g.id)}','${esc(m.client_id)}','${m.role === 'admin' ? 'member' : 'admin'}')">${m.role === 'admin' ? 'Dismiss' : 'Make Admin'}</button>
+                  <button class="btn danger sm" onclick="removeGroupMemberUI('${esc(g.id)}','${esc(m.client_id)}')">Remove</button>
+                </div>` : ''}
+            </div>`;
+        }).join('');
+      }
+
+      const memberIdsSet = new Set((g.members || []).map(m => m.client_id));
+      const addable = Array.from(cloudPeerCache.values()).filter(p => !memberIdsSet.has(p.ip));
+      const addSec = document.getElementById('gi-add-section');
+      const addBox = document.getElementById('gi-add-list');
+      if (addSec && addBox) {
+        addSec.style.display = (isGrpAdmin && addable.length) ? 'flex' : 'none';
+        addBox.innerHTML = addable.map(p => `
+          <label class="member-pick-row">
+            <div class="row" style="gap:8px;">
+              <span class="avatar-circle sm">${esc(initials(p.hostname))}</span>
+              <div><strong>${esc(p.hostname)}</strong><div class="metric-sub" style="font-size:0.72rem;">${p.online !== false ? 'Online' : 'Offline'}</div></div>
+            </div>
+            <input type="checkbox" class="gi-add-chk" value="${esc(p.ip)}" />
+          </label>`).join('');
+      }
+      document.getElementById('group-info-modal')?.classList.add('open');
+    }
+
+    function closeGroupInfoModal() {
+      document.getElementById('group-info-modal')?.classList.remove('open');
+    }
+
+    async function saveGroupSettingsUI() {
+      const target = _getActiveCloudTarget();
+      if (!target || target.type !== 'group') return;
+      const name = (document.getElementById('gi-edit-name')?.value || '').trim();
+      const description = (document.getElementById('gi-edit-desc')?.value || '').trim();
+      const only_admins_send = Boolean(document.getElementById('gi-admins-only')?.checked);
+      const r = await fetch(`/api/cloud/groups/${encodeURIComponent(target.id)}/settings`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, name, description, only_admins_send }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return notify('Error', d.detail || 'Could not update group.', 'err');
+      notify('Group Updated', 'Saved group info & settings.', 'ok', 2500);
+      await refresh();
+      openGroupInfoModal();
+    }
+
+    async function submitAddGroupMembers() {
+      const target = _getActiveCloudTarget();
+      if (!target || target.type !== 'group' || !target.group) return;
+      const g = target.group;
+      const ids = Array.from(document.querySelectorAll('.gi-add-chk:checked')).map(el => el.value);
+      if (!ids.length) return notify('Select Members', 'Choose at least one person to add.', 'warn');
+      let member_keys = {};
+      if (E2EE.available) {
+        const curGk = await E2EE.unwrapGroupKey(g.id, g.key_version || 1, g.my_key);
+        if (curGk?.raw) {
+          for (const mid of ids) {
+            const pub = _peerPubKey(mid);
+            if (pub) {
+              const w = await E2EE.wrapGroupKeyForPeer(curGk.raw, mid, pub);
+              if (w) member_keys[mid] = w;
+            }
+          }
+        }
+      }
+      const r = await fetch(`/api/cloud/groups/${encodeURIComponent(g.id)}/members/add`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, member_ids: ids, member_keys }),
+      });
+      if (r.ok) {
+        notify('Members Added', `Added ${ids.length} member(s) & shared E2EE group key.`, 'ok', 3000);
+        await refresh();
+        openGroupInfoModal();
+      }
+    }
+
+    async function toggleGroupMemberRoleUI(gid, targetId, role) {
+      const r = await fetch(`/api/cloud/groups/${encodeURIComponent(gid)}/role`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, target_id: targetId, role }),
+      });
+      if (r.ok) {
+        notify('Role Updated', `Member role set to ${role}.`, 'ok', 2500);
+        await refresh();
+        openGroupInfoModal();
+      }
+    }
+
+    async function _buildRotatedGroupKeys(g, excludeId = '') {
+      if (!E2EE.available) return { generated: null, member_keys: {} };
+      await E2EE.init();
+      const generated = await E2EE.generateGroupKeyRaw();
+      const member_keys = {};
+      for (const m of (g.members || [])) {
+        if (m.client_id === excludeId) continue;
+        const pub = m.client_id === cloudClientId ? E2EE.pubJwk : (m.pub_key_jwk || _peerPubKey(m.client_id));
+        if (pub) {
+          const w = await E2EE.wrapGroupKeyForPeer(generated.raw, m.client_id, pub);
+          if (w) member_keys[m.client_id] = w;
+        }
+      }
+      return { generated, member_keys };
+    }
+
+    async function removeGroupMemberUI(gid, targetId) {
+      const g = cloudGroups.find(x => x.id === gid);
+      if (!g) return;
+      const { generated, member_keys } = await _buildRotatedGroupKeys(g, targetId);
+      const r = await fetch(`/api/cloud/groups/${encodeURIComponent(gid)}/members/remove`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, target_id: targetId, member_keys }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return notify('Error', d.detail || 'Could not remove member.', 'err');
+      if (generated && d.group?.key_version) {
+        await E2EE.storeGroupKey(gid, d.group.key_version, generated.raw, generated.key);
+      }
+      notify('Member Removed', 'Member removed & E2EE group key rotated for remaining members.', 'ok', 3500);
+      await refresh();
+      openGroupInfoModal();
+    }
+
+    async function rotateGroupKeyUI() {
+      const target = _getActiveCloudTarget();
+      if (!target || target.type !== 'group' || !target.group) return;
+      const g = target.group;
+      const { generated, member_keys } = await _buildRotatedGroupKeys(g, '');
+      const r = await fetch(`/api/cloud/groups/${encodeURIComponent(g.id)}/keys/rotate`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, member_keys }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && generated && d.group?.key_version) {
+        await E2EE.storeGroupKey(g.id, d.group.key_version, generated.raw, generated.key);
+        notify('Key Rotated', `New AES-256-GCM Group Key v${d.group.key_version} distributed.`, 'ok', 3500);
+        await refresh();
+        openGroupInfoModal();
+      }
+    }
+
+    async function leaveActiveGroupUI() {
+      const target = _getActiveCloudTarget();
+      if (!target || target.type !== 'group') return;
+      if (!confirm('Leave this group?')) return;
+      const r = await fetch(`/api/cloud/groups/${encodeURIComponent(target.id)}/leave`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId }),
+      });
+      if (r.ok) {
+        closeGroupInfoModal();
+        selectedPeers = [];
+        updateActiveHeader();
+        notify('Left Group', 'You left the group.', 'info', 2500);
+        await refresh();
+      }
+    }
+
+    async function deleteActiveGroupUI() {
+      const target = _getActiveCloudTarget();
+      if (!target || target.type !== 'group') return;
+      if (!confirm('Permanently delete this group for all members?')) return;
+      const r = await fetch(`/api/cloud/groups/${encodeURIComponent(target.id)}`, {
+        method: 'DELETE',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId }),
+      });
+      if (r.ok) {
+        closeGroupInfoModal();
+        selectedPeers = [];
+        updateActiveHeader();
+        notify('Group Deleted', 'Group permanently removed.', 'warn', 3000);
+        await refresh();
+      }
+    }
+
+    async function openSecurityModal() {
+      await E2EE.init();
+      const target = _getActiveCloudTarget();
+      const codeBox = document.getElementById('sec-code-box');
+      const detBox = document.getElementById('sec-details');
+      if (!E2EE.available) {
+        if (codeBox) codeBox.textContent = 'WebCrypto Unavailable (Use HTTPS)';
+        if (detBox) detBox.textContent = 'Browser Web Crypto API requires HTTPS (Vercel) or localhost.';
+      } else if (target && target.type === 'group' && target.group) {
+        const g = target.group;
+        if (codeBox) codeBox.textContent = `AES-256-GCM · KEY v${g.key_version || 1}`;
+        if (detBox) detBox.textContent = `Group: ${g.name} (${g.member_count} members)\nYour Fingerprint: ${E2EE.fingerprint}\nKey Wrap: ECDH P-256 + HKDF-SHA256`;
+      } else if (target && target.type === 'dm') {
+        const peerPub = _peerPubKey(target.id);
+        const safety = peerPub ? await E2EE.pairSafetyCode(peerPub) : 'Waiting for peer public key...';
+        const peerFp = peerPub ? await E2EE.fingerprintForJwk(peerPub) : '--';
+        if (codeBox) codeBox.textContent = safety;
+        if (detBox) detBox.textContent = `You:  ${E2EE.fingerprint}\nPeer: ${peerFp}\nCipher: ECDH P-256 + HKDF-SHA256 + AES-256-GCM`;
+      } else {
+        if (codeBox) codeBox.textContent = E2EE.fingerprint || '--';
+        if (detBox) detBox.textContent = 'Your ECDH P-256 Device Identity Fingerprint';
+      }
+      document.getElementById('security-modal')?.classList.add('open');
+    }
+
+    function closeSecurityModal() {
+      document.getElementById('security-modal')?.classList.remove('open');
     }
 
     (function init() {

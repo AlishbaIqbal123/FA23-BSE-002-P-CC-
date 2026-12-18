@@ -1,7 +1,13 @@
-"""High-speed in-memory Room & Chunked File Transfer engine for Cloud/Vercel & Mobile Web.
+"""High-speed in-memory Room, Isolated 1-to-1 DM, WhatsApp Groups & E2EE Chunked File Relay.
 
-Supports Super Admin governance: dynamic quotas, room lock/freeze/destroy, user kick/mute/ban,
-room moderator roles, official broadcasts, file moderation, storage purge, and transfer history.
+Architecture:
+- Room code (e.g. WIFI-xxxx or custom invite code) acts as a device discovery network.
+- 1-to-1 Direct Messages are isolated in `dm_threads["dm:<min_id>:<max_id>"]` and strictly
+  delivered ONLY to the two participants (never leaked to the rest of the Wi-Fi room).
+- WhatsApp-style Groups live in `groups["grp_<id>"]` with admin/member roles, settings,
+  per-member wrapped E2EE group keys (`member_keys`), and key rotation on member removal.
+- E2EE payloads (`e2ee` dict with AES-256-GCM ciphertext & IV) are stored opaquely without
+  plaintext on the server.
 """
 
 from __future__ import annotations
@@ -27,8 +33,13 @@ def _gen_room_code(length: int = 6) -> str:
     return "".join(random.choice(alphabet) for _ in range(length))
 
 
+def dm_conv_id(cid_a: str, cid_b: str) -> str:
+    a, b = sorted([(cid_a or "").strip(), (cid_b or "").strip()])
+    return f"dm:{a}:{b}"
+
+
 class PolicyError(ValueError):
-    """Raised when an action is blocked by a Super Admin or room policy."""
+    """Raised when an action is blocked by a Super Admin, room, or group policy."""
 
     def __init__(self, message: str, status_code: int = 403) -> None:
         super().__init__(message)
@@ -36,7 +47,7 @@ class PolicyError(ValueError):
 
 
 class InMemoryCloudHub:
-    """Thread-safe in-memory hub for multi-user rooms, real-time chat, and parallel chunked file relay."""
+    """Thread-safe in-memory hub for discovery rooms, E2EE 1-to-1 DMs, Groups, and file relay."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -94,12 +105,21 @@ class InMemoryCloudHub:
             return True
         return False
 
-    def _new_room_obj(self, code: str, locked: bool = False, frozen: bool = False, description: str = "", persistent: bool = False) -> dict[str, Any]:
+    def _new_room_obj(
+        self,
+        code: str,
+        locked: bool = False,
+        frozen: bool = False,
+        description: str = "",
+        persistent: bool = False,
+    ) -> dict[str, Any]:
         now = time.time()
         return {
             "code": code,
             "peers": {},
-            "messages": deque(maxlen=200),
+            "messages": deque(maxlen=200),  # official admin notices / legacy room messages
+            "dm_threads": {},               # conv_id -> deque(maxlen=200)
+            "groups": {},                   # group_id -> group dict
             "history": deque(maxlen=100),
             "locked": bool(locked),
             "frozen": bool(frozen),
@@ -127,6 +147,8 @@ class InMemoryCloudHub:
         display_name: str = "Device",
         device_type: str = "desktop",
         client_ip: str = "",
+        pub_key_jwk: dict[str, Any] | None = None,
+        key_fingerprint: str = "",
         admin_mgr=None,
         is_admin: bool = False,
     ) -> dict[str, Any]:
@@ -170,12 +192,33 @@ class InMemoryCloudHub:
                 "remote_name": clean_name,
                 "device_type": device_type if device_type in ("mobile", "desktop") else "desktop",
                 "role": prev_peer.get("role", "user"),
+                "pub_key_jwk": pub_key_jwk if isinstance(pub_key_jwk, dict) else prev_peer.get("pub_key_jwk"),
+                "key_fingerprint": (key_fingerprint or "").strip()[:48] or prev_peer.get("key_fingerprint", ""),
                 "transport": "cloud",
                 "online": True,
                 "last_seen": time.strftime("%H:%M"),
                 "last_seen_ts": now,
             }
             return {"room": room["code"], "client_id": cid, "display_name": clean_name}
+
+    def update_peer_key(
+        self,
+        room_code: str,
+        client_id: str,
+        pub_key_jwk: dict[str, Any] | None,
+        key_fingerprint: str = "",
+    ) -> bool:
+        if not room_code or not client_id or not isinstance(pub_key_jwk, dict):
+            return False
+        with self._lock:
+            room = self._get_or_create_room_locked(room_code)
+            peer = room["peers"].get(client_id)
+            if not peer:
+                return False
+            peer["pub_key_jwk"] = pub_key_jwk
+            if key_fingerprint:
+                peer["key_fingerprint"] = key_fingerprint.strip()[:48]
+            return True
 
     def rename_peer(self, room_code: str, client_id: str, display_name: str) -> bool:
         clean = (display_name or "").strip()[:40]
@@ -192,6 +235,10 @@ class InMemoryCloudHub:
             peer["last_seen"] = time.strftime("%H:%M")
             peer["last_seen_ts"] = time.time()
             room["peers"][client_id] = peer
+            # Keep member display name synced inside groups
+            for g in room.get("groups", {}).values():
+                if client_id in g["members"]:
+                    g["members"][client_id]["name"] = clean
             return True
 
     def heartbeat(
@@ -245,6 +292,9 @@ class InMemoryCloudHub:
                 clean = display_name.strip()[:40]
                 peer["hostname"] = clean
                 peer["remote_name"] = clean
+                for g in room.get("groups", {}).values():
+                    if client_id in g["members"]:
+                        g["members"][client_id]["name"] = clean
             if device_type in ("mobile", "desktop"):
                 peer["device_type"] = device_type
             peer["online"] = True
@@ -252,6 +302,39 @@ class InMemoryCloudHub:
             peer["last_seen_ts"] = now
             room["peers"][client_id] = peer
             return {"ok": True}
+
+    def _serialize_group_for_member_locked(self, g: dict[str, Any], room: dict[str, Any], client_id: str) -> dict[str, Any]:
+        now = time.time()
+        members_out = []
+        for mid, minfo in g["members"].items():
+            p = room["peers"].get(mid, {})
+            is_on = (now - p.get("last_seen_ts", 0)) <= PEER_STALE_SECONDS if p else False
+            members_out.append({
+                "client_id": mid,
+                "name": p.get("hostname") or minfo.get("name") or mid,
+                "role": minfo.get("role", "member"),
+                "online": is_on,
+                "device_type": p.get("device_type", "desktop"),
+                "pub_key_jwk": p.get("pub_key_jwk"),
+                "key_fingerprint": p.get("key_fingerprint", ""),
+                "joined_at": minfo.get("joined_at", ""),
+            })
+        my_member = g["members"].get(client_id, {})
+        return {
+            "id": g["id"],
+            "room": g["room"],
+            "name": g["name"],
+            "description": g.get("description", ""),
+            "created_by": g.get("created_by", ""),
+            "created_ts": g.get("created_ts", ""),
+            "my_role": my_member.get("role", "member"),
+            "member_count": len(members_out),
+            "members": members_out,
+            "settings": dict(g.get("settings", {})),
+            "key_version": int(g.get("key_version", 1)),
+            "my_key": g.get("member_keys", {}).get(client_id),
+            "messages": list(g.get("messages", [])),
+        }
 
     def get_room_state(self, room_code: str, client_id: str = "", admin_mgr=None) -> dict[str, Any]:
         with self._lock:
@@ -269,6 +352,8 @@ class InMemoryCloudHub:
                     "device_type": p.get("device_type", "desktop"),
                     "role": p.get("role", "user"),
                     "muted": bool(admin_mgr and admin_mgr.is_muted(cid)),
+                    "pub_key_jwk": p.get("pub_key_jwk"),
+                    "key_fingerprint": p.get("key_fingerprint", ""),
                     "transport": "cloud",
                     "online": is_online,
                     "self": cid == client_id,
@@ -276,15 +361,351 @@ class InMemoryCloudHub:
                     "archived": False,
                     "locked": False,
                 })
+
+            # Strict 1-to-1 DM isolation: ONLY return DM messages where client_id is a participant!
+            dm_messages: list[dict[str, Any]] = []
+            if client_id:
+                for conv_id, msgs in room.get("dm_threads", {}).items():
+                    parts = conv_id.split(":", 2)
+                    if len(parts) == 3 and client_id in (parts[1], parts[2]):
+                        dm_messages.extend(list(msgs))
+                dm_messages.sort(key=lambda m: (float(m.get("created_at", 0.0)), str(m.get("ts", ""))))
+
+            # Strict Group isolation: ONLY return groups where client_id is currently a member!
+            groups_out: list[dict[str, Any]] = []
+            if client_id:
+                for g in room.get("groups", {}).values():
+                    if client_id in g["members"]:
+                        groups_out.append(self._serialize_group_for_member_locked(g, room, client_id))
+                groups_out.sort(key=lambda x: x.get("created_ts", ""), reverse=True)
+
+            # Filter history so private DM / non-member group files aren't leaked in history
+            visible_gids = {g["id"] for g in groups_out}
+            hist_out = []
+            for h in room.get("history", []):
+                ctype = h.get("conv_type", "room")
+                if ctype == "dm":
+                    if client_id and client_id in (h.get("sender_id"), h.get("recipient_id")):
+                        hist_out.append(h)
+                elif ctype == "group":
+                    if h.get("group_id") in visible_gids:
+                        hist_out.append(h)
+                else:
+                    hist_out.append(h)
+
             return {
                 "room": room["code"],
                 "room_locked": bool(room.get("locked", False)),
                 "room_frozen": bool(room.get("frozen", False)),
                 "room_description": room.get("description", ""),
                 "peers": peers_out,
-                "messages": list(room["messages"]),
-                "history": list(room.get("history", [])),
+                "messages": list(room["messages"]),  # legacy / official Super Admin notices
+                "dm_messages": dm_messages,
+                "groups": groups_out,
+                "history": hist_out,
             }
+
+    # --- WhatsApp-Style Group Management ---
+
+    def _append_group_system_msg_locked(self, g: dict[str, Any], text: str) -> None:
+        g["messages"].append({
+            "id": uuid.uuid4().hex[:12],
+            "kind": "system",
+            "conv_type": "group",
+            "conv_id": g["id"],
+            "group_id": g["id"],
+            "sender_id": "SYSTEM",
+            "sender_name": "System",
+            "text": text,
+            "mode": "cloud",
+            "ts": time.strftime("%H:%M:%S"),
+            "created_at": time.time(),
+            "ok": True,
+        })
+
+    def create_group(
+        self,
+        room_code: str,
+        creator_id: str,
+        creator_name: str,
+        name: str,
+        member_ids: list[str] | None = None,
+        member_keys: dict[str, Any] | None = None,
+        description: str = "",
+        only_admins_send: bool = False,
+        client_ip: str = "",
+        admin_mgr=None,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
+        clean_name = (name or "").strip()[:50]
+        if not clean_name:
+            raise ValueError("Group name cannot be empty.")
+        if not creator_id:
+            raise ValueError("Creator client_id is required.")
+        with self._lock:
+            if not is_admin and admin_mgr is not None:
+                pol = admin_mgr.get_policies()
+                if pol.get("maintenance_mode"):
+                    raise PolicyError(pol.get("maintenance_message") or "Maintenance mode is active.", 503)
+                ban = admin_mgr.check_banned(creator_id, client_ip)
+                if ban:
+                    raise PolicyError(f"You are banned: {ban.get('reason', 'Access denied')}", 403)
+
+            room = self._get_or_create_room_locked(room_code)
+            gid = "grp_" + uuid.uuid4().hex[:10]
+            now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+            members: dict[str, dict[str, Any]] = {}
+            creator_disp = (
+                room["peers"].get(creator_id, {}).get("hostname")
+                or (creator_name or "").strip()[:40]
+                or creator_id
+            )
+            members[creator_id] = {
+                "client_id": creator_id,
+                "name": creator_disp,
+                "role": "admin",
+                "joined_at": now_str,
+            }
+            for mid in member_ids or []:
+                m = str(mid or "").strip()
+                if not m or m in members:
+                    continue
+                m_disp = room["peers"].get(m, {}).get("hostname") or m
+                members[m] = {
+                    "client_id": m,
+                    "name": m_disp,
+                    "role": "member",
+                    "joined_at": now_str,
+                }
+
+            keys_map: dict[str, Any] = {}
+            if isinstance(member_keys, dict):
+                for k, v in member_keys.items():
+                    if k in members and isinstance(v, dict):
+                        keys_map[k] = {**v, "key_version": 1}
+
+            grp = {
+                "id": gid,
+                "room": room["code"],
+                "name": clean_name,
+                "description": (description or "").strip()[:200],
+                "created_by": creator_id,
+                "created_ts": now_str,
+                "updated_at": time.time(),
+                "members": members,
+                "settings": {
+                    "only_admins_send": bool(only_admins_send),
+                },
+                "key_version": 1,
+                "member_keys": keys_map,
+                "messages": deque(maxlen=200),
+            }
+            self._append_group_system_msg_locked(grp, f'{creator_disp} created group "{clean_name}"')
+            room["groups"][gid] = grp
+            return self._serialize_group_for_member_locked(grp, room, creator_id)
+
+    def _require_group_admin_locked(self, room_code: str, group_id: str, actor_id: str, is_super_admin: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
+        room = self._rooms.get((room_code or "").strip().upper())
+        if not room:
+            raise KeyError("Room not found.")
+        g = room.get("groups", {}).get(group_id)
+        if not g:
+            raise KeyError("Group not found.")
+        if not is_super_admin:
+            m = g["members"].get(actor_id)
+            if not m or m.get("role") != "admin":
+                raise PolicyError("Only group admins can perform this action.", 403)
+        return room, g
+
+    def add_group_members(
+        self,
+        room_code: str,
+        group_id: str,
+        actor_id: str,
+        member_ids: list[str],
+        member_keys: dict[str, Any] | None = None,
+        is_super_admin: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            room, g = self._require_group_admin_locked(room_code, group_id, actor_id, is_super_admin)
+            actor_name = room["peers"].get(actor_id, {}).get("hostname") or g["members"].get(actor_id, {}).get("name") or "Admin"
+            added_names: list[str] = []
+            now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+            kv = int(g.get("key_version", 1))
+            for raw_id in member_ids or []:
+                mid = str(raw_id or "").strip()
+                if not mid:
+                    continue
+                if mid not in g["members"]:
+                    m_disp = room["peers"].get(mid, {}).get("hostname") or mid
+                    g["members"][mid] = {
+                        "client_id": mid,
+                        "name": m_disp,
+                        "role": "member",
+                        "joined_at": now_str,
+                    }
+                    added_names.append(m_disp)
+                if isinstance(member_keys, dict) and isinstance(member_keys.get(mid), dict):
+                    g["member_keys"][mid] = {**member_keys[mid], "key_version": kv}
+            if added_names:
+                self._append_group_system_msg_locked(g, f"{actor_name} added {', '.join(added_names)}")
+            g["updated_at"] = time.time()
+            return self._serialize_group_for_member_locked(g, room, actor_id)
+
+    def remove_group_member(
+        self,
+        room_code: str,
+        group_id: str,
+        actor_id: str,
+        target_id: str,
+        rotated_member_keys: dict[str, Any] | None = None,
+        is_super_admin: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            room, g = self._require_group_admin_locked(room_code, group_id, actor_id, is_super_admin)
+            tid = (target_id or "").strip()
+            if tid not in g["members"]:
+                raise KeyError("Member not found in group.")
+            if tid == actor_id and not is_super_admin:
+                raise ValueError("Use Leave Group to remove yourself.")
+            actor_name = room["peers"].get(actor_id, {}).get("hostname") or g["members"].get(actor_id, {}).get("name") or "Admin"
+            target_name = g["members"][tid].get("name") or tid
+            g["members"].pop(tid, None)
+            g["member_keys"].pop(tid, None)
+            rotated = False
+            if isinstance(rotated_member_keys, dict) and rotated_member_keys:
+                new_kv = int(g.get("key_version", 1)) + 1
+                g["key_version"] = new_kv
+                new_map: dict[str, Any] = {}
+                for mid, env in rotated_member_keys.items():
+                    if mid in g["members"] and isinstance(env, dict):
+                        new_map[mid] = {**env, "key_version": new_kv}
+                g["member_keys"] = new_map
+                rotated = True
+            note = f"{actor_name} removed {target_name}" + (" · E2EE group key rotated" if rotated else "")
+            self._append_group_system_msg_locked(g, note)
+            g["updated_at"] = time.time()
+            return self._serialize_group_for_member_locked(g, room, actor_id)
+
+    def set_group_member_role(
+        self,
+        room_code: str,
+        group_id: str,
+        actor_id: str,
+        target_id: str,
+        role: str,
+        is_super_admin: bool = False,
+    ) -> dict[str, Any]:
+        if role not in ("admin", "member"):
+            raise ValueError("Role must be 'admin' or 'member'.")
+        with self._lock:
+            room, g = self._require_group_admin_locked(room_code, group_id, actor_id, is_super_admin)
+            tid = (target_id or "").strip()
+            if tid not in g["members"]:
+                raise KeyError("Member not found in group.")
+            g["members"][tid]["role"] = role
+            tname = g["members"][tid].get("name") or tid
+            self._append_group_system_msg_locked(
+                g,
+                f"{tname} is now a Group Admin" if role == "admin" else f"{tname} is no longer a Group Admin",
+            )
+            g["updated_at"] = time.time()
+            return self._serialize_group_for_member_locked(g, room, actor_id)
+
+    def update_group_settings(
+        self,
+        room_code: str,
+        group_id: str,
+        actor_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        only_admins_send: bool | None = None,
+        is_super_admin: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            room, g = self._require_group_admin_locked(room_code, group_id, actor_id, is_super_admin)
+            actor_name = room["peers"].get(actor_id, {}).get("hostname") or g["members"].get(actor_id, {}).get("name") or "Admin"
+            if name is not None:
+                clean = name.strip()[:50]
+                if not clean:
+                    raise ValueError("Group name cannot be empty.")
+                if clean != g["name"]:
+                    g["name"] = clean
+                    self._append_group_system_msg_locked(g, f'{actor_name} renamed group to "{clean}"')
+            if description is not None:
+                g["description"] = description.strip()[:200]
+            if only_admins_send is not None:
+                val = bool(only_admins_send)
+                if g["settings"].get("only_admins_send") != val:
+                    g["settings"]["only_admins_send"] = val
+                    self._append_group_system_msg_locked(
+                        g,
+                        f"{actor_name} changed settings: only admins can send messages"
+                        if val else f"{actor_name} changed settings: all members can send messages",
+                    )
+            g["updated_at"] = time.time()
+            return self._serialize_group_for_member_locked(g, room, actor_id)
+
+    def rotate_group_keys(
+        self,
+        room_code: str,
+        group_id: str,
+        actor_id: str,
+        member_keys: dict[str, Any],
+        is_super_admin: bool = False,
+    ) -> dict[str, Any]:
+        if not isinstance(member_keys, dict) or not member_keys:
+            raise ValueError("member_keys map is required.")
+        with self._lock:
+            room, g = self._require_group_admin_locked(room_code, group_id, actor_id, is_super_admin)
+            new_kv = int(g.get("key_version", 1)) + 1
+            g["key_version"] = new_kv
+            g["member_keys"] = {
+                mid: {**env, "key_version": new_kv}
+                for mid, env in member_keys.items()
+                if mid in g["members"] and isinstance(env, dict)
+            }
+            self._append_group_system_msg_locked(g, f"E2EE group security key rotated (v{new_kv})")
+            g["updated_at"] = time.time()
+            return self._serialize_group_for_member_locked(g, room, actor_id)
+
+    def leave_group(self, room_code: str, group_id: str, actor_id: str) -> dict[str, Any]:
+        with self._lock:
+            room = self._rooms.get((room_code or "").strip().upper())
+            if not room:
+                raise KeyError("Room not found.")
+            g = room.get("groups", {}).get(group_id)
+            if not g or actor_id not in g["members"]:
+                raise KeyError("Group not found or you are not a member.")
+            actor_name = g["members"][actor_id].get("name") or actor_id
+            g["members"].pop(actor_id, None)
+            g["member_keys"].pop(actor_id, None)
+            if not g["members"]:
+                room["groups"].pop(group_id, None)
+                return {"ok": True, "deleted": True, "group_id": group_id}
+            # Ensure at least one admin remains
+            if not any(m.get("role") == "admin" for m in g["members"].values()):
+                next_admin = next(iter(g["members"].values()))
+                next_admin["role"] = "admin"
+                self._append_group_system_msg_locked(g, f"{actor_name} left · {next_admin['name']} is now Group Admin")
+            else:
+                self._append_group_system_msg_locked(g, f"{actor_name} left the group")
+            g["updated_at"] = time.time()
+            return {"ok": True, "deleted": False, "group_id": group_id}
+
+    def delete_group(self, room_code: str, group_id: str, actor_id: str = "", is_super_admin: bool = False) -> dict[str, Any]:
+        with self._lock:
+            room, g = self._require_group_admin_locked(room_code, group_id, actor_id, is_super_admin)
+            name = g["name"]
+            room["groups"].pop(group_id, None)
+            # Clean up files belonging to this group
+            removed_files = 0
+            for fid in [k for k, f in self._files.items() if f.get("group_id") == group_id]:
+                if self._remove_file_locked(fid):
+                    removed_files += 1
+            return {"ok": True, "group_id": group_id, "name": name, "room": room["code"], "removed_files": removed_files}
+
+    # --- Messaging (Isolated 1-to-1 DMs, Groups, and Legacy/Admin Notices) ---
 
     def _check_rate_limit_locked(self, sender_id: str, max_per_min: int) -> None:
         if not sender_id or max_per_min <= 0:
@@ -309,10 +730,17 @@ class InMemoryCloudHub:
         reply_to: dict[str, Any] | None = None,
         kind: str = "text",
         file_meta: dict[str, Any] | None = None,
+        recipient_id: str = "",
+        group_id: str = "",
+        e2ee: dict[str, Any] | None = None,
         client_ip: str = "",
         admin_mgr=None,
         is_admin: bool = False,
     ) -> dict[str, Any]:
+        rec_id = (recipient_id or "").strip()
+        grp_id = (group_id or "").strip()
+        is_e2ee = isinstance(e2ee, dict) and bool(e2ee.get("ct"))
+
         with self._lock:
             room = self._get_or_create_room_locked(room_code)
             if not is_admin:
@@ -326,81 +754,217 @@ class InMemoryCloudHub:
                     mute = admin_mgr.is_muted(sender_id)
                     if mute and kind != "file":
                         raise PolicyError(f"You are muted: {mute.get('reason', 'Muted by Super Admin')}", 403)
-                    if voice_b64 and not pol.get("allow_voice_notes", True):
+                    if (voice_b64 or kind == "voice") and not pol.get("allow_voice_notes", True):
                         raise PolicyError("Voice notes are disabled by Super Admin.", 403)
                     _, _, _, _, rate_lim = self._limits(admin_mgr)
                     self._check_rate_limit_locked(sender_id, rate_lim)
                 if room.get("frozen"):
                     raise PolicyError(f"Room {room['code']} is frozen (read-only) by Super Admin.", 403)
 
+            # Determine isolated conversation target
+            target_deque: deque[dict[str, Any]]
+            if grp_id:
+                g = room.get("groups", {}).get(grp_id)
+                if not g:
+                    raise PolicyError("Group not found.", 404)
+                if not is_admin:
+                    member = g["members"].get(sender_id)
+                    if not member:
+                        raise PolicyError("You are not a member of this group.", 403)
+                    if g.get("settings", {}).get("only_admins_send") and member.get("role") != "admin":
+                        raise PolicyError("Only group admins can send messages in this group.", 403)
+                conv_type = "group"
+                conv_id = grp_id
+                target_deque = g["messages"]
+                g["updated_at"] = time.time()
+            elif rec_id:
+                conv_type = "dm"
+                conv_id = dm_conv_id(sender_id, rec_id)
+                target_deque = room.setdefault("dm_threads", {}).setdefault(conv_id, deque(maxlen=200))
+            else:
+                conv_type = "room"
+                conv_id = f"room:{room['code']}"
+                target_deque = room["messages"]
+
             entry: dict[str, Any] = {
                 "id": uuid.uuid4().hex[:12],
                 "kind": kind,
+                "conv_type": conv_type,
+                "conv_id": conv_id,
                 "direction": "in",
                 "sender_id": sender_id,
                 "peer_ip": sender_id,
                 "sender_name": (sender_name or "Device").strip()[:40],
-                "text": text,
+                "text": "" if is_e2ee else text,  # Never store plaintext when E2EE envelope is provided!
                 "mode": "cloud",
                 "ts": time.strftime("%H:%M:%S"),
                 "created_at": time.time(),
                 "ok": True,
                 "is_admin": bool(is_admin),
             }
-            if voice_b64:
-                entry["voice_b64"] = voice_b64
-                entry["voice_mime"] = voice_mime
-                entry["voice_sec"] = round(float(voice_sec or 0.0), 1)
-            if reply_to:
-                entry["reply_to"] = reply_to
+            if rec_id:
+                entry["recipient_id"] = rec_id
+            if grp_id:
+                entry["group_id"] = grp_id
+            if is_e2ee:
+                entry["e2ee"] = e2ee
+            else:
+                if voice_b64:
+                    entry["voice_b64"] = voice_b64
+                    entry["voice_mime"] = voice_mime
+                    entry["voice_sec"] = round(float(voice_sec or 0.0), 1)
+                if reply_to:
+                    entry["reply_to"] = reply_to
             if file_meta:
                 entry.update(file_meta)
-            room["messages"].append(entry)
+
+            target_deque.append(entry)
             self._total_messages_ever += 1
             return dict(entry)
 
-    def edit_message(self, room_code: str, msg_id: str, new_text: str) -> bool:
+    def _find_conv_deques_locked(
+        self,
+        room: dict[str, Any],
+        recipient_id: str = "",
+        group_id: str = "",
+        sender_id: str = "",
+    ) -> list[deque[dict[str, Any]]]:
+        if group_id:
+            g = room.get("groups", {}).get(group_id)
+            return [g["messages"]] if g else []
+        if recipient_id and sender_id:
+            cid = dm_conv_id(sender_id, recipient_id)
+            d = room.get("dm_threads", {}).get(cid)
+            return [d] if d is not None else []
+        # Search all containers (room messages, DM threads, groups)
+        deques = [room["messages"]]
+        deques.extend(room.get("dm_threads", {}).values())
+        for g in room.get("groups", {}).values():
+            deques.append(g["messages"])
+        return deques
+
+    def edit_message(
+        self,
+        room_code: str,
+        msg_id: str,
+        new_text: str = "",
+        e2ee: dict[str, Any] | None = None,
+        sender_id: str = "",
+        recipient_id: str = "",
+        group_id: str = "",
+    ) -> bool:
+        is_e2ee = isinstance(e2ee, dict) and bool(e2ee.get("ct"))
         clean = (new_text or "").strip()
-        if not clean or not msg_id:
+        if (not clean and not is_e2ee) or not msg_id:
             return False
         with self._lock:
             room = self._rooms.get(room_code.upper())
             if not room:
                 return False
-            for m in room["messages"]:
-                if m.get("id") == msg_id:
-                    m["text"] = clean
-                    m["edited"] = True
-                    return True
+            for dq in self._find_conv_deques_locked(room, recipient_id, group_id, sender_id):
+                for m in dq:
+                    if m.get("id") == msg_id:
+                        if sender_id and m.get("sender_id") and m.get("sender_id") != sender_id:
+                            raise PolicyError("You can only edit your own messages.", 403)
+                        if is_e2ee:
+                            m["e2ee"] = e2ee
+                            m["text"] = ""
+                        else:
+                            m["text"] = clean
+                        m["edited"] = True
+                        return True
             return False
 
-    def delete_message(self, room_code: str, msg_id: str) -> bool:
+    def delete_message(
+        self,
+        room_code: str,
+        msg_id: str,
+        sender_id: str = "",
+        recipient_id: str = "",
+        group_id: str = "",
+        is_admin: bool = False,
+    ) -> bool:
         if not msg_id:
             return False
         with self._lock:
             room = self._rooms.get(room_code.upper())
             if not room:
                 return False
+            # Check legacy room messages
             before = len(room["messages"])
-            room["messages"] = deque(
-                (m for m in room["messages"] if m.get("id") != msg_id),
-                maxlen=200,
-            )
-            return len(room["messages"]) < before
+            room["messages"] = deque((m for m in room["messages"] if m.get("id") != msg_id), maxlen=200)
+            if len(room["messages"]) < before:
+                return True
+            # Check DM threads
+            for cid, dq in list(room.get("dm_threads", {}).items()):
+                parts = cid.split(":", 2)
+                if sender_id and not is_admin and len(parts) == 3 and sender_id not in (parts[1], parts[2]):
+                    continue
+                b = len(dq)
+                kept = deque((m for m in dq if m.get("id") != msg_id), maxlen=200)
+                if len(kept) < b:
+                    room["dm_threads"][cid] = kept
+                    return True
+            # Check groups
+            for gid, g in room.get("groups", {}).items():
+                if group_id and gid != group_id:
+                    continue
+                if sender_id and not is_admin and sender_id not in g["members"]:
+                    continue
+                dq = g["messages"]
+                b = len(dq)
+                kept = deque((m for m in dq if m.get("id") != msg_id), maxlen=200)
+                if len(kept) < b:
+                    g["messages"] = kept
+                    return True
+            return False
 
-    def clear_messages(self, room_code: str) -> None:
+    def clear_messages(
+        self,
+        room_code: str,
+        sender_id: str = "",
+        recipient_id: str = "",
+        group_id: str = "",
+        is_admin: bool = False,
+    ) -> None:
         with self._lock:
             room = self._rooms.get(room_code.upper())
-            if room:
-                room["messages"].clear()
+            if not room:
+                return
+            if group_id:
+                g = room.get("groups", {}).get(group_id)
+                if g and (is_admin or (sender_id in g["members"] and g["members"][sender_id].get("role") == "admin")):
+                    g["messages"].clear()
+                return
+            if recipient_id and sender_id:
+                cid = dm_conv_id(sender_id, recipient_id)
+                if cid in room.get("dm_threads", {}):
+                    room["dm_threads"][cid].clear()
+                return
+            room["messages"].clear()
 
-    # --- High-Speed In-Memory Chunked File Relay ---
+    # --- High-Speed In-Memory Chunked File Relay (Supports E2EE Ciphertext Blobs) ---
 
-    def _record_file_history_locked(self, room: dict[str, Any], filename: str, sender_name: str, size_bytes: int) -> None:
+    def _record_file_history_locked(
+        self,
+        room: dict[str, Any],
+        filename: str,
+        sender_name: str,
+        size_bytes: int,
+        conv_type: str = "room",
+        sender_id: str = "",
+        recipient_id: str = "",
+        group_id: str = "",
+        e2ee_file: bool = False,
+    ) -> None:
         room.setdefault("history", deque(maxlen=100)).appendleft({
             "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "direction": "Relayed",
+            "direction": "Relayed (E2EE)" if e2ee_file else "Relayed",
             "mode": "cloud",
+            "conv_type": conv_type,
+            "sender_id": sender_id,
+            "recipient_id": recipient_id,
+            "group_id": group_id,
             "peer": sender_name or "Device",
             "item": filename,
             "files": 1,
@@ -411,6 +975,27 @@ class InMemoryCloudHub:
             "ok": True,
         })
 
+    def _validate_upload_access_locked(
+        self,
+        room: dict[str, Any],
+        sender_id: str,
+        group_id: str,
+        is_admin: bool,
+    ) -> None:
+        if is_admin:
+            return
+        if room.get("frozen"):
+            raise PolicyError(f"Room {room['code']} is frozen (read-only) by Super Admin.", 403)
+        if group_id:
+            g = room.get("groups", {}).get(group_id)
+            if not g:
+                raise PolicyError("Group not found.", 404)
+            member = g["members"].get(sender_id)
+            if not member:
+                raise PolicyError("You are not a member of this group.", 403)
+            if g.get("settings", {}).get("only_admins_send") and member.get("role") != "admin":
+                raise PolicyError("Only group admins can share files in this group.", 403)
+
     def init_file(
         self,
         room_code: str,
@@ -420,6 +1005,10 @@ class InMemoryCloudHub:
         sender_id: str,
         sender_name: str,
         mime: str = "application/octet-stream",
+        recipient_id: str = "",
+        group_id: str = "",
+        e2ee_file: bool = False,
+        e2ee: dict[str, Any] | None = None,
         client_ip: str = "",
         admin_mgr=None,
         is_admin: bool = False,
@@ -444,13 +1033,16 @@ class InMemoryCloudHub:
         with self._lock:
             self._prune_locked(admin_mgr)
             room = self._get_or_create_room_locked(room_code)
-            if room.get("frozen") and not is_admin:
-                raise PolicyError(f"Room {room['code']} is frozen (read-only) by Super Admin.", 403)
+            self._validate_upload_access_locked(room, sender_id, (group_id or "").strip(), is_admin)
             fid = uuid.uuid4().hex[:16]
             now = time.time()
             self._files[fid] = {
                 "id": fid,
                 "room": room["code"],
+                "recipient_id": (recipient_id or "").strip(),
+                "group_id": (group_id or "").strip(),
+                "e2ee_file": bool(e2ee_file),
+                "e2ee": e2ee if isinstance(e2ee, dict) else None,
                 "filename": os.path.basename(filename or "file.bin") or "file.bin",
                 "size_bytes": int(size_bytes),
                 "total_chunks": int(total_chunks),
@@ -496,7 +1088,14 @@ class InMemoryCloudHub:
                 "percent": round((received / f["total_chunks"]) * 100.0, 1),
             }
 
-    def finalize_file(self, file_id: str, reply_to: dict[str, Any] | None = None, admin_mgr=None, is_admin: bool = False) -> dict[str, Any]:
+    def finalize_file(
+        self,
+        file_id: str,
+        reply_to: dict[str, Any] | None = None,
+        e2ee: dict[str, Any] | None = None,
+        admin_mgr=None,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
         with self._lock:
             f = self._files.get(file_id)
             if not f:
@@ -508,7 +1107,15 @@ class InMemoryCloudHub:
             self._total_files_ever += 1
             self._total_bytes_relayed += f["stored_bytes"]
             room = self._get_or_create_room_locked(f["room"])
-            self._record_file_history_locked(room, f["filename"], f["sender_name"], f["stored_bytes"])
+            rec_id = f.get("recipient_id", "")
+            grp_id = f.get("group_id", "")
+            ctype = "group" if grp_id else ("dm" if rec_id else "room")
+            use_e2ee = e2ee if isinstance(e2ee, dict) else f.get("e2ee")
+            self._record_file_history_locked(
+                room, f["filename"], f["sender_name"], f["stored_bytes"],
+                conv_type=ctype, sender_id=f["sender_id"], recipient_id=rec_id,
+                group_id=grp_id, e2ee_file=bool(f.get("e2ee_file")),
+            )
             msg = self.add_message(
                 room_code=f["room"],
                 sender_id=f["sender_id"],
@@ -516,12 +1123,16 @@ class InMemoryCloudHub:
                 text=f"Sent {f['filename']}",
                 reply_to=reply_to,
                 kind="file",
+                recipient_id=rec_id,
+                group_id=grp_id,
+                e2ee=use_e2ee,
                 file_meta={
                     "file_id": file_id,
-                    "file_name": f["filename"],
+                    "file_name": "Encrypted File" if f.get("e2ee_file") else f["filename"],
                     "file_bytes": f["stored_bytes"],
                     "total_bytes": f["stored_bytes"],
                     "file_mime": f.get("mime") or "application/octet-stream",
+                    "e2ee_file": bool(f.get("e2ee_file")),
                     "download_url": f"/api/cloud/download/{file_id}",
                 },
                 is_admin=True,  # already policy-checked at init_file
@@ -538,6 +1149,10 @@ class InMemoryCloudHub:
         sender_name: str,
         mime: str = "application/octet-stream",
         reply_to: dict[str, Any] | None = None,
+        recipient_id: str = "",
+        group_id: str = "",
+        e2ee_file: bool = False,
+        e2ee: dict[str, Any] | None = None,
         client_ip: str = "",
         admin_mgr=None,
         is_admin: bool = False,
@@ -557,17 +1172,21 @@ class InMemoryCloudHub:
                 raise PolicyError(f"You are muted: {mute.get('reason', 'Muted by Super Admin')}", 403)
         if len(data) > max_file:
             raise ValueError(f"File exceeds {max_file // (1024 * 1024)} MB limit.")
+        rec_id = (recipient_id or "").strip()
+        grp_id = (group_id or "").strip()
         with self._lock:
             self._prune_locked(admin_mgr)
             room = self._get_or_create_room_locked(room_code)
-            if room.get("frozen") and not is_admin:
-                raise PolicyError(f"Room {room['code']} is frozen (read-only) by Super Admin.", 403)
+            self._validate_upload_access_locked(room, sender_id, grp_id, is_admin)
             fid = uuid.uuid4().hex[:16]
             now = time.time()
             clean_name = os.path.basename(filename or "file.bin") or "file.bin"
             self._files[fid] = {
                 "id": fid,
                 "room": room["code"],
+                "recipient_id": rec_id,
+                "group_id": grp_id,
+                "e2ee_file": bool(e2ee_file),
                 "filename": clean_name,
                 "size_bytes": len(data),
                 "total_chunks": 1,
@@ -585,16 +1204,22 @@ class InMemoryCloudHub:
             self._total_file_bytes += len(data)
             self._total_files_ever += 1
             self._total_bytes_relayed += len(data)
-            self._record_file_history_locked(room, clean_name, sender_name, len(data))
+            ctype = "group" if grp_id else ("dm" if rec_id else "room")
+            self._record_file_history_locked(
+                room, clean_name, sender_name, len(data),
+                conv_type=ctype, sender_id=sender_id, recipient_id=rec_id,
+                group_id=grp_id, e2ee_file=bool(e2ee_file),
+            )
             meta: dict[str, Any] = {
                 "file_id": fid,
-                "file_name": clean_name,
+                "file_name": "Encrypted File" if e2ee_file else clean_name,
                 "file_bytes": len(data),
                 "total_bytes": len(data),
                 "file_mime": mime or "application/octet-stream",
+                "e2ee_file": bool(e2ee_file),
                 "download_url": f"/api/cloud/download/{fid}",
             }
-            if len(data) <= 512 * 1024:
+            if not e2ee_file and len(data) <= 512 * 1024:
                 meta["file_b64"] = base64.b64encode(data).decode("ascii")
             msg = self.add_message(
                 room_code=room["code"],
@@ -603,6 +1228,9 @@ class InMemoryCloudHub:
                 text=f"Sent {clean_name}",
                 reply_to=reply_to,
                 kind="file",
+                recipient_id=rec_id,
+                group_id=grp_id,
+                e2ee=e2ee,
                 file_meta=meta,
                 is_admin=True,
             )
@@ -677,7 +1305,7 @@ class InMemoryCloudHub:
             room["rtc_signals"] = keep
             return [{k: v for k, v in item.items() if k != "_seen"} for item in out]
 
-    # --- Super Admin Governance & Telemetry APIs ---
+    # --- Super Admin Governance & Telemetry APIs (Privacy-Preserving for E2EE) ---
 
     def create_managed_room(
         self,
@@ -807,10 +1435,11 @@ class InMemoryCloudHub:
             self._remove_file_locked(file_id)
             r = self._rooms.get(room_code)
             if r:
-                r["messages"] = deque(
-                    (m for m in r["messages"] if m.get("file_id") != file_id),
-                    maxlen=200,
-                )
+                r["messages"] = deque((m for m in r["messages"] if m.get("file_id") != file_id), maxlen=200)
+                for cid, dq in list(r.get("dm_threads", {}).items()):
+                    r["dm_threads"][cid] = deque((m for m in dq if m.get("file_id") != file_id), maxlen=200)
+                for g in r.get("groups", {}).values():
+                    g["messages"] = deque((m for m in g["messages"] if m.get("file_id") != file_id), maxlen=200)
             return {"file_id": file_id, "room": room_code, "filename": filename, "freed_bytes": freed}
 
     def purge_files(self, room_code: str = "", expired_only: bool = False, admin_mgr=None) -> dict[str, Any]:
@@ -828,6 +1457,12 @@ class InMemoryCloudHub:
                 self._remove_file_locked(fid)
             return {"removed_files": len(fids), "freed_bytes": max(0, before_bytes - self._total_file_bytes)}
 
+    def _count_room_messages_locked(self, r: dict[str, Any]) -> int:
+        cnt = len(r.get("messages", []))
+        cnt += sum(len(dq) for dq in r.get("dm_threads", {}).values())
+        cnt += sum(len(g.get("messages", [])) for g in r.get("groups", {}).values())
+        return cnt
+
     def _summarize_room_locked(self, r: dict[str, Any]) -> dict[str, Any]:
         now = time.time()
         code = r["code"]
@@ -843,7 +1478,9 @@ class InMemoryCloudHub:
             "persistent": bool(r.get("persistent", False)),
             "peer_count": len(peers),
             "online_peers": online_peers,
-            "message_count": len(r.get("messages", [])),
+            "dm_thread_count": len(r.get("dm_threads", {})),
+            "group_count": len(r.get("groups", {})),
+            "message_count": self._count_room_messages_locked(r),
             "file_count": len(room_files),
             "memory_bytes": mem_bytes,
             "created_ts": r.get("created_ts", ""),
@@ -855,6 +1492,26 @@ class InMemoryCloudHub:
             self._prune_locked(admin_mgr)
             rooms = [self._summarize_room_locked(r) for r in self._rooms.values()]
             return sorted(rooms, key=lambda x: x["updated_at"], reverse=True)
+
+    def list_all_groups(self, admin_mgr=None) -> list[dict[str, Any]]:
+        with self._lock:
+            self._prune_locked(admin_mgr)
+            out: list[dict[str, Any]] = []
+            for code, r in self._rooms.items():
+                for g in r.get("groups", {}).values():
+                    out.append({
+                        "id": g["id"],
+                        "room": code,
+                        "name": g["name"],
+                        "description": g.get("description", ""),
+                        "member_count": len(g.get("members", {})),
+                        "message_count": len(g.get("messages", [])),
+                        "key_version": int(g.get("key_version", 1)),
+                        "only_admins_send": bool(g.get("settings", {}).get("only_admins_send")),
+                        "created_ts": g.get("created_ts", ""),
+                        "updated_at": g.get("updated_at", 0.0),
+                    })
+            return sorted(out, key=lambda x: x["updated_at"], reverse=True)
 
     def get_room_detail(self, room_code: str, admin_mgr=None) -> dict[str, Any] | None:
         code = (room_code or "").strip().upper()
@@ -873,14 +1530,16 @@ class InMemoryCloudHub:
                     "role": p.get("role", "user"),
                     "online": (now - p.get("last_seen_ts", 0)) <= PEER_STALE_SECONDS,
                     "muted": bool(admin_mgr and admin_mgr.is_muted(cid)),
+                    "e2ee_ready": bool(p.get("pub_key_jwk")),
                     "last_seen": p.get("last_seen", ""),
                 })
             files = [
                 {
                     "id": f["id"],
-                    "filename": f["filename"],
+                    "filename": "Encrypted File" if f.get("e2ee_file") else f["filename"],
                     "size_bytes": f["stored_bytes"],
                     "mime": f["mime"],
+                    "e2ee_file": bool(f.get("e2ee_file")),
                     "sender_id": f["sender_id"],
                     "sender_name": f["sender_name"],
                     "created_ts": f.get("created_ts", ""),
@@ -889,10 +1548,49 @@ class InMemoryCloudHub:
                 for f in self._files.values()
                 if f.get("room") == code
             ]
+            # Collect metadata-safe message view (E2EE messages show protected badge, never ciphertext blob)
+            all_msgs: list[dict[str, Any]] = []
+            for m in list(r["messages"]):
+                all_msgs.append(m)
+            for dq in r.get("dm_threads", {}).values():
+                for m in dq:
+                    all_msgs.append({
+                        "id": m["id"],
+                        "kind": m.get("kind", "text"),
+                        "conv_type": "dm",
+                        "sender_id": m.get("sender_id", ""),
+                        "sender_name": m.get("sender_name", ""),
+                        "ts": m.get("ts", ""),
+                        "e2ee_protected": bool(m.get("e2ee")),
+                        "text": "[End-to-End Encrypted DM]" if m.get("e2ee") else m.get("text", ""),
+                    })
+            for g in r.get("groups", {}).values():
+                for m in g.get("messages", []):
+                    all_msgs.append({
+                        "id": m["id"],
+                        "kind": m.get("kind", "text"),
+                        "conv_type": f"group:{g['name']}",
+                        "sender_id": m.get("sender_id", ""),
+                        "sender_name": m.get("sender_name", ""),
+                        "ts": m.get("ts", ""),
+                        "e2ee_protected": bool(m.get("e2ee")),
+                        "text": f"[End-to-End Encrypted Group: {g['name']}]" if m.get("e2ee") else m.get("text", ""),
+                    })
+            groups = [
+                {
+                    "id": g["id"],
+                    "name": g["name"],
+                    "member_count": len(g["members"]),
+                    "message_count": len(g["messages"]),
+                    "key_version": int(g.get("key_version", 1)),
+                }
+                for g in r.get("groups", {}).values()
+            ]
             return {
                 **self._summarize_room_locked(r),
                 "peers": peers,
-                "messages": list(r["messages"]),
+                "groups": groups,
+                "messages": all_msgs,
                 "files": files,
             }
 
@@ -912,6 +1610,7 @@ class InMemoryCloudHub:
                         "role": p.get("role", "user"),
                         "online": (now - p.get("last_seen_ts", 0)) <= PEER_STALE_SECONDS,
                         "muted": bool(admin_mgr and admin_mgr.is_muted(cid)),
+                        "e2ee_ready": bool(p.get("pub_key_jwk")),
                         "last_seen": p.get("last_seen", ""),
                         "last_seen_ts": p.get("last_seen_ts", 0.0),
                     })
@@ -924,9 +1623,10 @@ class InMemoryCloudHub:
                 {
                     "id": f["id"],
                     "room": f["room"],
-                    "filename": f["filename"],
+                    "filename": "Encrypted File" if f.get("e2ee_file") else f["filename"],
                     "size_bytes": f["stored_bytes"],
                     "mime": f["mime"],
+                    "e2ee_file": bool(f.get("e2ee_file")),
                     "sender_id": f["sender_id"],
                     "sender_name": f["sender_name"],
                     "client_ip": f.get("client_ip", ""),
@@ -947,6 +1647,8 @@ class InMemoryCloudHub:
             total_peers = 0
             online_peers = 0
             total_msgs = 0
+            total_groups = 0
+            total_dm_threads = 0
             locked_rooms = 0
             frozen_rooms = 0
             rtc_signals = 0
@@ -954,7 +1656,9 @@ class InMemoryCloudHub:
                 peers = r.get("peers", {})
                 total_peers += len(peers)
                 online_peers += sum(1 for p in peers.values() if (now - p.get("last_seen_ts", 0)) <= PEER_STALE_SECONDS)
-                total_msgs += len(r.get("messages", []))
+                total_msgs += self._count_room_messages_locked(r)
+                total_groups += len(r.get("groups", {}))
+                total_dm_threads += len(r.get("dm_threads", {}))
                 if r.get("locked"):
                     locked_rooms += 1
                 if r.get("frozen"):
@@ -962,6 +1666,8 @@ class InMemoryCloudHub:
                 rtc_signals += len(r.get("rtc_signals", []))
             return {
                 "room_count": len(self._rooms),
+                "group_count": total_groups,
+                "dm_thread_count": total_dm_threads,
                 "locked_rooms": locked_rooms,
                 "frozen_rooms": frozen_rooms,
                 "total_peers": total_peers,

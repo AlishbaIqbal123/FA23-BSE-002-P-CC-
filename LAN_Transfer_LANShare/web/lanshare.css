@@ -1575,3 +1575,118 @@ th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
   max-height: 86vh;
   overflow-y: auto;
 }
+
+/* E2EE Security Badges, Unread Pills & WhatsApp Groups */
+.e2ee-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: var(--wa-green-soft);
+  color: var(--wa-green);
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.e2ee-pill:hover { border-color: var(--wa-green); }
+
+.e2ee-banner {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+  cursor: pointer;
+}
+.e2ee-banner:hover { color: var(--wa-green); border-color: var(--wa-green); }
+
+.msg-row.sys-event {
+  align-self: center;
+  align-items: center;
+  max-width: 85%;
+}
+.msg-row.sys-event .msg-bubble {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 12px;
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+.msg-sender-lbl {
+  font-size: 0.73rem;
+  font-weight: 800;
+  margin-bottom: 2px;
+}
+
+.unread-pill {
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--wa-green);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.avatar-circle.grp {
+  background: linear-gradient(135deg, #008069, #0284c7);
+}
+
+.member-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 230px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.member-pick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.member-pick-row:hover { border-color: var(--wa-green); }
+.member-pick-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--wa-green);
+}
+
+.safety-code-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  text-align: center;
+  font-family: Consolas, monospace;
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--wa-green);
+  word-break: break-word;
+}
