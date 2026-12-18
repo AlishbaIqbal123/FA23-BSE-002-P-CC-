@@ -190,5 +190,61 @@ def test_e2ee_and_groups_frontend_invariants():
         "openSecurityModal",
         "downloadEncryptedCloudFile",
         "removeGroupMemberUI",
+        "refreshInFlight",
+        "chatSending",
+        "cloudDmStore",
+        "cloudGroupStore",
+        "cloudPeerKeyStore",
+        "_upsertCloudLocalMessage",
+        "deleted_ids",
+        "deleted_groups",
     ):
         assert token in html
+    for css_token in (
+        "100dvh",
+        "safe-area-inset-bottom",
+        "min-width: 0;",
+        "@media (max-width: 1024px)",
+        "@media (max-width: 400px)",
+    ):
+        assert css_token in css
+
+
+def test_deleted_tombstones_and_warm_state_persistence(tmp_path: Path):
+    state_file = tmp_path / "cloud_hub_state.json"
+    hub1 = InMemoryCloudHub(state_file=str(state_file))
+    admin = SuperAdminManager(state_file=tmp_path / "sa_persist.json")
+    app1 = create_lanshare_ui_app(
+        base_dir=tmp_path / "app1",
+        auto_start_rx=False,
+        cloud_mode=True,
+        cloud_hub=hub1,
+        admin_mgr=admin,
+    )
+    c1 = app1.test_client()
+
+    ja = c1.post("/api/cloud/join", json={"room": "SYNC1", "display_name": "Alice", "pub_key_jwk": {"kty": "EC", "crv": "P-256", "x": "ax", "y": "ay"}}).get_json()
+    jb = c1.post("/api/cloud/join", json={"room": "SYNC1", "display_name": "Bob", "pub_key_jwk": {"kty": "EC", "crv": "P-256", "x": "bx", "y": "by"}}).get_json()
+    aid, bid = ja["client_id"], jb["client_id"]
+
+    # Send two DMs, delete one, create and delete a group -> tombstones synced in /api/cloud/status
+    m1 = c1.post("/api/cloud/chat/send", json={"room": "SYNC1", "client_id": aid, "sender_name": "Alice", "recipient_id": bid, "text": "Keep me"}).get_json()["message"]
+    m2 = c1.post("/api/cloud/chat/send", json={"room": "SYNC1", "client_id": aid, "sender_name": "Alice", "recipient_id": bid, "text": "Delete me"}).get_json()["message"]
+    assert c1.post("/api/cloud/chat/delete", json={"room": "SYNC1", "client_id": aid, "recipient_id": bid, "id": m2["id"]}).status_code == 200
+
+    grp = c1.post("/api/cloud/groups/create", json={"room": "SYNC1", "client_id": aid, "creator_name": "Alice", "name": "TempGroup", "member_ids": [bid]}).get_json()["group"]
+    assert c1.delete(f"/api/cloud/groups/{grp['id']}", json={"room": "SYNC1", "client_id": aid}).status_code == 200
+
+    st = c1.get(f"/api/cloud/status?room=SYNC1&client_id={bid}").get_json()
+    assert m2["id"] in st["deleted_ids"]
+    assert grp["id"] in st["deleted_groups"]
+    assert any(m["id"] == m1["id"] for m in st["dm_messages"])
+    assert not any(m["id"] == m2["id"] for m in st["dm_messages"])
+
+    # Warm restart / second hub instance reading same state file preserves DMs, keys, and tombstones
+    hub2 = InMemoryCloudHub(state_file=str(state_file))
+    st2 = hub2.get_room_state("SYNC1", bid)
+    assert any(m["id"] == m1["id"] for m in st2["dm_messages"])
+    assert m2["id"] in st2["deleted_ids"]
+    assert grp["id"] in st2["deleted_groups"]
+    assert any(p["ip"] == aid and p["pub_key_jwk"] == {"kty": "EC", "crv": "P-256", "x": "ax", "y": "ay"} for p in st2["peers"])

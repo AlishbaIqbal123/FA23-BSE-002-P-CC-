@@ -13,8 +13,10 @@ Architecture:
 from __future__ import annotations
 
 import base64
+import json
 import os
 import random
+import tempfile
 import threading
 import time
 import uuid
@@ -49,8 +51,9 @@ class PolicyError(ValueError):
 class InMemoryCloudHub:
     """Thread-safe in-memory hub for discovery rooms, E2EE 1-to-1 DMs, Groups, and file relay."""
 
-    def __init__(self) -> None:
+    def __init__(self, state_file: str | None = None) -> None:
         self._lock = threading.RLock()
+        self._state_file = (state_file or "").strip() or None
         self._rooms: dict[str, dict[str, Any]] = {}
         self._files: dict[str, dict[str, Any]] = {}
         self._total_file_bytes = 0
@@ -58,6 +61,112 @@ class InMemoryCloudHub:
         self._total_messages_ever = 0
         self._total_files_ever = 0
         self._total_bytes_relayed = 0
+        if self._state_file:
+            self._load_state_locked()
+
+    def _save_state_locked(self) -> None:
+        if not self._state_file:
+            return
+        try:
+            rooms_ser: dict[str, Any] = {}
+            for code, r in self._rooms.items():
+                groups_ser: dict[str, Any] = {}
+                for gid, g in r.get("groups", {}).items():
+                    groups_ser[gid] = {
+                        **g,
+                        "messages": list(g.get("messages", [])),
+                    }
+                rooms_ser[code] = {
+                    "code": r["code"],
+                    "peers": r.get("peers", {}),
+                    "messages": list(r.get("messages", [])),
+                    "dm_threads": {cid: list(dq) for cid, dq in r.get("dm_threads", {}).items()},
+                    "groups": groups_ser,
+                    "history": list(r.get("history", [])),
+                    "deleted_ids": list(r.get("deleted_ids", [])),
+                    "deleted_groups": list(r.get("deleted_groups", [])),
+                    "locked": bool(r.get("locked", False)),
+                    "frozen": bool(r.get("frozen", False)),
+                    "description": r.get("description", ""),
+                    "persistent": bool(r.get("persistent", False)),
+                    "created_at": r.get("created_at", time.time()),
+                    "created_ts": r.get("created_ts", ""),
+                    "updated_at": r.get("updated_at", time.time()),
+                }
+            payload = {
+                "rooms": rooms_ser,
+                "total_messages_ever": self._total_messages_ever,
+                "total_files_ever": self._total_files_ever,
+                "total_bytes_relayed": self._total_bytes_relayed,
+            }
+            parent = os.path.dirname(self._state_file)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            tmp_path = f"{self._state_file}.{os.getpid()}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh)
+            os.replace(tmp_path, self._state_file)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _load_state_locked(self) -> None:
+        if not self._state_file or not os.path.exists(self._state_file):
+            return
+        try:
+            with open(self._state_file, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if not isinstance(data, dict):
+                return
+            self._total_messages_ever = int(data.get("total_messages_ever", 0))
+            self._total_files_ever = int(data.get("total_files_ever", 0))
+            self._total_bytes_relayed = int(data.get("total_bytes_relayed", 0))
+            for code, r in (data.get("rooms") or {}).items():
+                if not isinstance(r, dict):
+                    continue
+                groups_des: dict[str, Any] = {}
+                for gid, g in (r.get("groups") or {}).items():
+                    if not isinstance(g, dict):
+                        continue
+                    groups_des[gid] = {
+                        **g,
+                        "messages": deque(g.get("messages") or [], maxlen=200),
+                    }
+                self._rooms[code] = {
+                    "code": r.get("code", code),
+                    "peers": r.get("peers") if isinstance(r.get("peers"), dict) else {},
+                    "messages": deque(r.get("messages") or [], maxlen=200),
+                    "dm_threads": {
+                        cid: deque(msgs or [], maxlen=200)
+                        for cid, msgs in (r.get("dm_threads") or {}).items()
+                    },
+                    "groups": groups_des,
+                    "history": deque(r.get("history") or [], maxlen=100),
+                    "deleted_ids": deque(r.get("deleted_ids") or [], maxlen=300),
+                    "deleted_groups": deque(r.get("deleted_groups") or [], maxlen=100),
+                    "locked": bool(r.get("locked", False)),
+                    "frozen": bool(r.get("frozen", False)),
+                    "description": r.get("description", ""),
+                    "persistent": bool(r.get("persistent", False)),
+                    "created_at": float(r.get("created_at", time.time())),
+                    "created_ts": r.get("created_ts", ""),
+                    "updated_at": float(r.get("updated_at", time.time())),
+                }
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _record_deleted_id_locked(self, room: dict[str, Any], msg_id: str) -> None:
+        if not msg_id:
+            return
+        dq = room.setdefault("deleted_ids", deque(maxlen=300))
+        if msg_id not in dq:
+            dq.append(msg_id)
+
+    def _record_deleted_group_locked(self, room: dict[str, Any], group_id: str) -> None:
+        if not group_id:
+            return
+        dq = room.setdefault("deleted_groups", deque(maxlen=100))
+        if group_id not in dq:
+            dq.append(group_id)
 
     def _limits(self, admin_mgr=None) -> tuple[int, int, float, int, int]:
         if admin_mgr is not None:
@@ -121,6 +230,8 @@ class InMemoryCloudHub:
             "dm_threads": {},               # conv_id -> deque(maxlen=200)
             "groups": {},                   # group_id -> group dict
             "history": deque(maxlen=100),
+            "deleted_ids": deque(maxlen=300),
+            "deleted_groups": deque(maxlen=100),
             "locked": bool(locked),
             "frozen": bool(frozen),
             "description": (description or "").strip()[:160],
@@ -199,6 +310,7 @@ class InMemoryCloudHub:
                 "last_seen": time.strftime("%H:%M"),
                 "last_seen_ts": now,
             }
+            self._save_state_locked()
             return {"room": room["code"], "client_id": cid, "display_name": clean_name}
 
     def update_peer_key(
@@ -218,6 +330,7 @@ class InMemoryCloudHub:
             peer["pub_key_jwk"] = pub_key_jwk
             if key_fingerprint:
                 peer["key_fingerprint"] = key_fingerprint.strip()[:48]
+            self._save_state_locked()
             return True
 
     def rename_peer(self, room_code: str, client_id: str, display_name: str) -> bool:
@@ -403,6 +516,8 @@ class InMemoryCloudHub:
                 "dm_messages": dm_messages,
                 "groups": groups_out,
                 "history": hist_out,
+                "deleted_ids": list(room.get("deleted_ids", [])),
+                "deleted_groups": list(room.get("deleted_groups", [])),
             }
 
     # --- WhatsApp-Style Group Management ---
@@ -502,6 +617,7 @@ class InMemoryCloudHub:
             }
             self._append_group_system_msg_locked(grp, f'{creator_disp} created group "{clean_name}"')
             room["groups"][gid] = grp
+            self._save_state_locked()
             return self._serialize_group_for_member_locked(grp, room, creator_id)
 
     def _require_group_admin_locked(self, room_code: str, group_id: str, actor_id: str, is_super_admin: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -667,6 +783,7 @@ class InMemoryCloudHub:
             }
             self._append_group_system_msg_locked(g, f"E2EE group security key rotated (v{new_kv})")
             g["updated_at"] = time.time()
+            self._save_state_locked()
             return self._serialize_group_for_member_locked(g, room, actor_id)
 
     def leave_group(self, room_code: str, group_id: str, actor_id: str) -> dict[str, Any]:
@@ -682,6 +799,8 @@ class InMemoryCloudHub:
             g["member_keys"].pop(actor_id, None)
             if not g["members"]:
                 room["groups"].pop(group_id, None)
+                self._record_deleted_group_locked(room, group_id)
+                self._save_state_locked()
                 return {"ok": True, "deleted": True, "group_id": group_id}
             # Ensure at least one admin remains
             if not any(m.get("role") == "admin" for m in g["members"].values()):
@@ -691,6 +810,7 @@ class InMemoryCloudHub:
             else:
                 self._append_group_system_msg_locked(g, f"{actor_name} left the group")
             g["updated_at"] = time.time()
+            self._save_state_locked()
             return {"ok": True, "deleted": False, "group_id": group_id}
 
     def delete_group(self, room_code: str, group_id: str, actor_id: str = "", is_super_admin: bool = False) -> dict[str, Any]:
@@ -698,11 +818,13 @@ class InMemoryCloudHub:
             room, g = self._require_group_admin_locked(room_code, group_id, actor_id, is_super_admin)
             name = g["name"]
             room["groups"].pop(group_id, None)
+            self._record_deleted_group_locked(room, group_id)
             # Clean up files belonging to this group
             removed_files = 0
             for fid in [k for k, f in self._files.items() if f.get("group_id") == group_id]:
                 if self._remove_file_locked(fid):
                     removed_files += 1
+            self._save_state_locked()
             return {"ok": True, "group_id": group_id, "name": name, "room": room["code"], "removed_files": removed_files}
 
     # --- Messaging (Isolated 1-to-1 DMs, Groups, and Legacy/Admin Notices) ---
@@ -820,6 +942,7 @@ class InMemoryCloudHub:
 
             target_deque.append(entry)
             self._total_messages_ever += 1
+            self._save_state_locked()
             return dict(entry)
 
     def _find_conv_deques_locked(
@@ -872,6 +995,7 @@ class InMemoryCloudHub:
                         else:
                             m["text"] = clean
                         m["edited"] = True
+                        self._save_state_locked()
                         return True
             return False
 
@@ -894,6 +1018,8 @@ class InMemoryCloudHub:
             before = len(room["messages"])
             room["messages"] = deque((m for m in room["messages"] if m.get("id") != msg_id), maxlen=200)
             if len(room["messages"]) < before:
+                self._record_deleted_id_locked(room, msg_id)
+                self._save_state_locked()
                 return True
             # Check DM threads
             for cid, dq in list(room.get("dm_threads", {}).items()):
@@ -904,6 +1030,8 @@ class InMemoryCloudHub:
                 kept = deque((m for m in dq if m.get("id") != msg_id), maxlen=200)
                 if len(kept) < b:
                     room["dm_threads"][cid] = kept
+                    self._record_deleted_id_locked(room, msg_id)
+                    self._save_state_locked()
                     return True
             # Check groups
             for gid, g in room.get("groups", {}).items():
@@ -916,6 +1044,8 @@ class InMemoryCloudHub:
                 kept = deque((m for m in dq if m.get("id") != msg_id), maxlen=200)
                 if len(kept) < b:
                     g["messages"] = kept
+                    self._record_deleted_id_locked(room, msg_id)
+                    self._save_state_locked()
                     return True
             return False
 
@@ -934,14 +1064,23 @@ class InMemoryCloudHub:
             if group_id:
                 g = room.get("groups", {}).get(group_id)
                 if g and (is_admin or (sender_id in g["members"] and g["members"][sender_id].get("role") == "admin")):
+                    for m in g["messages"]:
+                        self._record_deleted_id_locked(room, str(m.get("id") or ""))
                     g["messages"].clear()
+                    self._save_state_locked()
                 return
             if recipient_id and sender_id:
                 cid = dm_conv_id(sender_id, recipient_id)
                 if cid in room.get("dm_threads", {}):
+                    for m in room["dm_threads"][cid]:
+                        self._record_deleted_id_locked(room, str(m.get("id") or ""))
                     room["dm_threads"][cid].clear()
+                    self._save_state_locked()
                 return
+            for m in room["messages"]:
+                self._record_deleted_id_locked(room, str(m.get("id") or ""))
             room["messages"].clear()
+            self._save_state_locked()
 
     # --- High-Speed In-Memory Chunked File Relay (Supports E2EE Ciphertext Blobs) ---
 
@@ -1435,11 +1574,21 @@ class InMemoryCloudHub:
             self._remove_file_locked(file_id)
             r = self._rooms.get(room_code)
             if r:
+                for m in r["messages"]:
+                    if m.get("file_id") == file_id:
+                        self._record_deleted_id_locked(r, str(m.get("id") or ""))
                 r["messages"] = deque((m for m in r["messages"] if m.get("file_id") != file_id), maxlen=200)
                 for cid, dq in list(r.get("dm_threads", {}).items()):
+                    for m in dq:
+                        if m.get("file_id") == file_id:
+                            self._record_deleted_id_locked(r, str(m.get("id") or ""))
                     r["dm_threads"][cid] = deque((m for m in dq if m.get("file_id") != file_id), maxlen=200)
                 for g in r.get("groups", {}).values():
+                    for m in g["messages"]:
+                        if m.get("file_id") == file_id:
+                            self._record_deleted_id_locked(r, str(m.get("id") or ""))
                     g["messages"] = deque((m for m in g["messages"] if m.get("file_id") != file_id), maxlen=200)
+                self._save_state_locked()
             return {"file_id": file_id, "room": room_code, "filename": filename, "freed_bytes": freed}
 
     def purge_files(self, room_code: str = "", expired_only: bool = False, admin_mgr=None) -> dict[str, Any]:
@@ -1684,4 +1833,9 @@ class InMemoryCloudHub:
             }
 
 
-CLOUD_HUB = InMemoryCloudHub()
+_DEFAULT_CLOUD_STATE_FILE = (
+    os.environ.get("LANSHARE_CLOUD_STATE_FILE", "").strip()
+    or (os.path.join(tempfile.gettempdir(), "lanshare_cloud_hub_state.json") if os.environ.get("VERCEL") else "")
+)
+
+CLOUD_HUB = InMemoryCloudHub(state_file=_DEFAULT_CLOUD_STATE_FILE or None)

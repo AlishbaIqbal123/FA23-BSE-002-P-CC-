@@ -549,8 +549,8 @@
                 <span>Both</span>
               </button>
               <button class="btn secondary sm" onclick="pickFile()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg> File</button>
-              <button class="btn secondary sm" onclick="pickFolder()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Folder</button>
-              <button class="btn secondary sm" onclick="testPeerConnection()">Test</button>
+              <button id="hdr-folder-btn" class="btn secondary sm" onclick="pickFolder()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Folder</button>
+              <button id="hdr-test-btn" class="btn secondary sm" onclick="testPeerConnection()">Test</button>
               <button id="hdr-archive-btn" class="btn secondary sm" onclick="toggleActiveArchive()">Archive</button>
               <button id="hdr-lock-btn" class="btn secondary sm" onclick="toggleActiveLock()">Lock</button>
             </div>
@@ -558,8 +558,8 @@
 
           <!-- File Transfer Strip -->
           <div class="transfer-strip">
-            <div class="transfer-row">
-              <input id="src-path" style="flex:1;min-width:180px;" placeholder="Select a file or folder to send..." />
+            <div id="transfer-row-desktop" class="transfer-row">
+              <input id="src-path" style="flex:1;min-width:0;" placeholder="Select a file or folder to send..." />
               <label style="display:flex;align-items:center;gap:5px;font-size:0.8rem;cursor:pointer;">
                 <input id="zip-chk" type="checkbox" /> .zip
               </label>
@@ -613,7 +613,7 @@
               <button class="icon-btn" title="Attach File" onclick="pickFile()">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
               </button>
-              <button class="icon-btn" title="Attach Folder" onclick="pickFolder()">
+              <button id="composer-folder-btn" class="icon-btn" title="Attach Folder" onclick="pickFolder()">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               </button>
               <input id="chat-input" class="composer-input" placeholder="Type or dictate a message..."
@@ -1082,8 +1082,11 @@
     const seenMsgIds = new Set();
     const renderedMsgIds = new Set();
     let lastRenderedMsgSig = '';
+    let lastRenderedConvKey = '';
     let lastDeviceListSig = '';
     const cloudPeerCache = new Map();
+    let refreshInFlight = false;
+    let chatSending = false;
     let lastTxDone = '';
     let lastRxDone = '';
     let lastTxState = {};
@@ -1101,9 +1104,13 @@
     let cloudGroups = [];
     let cloudDmMessages = [];
     let cloudUiInitialized = false;
+    const cloudDmStore = new Map();       // msgId -> decrypted DM msg (monotonic, anti-flicker)
+    const cloudGroupStore = new Map();    // groupId -> { ...group, _msgMap: Map<msgId, msg> }
+    const cloudPeerKeyStore = new Map();  // peerId -> { pub_key_jwk, key_fingerprint }
+    const leftGroupsSet = new Set();      // groupIds explicitly left or deleted
     const unreadByConv = new Map();
     const seenAdminNoticeIds = new Set();
-    const e2eeDecryptedCache = new Map(); // msg.id + edited -> decrypted payload
+    const e2eeDecryptedCache = new Map(); // msg.id + edited + iv -> decrypted payload
 
     const E2EE = {
       available: Boolean(window.crypto && window.crypto.subtle),
@@ -1297,9 +1304,20 @@
       return { type: 'dm', id: s.ip, peer };
     }
 
+    function _cachePeerKey(peerId, pubJwk, fp = '') {
+      if (!peerId || !pubJwk) return;
+      const prev = cloudPeerKeyStore.get(peerId) || {};
+      cloudPeerKeyStore.set(peerId, {
+        pub_key_jwk: pubJwk,
+        key_fingerprint: fp || prev.key_fingerprint || '',
+      });
+    }
+
     function _peerPubKey(peerId) {
       const p = cloudPeerCache.get(peerId) || knownPeers.find(x => x.ip === peerId && !x.isGroup);
       if (p?.pub_key_jwk) return p.pub_key_jwk;
+      const cached = cloudPeerKeyStore.get(peerId);
+      if (cached?.pub_key_jwk) return cached.pub_key_jwk;
       for (const g of cloudGroups) {
         const m = (g.members || []).find(x => x.client_id === peerId);
         if (m?.pub_key_jwk) return m.pub_key_jwk;
@@ -1351,7 +1369,9 @@
           if (peerPub) aesKey = await E2EE.getDmKey(otherId, peerPub);
         }
         if (!aesKey) {
-          return { ...m, text: '[Encrypted — waiting for key exchange]', _e2ee: true };
+          const existing = cloudDmStore.get(m.id) || (groupObj?._msgMap?.get(m.id));
+          if (existing && existing._decryptedOk) return existing;
+          return { ...m, text: '[Encrypted — waiting for key exchange]', _e2ee: true, _decryptedOk: false };
         }
         const dec = await E2EE.decryptJson(aesKey, m.e2ee.iv, m.e2ee.ct);
         const patch = {
@@ -1366,9 +1386,11 @@
           ...(dec.file_key_version ? { file_key_version: dec.file_key_version } : {}),
         };
         e2eeDecryptedCache.set(cacheKey, patch);
-        return { ...m, ...patch, _e2ee: true };
+        return { ...m, ...patch, _e2ee: true, _decryptedOk: true };
       } catch (e) {
-        return { ...m, text: '[Encrypted message — key mismatch or rotated]', _e2ee: true };
+        const existing = cloudDmStore.get(m.id) || (groupObj?._msgMap?.get(m.id));
+        if (existing && existing._decryptedOk) return existing;
+        return { ...m, text: '[Encrypted message — key mismatch or rotated]', _e2ee: true, _decryptedOk: false };
       }
     }
 
@@ -2057,7 +2079,11 @@
           ? { dir: 'in', file: lastRxState.file, stage: lastRxState.stage, pct: Number(lastRxState.percent || 0), mbps: lastRxState.mbps || 0, eta: lastRxState.eta_s || 0 }
           : null);
       const progSig = activeProg ? [activeProg.dir, activeProg.file, activeProg.stage, Math.round(activeProg.pct)] : null;
-      const targetSig = activeTarget ? `${activeTarget.type}:${activeTarget.id}` : 'local';
+      const targetSig = activeTarget ? `${activeTarget.type}:${activeTarget.id}` : `local:${Array.from(peerSet).sort().join(',')}`;
+      if (targetSig !== lastRenderedConvKey) {
+        lastRenderedConvKey = targetSig;
+        renderedMsgIds.clear();
+      }
       const sig = JSON.stringify({ t: targetSig, m: list.map(m => [m.id, m.direction, m.kind, m.ok, m.text, m.edited, m.ts, Boolean(m.voice_b64), Boolean(m._e2ee), (m.delivered || []).length]), p: progSig });
       if (sig === lastRenderedMsgSig) return;
       lastRenderedMsgSig = sig;
@@ -2070,7 +2096,6 @@
            </div>`
         : '';
       if (!list.length && !activeProg) {
-        renderedMsgIds.clear();
         box.innerHTML = `${e2eeTopHtml}<div class="metric-sub" style="margin:auto;">No messages yet. Say hello or send an encrypted file!</div>`;
         return;
       }
@@ -2327,7 +2352,11 @@
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) return notify('Voice Blocked', d.detail || 'Could not send voice note.', 'err', 4500);
-        await refresh();
+        if (d.message?.id) {
+          const patch = { text: plainText, voice_b64, voice_mime, voice_sec };
+          if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${e2eeEnv.iv}`, patch);
+          _upsertCloudLocalMessage({ ...d.message, ...patch, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
+        }
         return;
       }
       const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
@@ -2400,6 +2429,8 @@
       if (!m) return;
       if (isCloudMode) {
         markCloudMsgDeleted(id);
+        cloudDmStore.delete(id);
+        for (const g of cloudGroupStore.values()) g._msgMap?.delete(id);
         const target = _getActiveCloudTarget();
         await fetch('/api/cloud/chat/delete', {
           method: 'POST',
@@ -2411,9 +2442,11 @@
             ...(target?.type === 'group' ? { group_id: target.id } : { recipient_id: target?.id || '' }),
           }),
         }).catch(() => {});
-        allMessages = allMessages.filter(x => x.id !== id);
+        _saveCloudLocalState();
+        _rebuildAllMessagesFromStores();
         lastRenderedMsgSig = '';
         renderMessages(allMessages);
+        renderDeviceList();
         return;
       }
       const forEveryone = m.direction === 'out';
@@ -2490,8 +2523,12 @@
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) return notify('Forward Blocked', d.detail || 'Could not forward message.', 'err', 4000);
+        if (d.message?.id) {
+          const patch = { text: fwdText, voice_b64: m.voice_b64 || '', voice_mime: m.voice_mime || 'audio/webm', voice_sec: Number(m.voice_sec || 0) };
+          if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${e2eeEnv.iv}`, patch);
+          _upsertCloudLocalMessage({ ...d.message, ...patch, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
+        }
         notify('Forwarded', 'Message forwarded securely.', 'ok', 2500);
-        await refresh();
         return;
       }
       const mode = (transport === 'lan' || transport === 'wifi') ? transport : selectedMode;
@@ -2528,49 +2565,78 @@
     }
 
     async function sendChatMessageUI() {
+      if (chatSending) return;
       if (vttListening && speechRec) speechRec.stop();
       const inp = document.getElementById('chat-input');
       const text = (inp?.value || '').trim();
       if (!text) return;
+      const btn = document.getElementById('chat-send-btn');
       if (isCloudMode) {
         const target = _getActiveCloudTarget();
         if (!target) return notify('Select Chat', 'Choose a person or group on the left first.', 'warn');
-        if (editingMsgId) {
-          const orig = findMsgById(editingMsgId);
-          const e2eeEnv = await _encryptPayloadForTarget(target, { text, reply_to: orig?.reply_to || null });
-          const r = await fetch('/api/cloud/chat/edit', {
+        chatSending = true;
+        if (btn) btn.disabled = true;
+        try {
+          if (editingMsgId) {
+            const editId = editingMsgId;
+            const orig = findMsgById(editId);
+            const e2eeEnv = await _encryptPayloadForTarget(target, { text, reply_to: orig?.reply_to || null });
+            const r = await fetch('/api/cloud/chat/edit', {
+              method: 'POST',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({
+                room: cloudRoom,
+                client_id: cloudClientId,
+                id: editId,
+                ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
+                ...(e2eeEnv ? { e2ee: e2eeEnv } : { text }),
+              }),
+            });
+            const ed = await r.json().catch(() => ({}));
+            if (!r.ok) {
+              notify('Edit Failed', ed.detail || 'Could not edit message.', 'err', 4000);
+              return;
+            }
+            if (orig) {
+              const updated = { ...orig, text, edited: true, ...(e2eeEnv ? { e2ee: e2eeEnv, _e2ee: true } : {}), _decryptedOk: true };
+              if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${editId}:1:${e2eeEnv.iv}`, { text, reply_to: orig.reply_to || null });
+              _upsertCloudLocalMessage(updated);
+            }
+            inp.value = '';
+            cancelReplyOrEdit();
+            return;
+          }
+          const curReply = replyToMsg ? { ...replyToMsg } : null;
+          const e2eeEnv = await _encryptPayloadForTarget(target, { text, reply_to: curReply });
+          const r = await fetch('/api/cloud/chat/send', {
             method: 'POST',
             headers: {'Content-Type':'application/json'},
             body: JSON.stringify({
               room: cloudRoom,
               client_id: cloudClientId,
-              id: editingMsgId,
+              sender_name: myDisplayName,
               ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
-              ...(e2eeEnv ? { e2ee: e2eeEnv } : { text }),
+              ...(e2eeEnv ? { e2ee: e2eeEnv } : { text, reply_to: curReply }),
             }),
           });
-          if (r.ok) { inp.value = ''; cancelReplyOrEdit(); await refresh(); }
-          return;
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            notify('Message Blocked', d.detail || 'Could not send message.', 'err', 4500);
+            return;
+          }
+          inp.value = '';
+          cancelReplyOrEdit();
+          if (d.message?.id) {
+            const patch = { text, reply_to: curReply };
+            if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${e2eeEnv.iv}`, patch);
+            _upsertCloudLocalMessage({ ...d.message, ...patch, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
+          }
+        } catch (e) {
+          notify('Send Error', 'Connection issue while sending. Please try again.', 'err', 4000);
+        } finally {
+          chatSending = false;
+          if (btn) btn.disabled = false;
         }
-        const e2eeEnv = await _encryptPayloadForTarget(target, { text, reply_to: replyToMsg || null });
-        const r = await fetch('/api/cloud/chat/send', {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({
-            room: cloudRoom,
-            client_id: cloudClientId,
-            sender_name: myDisplayName,
-            ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
-            ...(e2eeEnv ? { e2ee: e2eeEnv } : { text, reply_to: replyToMsg }),
-          }),
-        });
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) {
-          return notify('Message Blocked', d.detail || 'Could not send message.', 'err', 4500);
-        }
-        inp.value = '';
-        cancelReplyOrEdit();
-        await refresh();
         return;
       }
       if (editingMsgId) {
@@ -2591,7 +2657,7 @@
       const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
         ? selectedPeers[0].transport
         : selectedMode;
-      const btn = document.getElementById('chat-send-btn');
+      chatSending = true;
       if (btn) btn.disabled = true;
       try {
         const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
@@ -2609,6 +2675,7 @@
         }
         await refresh();
       } finally {
+        chatSending = false;
         if (btn) btn.disabled = false;
       }
     }
@@ -2617,6 +2684,27 @@
       if (isCloudMode) {
         const target = _getActiveCloudTarget();
         if (!target) return;
+        const removedIds = [];
+        if (target.type === 'group') {
+          const g = cloudGroupStore.get(target.id);
+          if (g && g._msgMap) {
+            for (const mid of g._msgMap.keys()) removedIds.push(mid);
+            g._msgMap.clear();
+          }
+        } else {
+          for (const [mid, m] of Array.from(cloudDmStore.entries())) {
+            if ((m.sender_id === cloudClientId && m.recipient_id === target.id) || (m.sender_id === target.id && m.recipient_id === cloudClientId)) {
+              removedIds.push(mid);
+              cloudDmStore.delete(mid);
+            }
+          }
+        }
+        markCloudMsgsDeleted(removedIds);
+        _saveCloudLocalState();
+        _rebuildAllMessagesFromStores();
+        lastRenderedMsgSig = '';
+        renderMessages(allMessages);
+        renderDeviceList();
         await fetch('/api/cloud/chat/clear', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
@@ -2626,8 +2714,6 @@
             ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
           }),
         }).catch(() => {});
-        lastRenderedMsgSig = '';
-        await refresh();
         return;
       }
       await fetch('/local/lanshare/chat/clear', { method: 'POST' });
@@ -2685,7 +2771,15 @@
                 ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
                 ...(e2eeEnv ? { e2ee: e2eeEnv } : { text: cap }),
               }),
-            }).catch(() => {});
+            })
+              .then(r => r.ok ? r.json() : null)
+              .then(d => {
+                if (d?.message?.id) {
+                  if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${e2eeEnv.iv}`, { text: cap, reply_to: null });
+                  _upsertCloudLocalMessage({ ...d.message, text: cap, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
+                }
+              })
+              .catch(() => {});
           }
         } else {
           const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
@@ -2789,17 +2883,20 @@
       renderMessages(allMessages);
       const fd = new FormData();
       const keyInfo = await _getAesKeyForTarget(target);
+      let filePatch = { text: `Sent ${file.name}`, file_name: file.name, file_mime: file.type || 'application/octet-stream' };
+      let metaEnv = null;
       if (keyInfo && keyInfo.key) {
         const plainBuf = await file.arrayBuffer();
         const encBytes = await E2EE.encryptBytes(keyInfo.key, plainBuf);
         const encBlob = new Blob([encBytes.bytes], { type: 'application/octet-stream' });
-        const metaEnv = await _encryptPayloadForTarget(target, {
+        filePatch = {
           text: `Sent ${file.name}`,
           file_name: file.name,
           file_mime: file.type || 'application/octet-stream',
           file_iv: encBytes.iv,
           file_key_version: keyInfo.kv,
-        });
+        };
+        metaEnv = await _encryptPayloadForTarget(target, filePatch);
         fd.append('file', encBlob, 'encrypted.bin');
         fd.append('e2ee_file', '1');
         if (metaEnv) fd.append('e2ee', JSON.stringify(metaEnv));
@@ -2818,6 +2915,10 @@
       const d = await r.json().catch(() => ({}));
       lastTxState = { active: false };
       if (!r.ok) return notify('Upload Failed', d.detail || 'Error uploading file.', 'err');
+      if (d.message?.id) {
+        if (metaEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${metaEnv.iv}`, filePatch);
+        _upsertCloudLocalMessage({ ...d.message, ...filePatch, _e2ee: Boolean(metaEnv), _decryptedOk: true });
+      }
       notify('Sent Securely', `${file.name} delivered${keyInfo ? ' (E2EE)' : ''}.`, 'ok', 3000);
     }
 
@@ -2838,6 +2939,7 @@
       let uploadBlob = file;
       let e2eeFile = false;
       let metaEnv = null;
+      let chunkFilePatch = { text: `Sent ${file.name}`, file_name: file.name, file_mime: file.type || 'application/octet-stream' };
       const keyInfo = await _getAesKeyForTarget(target);
       if (keyInfo && keyInfo.key && file.size <= 40 * 1024 * 1024) {
         lastTxState = { active: true, file: file.name, stage: 'encrypting', percent: 5, mbps: 0, eta_s: 0 };
@@ -2846,13 +2948,14 @@
         const encBytes = await E2EE.encryptBytes(keyInfo.key, plainBuf);
         uploadBlob = new Blob([encBytes.bytes], { type: 'application/octet-stream' });
         e2eeFile = true;
-        metaEnv = await _encryptPayloadForTarget(target, {
+        chunkFilePatch = {
           text: `Sent ${file.name}`,
           file_name: file.name,
           file_mime: file.type || 'application/octet-stream',
           file_iv: encBytes.iv,
           file_key_version: keyInfo.kv,
-        });
+        };
+        metaEnv = await _encryptPayloadForTarget(target, chunkFilePatch);
       }
       const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB binary chunks (< 4.5 MB Vercel limit)
       const totalChunks = Math.max(1, Math.ceil(uploadBlob.size / CHUNK_SIZE));
@@ -2900,12 +3003,17 @@
       }
       try {
         await Promise.all(Array.from({ length: Math.min(CONCURRENCY, totalChunks) }, worker));
-        await fetch(`/api/cloud/upload/complete/${fid}`, {
+        const compRes = await fetch(`/api/cloud/upload/complete/${fid}`, {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify({ reply_to: replyToMsg, e2ee: metaEnv }),
         });
+        const compData = await compRes.json().catch(() => ({}));
         lastTxState = { active: false };
+        if (compData.message?.id) {
+          if (metaEnv?.iv) e2eeDecryptedCache.set(`${compData.message.id}:0:${metaEnv.iv}`, chunkFilePatch);
+          _upsertCloudLocalMessage({ ...compData.message, ...chunkFilePatch, _e2ee: Boolean(metaEnv), _decryptedOk: true });
+        }
         notify('Sent Securely', `${file.name} delivered${e2eeFile ? ' (E2EE)' : ''}.`, 'ok', 3000);
       } catch (e) {
         lastTxState = { active: false };
@@ -3092,36 +3200,190 @@
       updateProfileUI();
     }
 
-    function _cloudMsgsKey() { return `lanshare_cloud_msgs_${cloudRoom || 'DEFAULT'}`; }
+    function _cloudStoreKey(suffix) {
+      return `lanshare_v2_${cloudRoom || 'DEFAULT'}_${cloudClientId || 'ANON'}_${suffix}`;
+    }
     function _cloudDelKey() { return `lanshare_cloud_del_${cloudRoom || 'DEFAULT'}`; }
     function _readCloudDelSet() {
       try { return new Set(JSON.parse(localStorage.getItem(_cloudDelKey()) || '[]')); } catch (e) { return new Set(); }
     }
     function markCloudMsgDeleted(id) {
       if (!id) return;
-      const del = _readCloudDelSet();
-      del.add(id);
-      try { localStorage.setItem(_cloudDelKey(), JSON.stringify(Array.from(del).slice(-300))); } catch (e) {}
+      markCloudMsgsDeleted([id]);
     }
-    function mergeCloudMessages(serverMsgs) {
-      let cached = [];
-      try { cached = JSON.parse(localStorage.getItem(_cloudMsgsKey()) || '[]'); } catch (e) { cached = []; }
-      if (!Array.isArray(cached)) cached = [];
+    function markCloudMsgsDeleted(ids) {
+      if (!Array.isArray(ids) || !ids.length) return;
       const del = _readCloudDelSet();
-      const map = new Map();
-      for (const m of cached) {
-        if (m && m.id && !del.has(m.id)) map.set(m.id, m);
+      let changed = false;
+      for (const id of ids) {
+        if (id && !del.has(id)) { del.add(id); changed = true; }
       }
-      for (const m of (serverMsgs || [])) {
-        if (!m || !m.id || del.has(m.id)) continue;
-        const prev = map.get(m.id);
-        map.set(m.id, prev ? { ...prev, ...m } : m);
+      if (!changed) return;
+      try { localStorage.setItem(_cloudDelKey(), JSON.stringify(Array.from(del).slice(-400))); } catch (e) {}
+    }
+
+    function _loadCloudLocalState() {
+      cloudDmStore.clear();
+      cloudGroupStore.clear();
+      cloudPeerKeyStore.clear();
+      leftGroupsSet.clear();
+      if (!cloudRoom || !cloudClientId) return;
+      const del = _readCloudDelSet();
+      try {
+        const keys = JSON.parse(localStorage.getItem(_cloudStoreKey('keys')) || '{}');
+        if (keys && typeof keys === 'object') {
+          for (const [pid, info] of Object.entries(keys)) {
+            if (info?.pub_key_jwk) cloudPeerKeyStore.set(pid, info);
+          }
+        }
+      } catch (e) {}
+      try {
+        const left = JSON.parse(localStorage.getItem(_cloudStoreKey('leftg')) || '[]');
+        if (Array.isArray(left)) left.forEach(gid => { if (gid) leftGroupsSet.add(gid); });
+      } catch (e) {}
+      try {
+        const dms = JSON.parse(localStorage.getItem(_cloudStoreKey('dms')) || '[]');
+        if (Array.isArray(dms)) {
+          for (const m of dms) {
+            if (m?.id && !del.has(m.id)) {
+              cloudDmStore.set(m.id, m);
+              seenMsgIds.add(m.id);
+            }
+          }
+        }
+      } catch (e) {}
+      try {
+        const grps = JSON.parse(localStorage.getItem(_cloudStoreKey('groups')) || '[]');
+        if (Array.isArray(grps)) {
+          for (const g of grps) {
+            if (!g?.id || leftGroupsSet.has(g.id)) continue;
+            const msgMap = new Map();
+            for (const m of (g.messages || [])) {
+              if (m?.id && !del.has(m.id)) {
+                msgMap.set(m.id, m);
+                seenMsgIds.add(m.id);
+              }
+            }
+            cloudGroupStore.set(g.id, { ...g, _msgMap: msgMap });
+          }
+        }
+      } catch (e) {}
+      _rebuildAllMessagesFromStores();
+    }
+
+    function _saveCloudLocalState() {
+      if (!cloudRoom || !cloudClientId) return;
+      try {
+        const keysObj = {};
+        for (const [pid, info] of cloudPeerKeyStore.entries()) keysObj[pid] = info;
+        localStorage.setItem(_cloudStoreKey('keys'), JSON.stringify(keysObj));
+      } catch (e) {}
+      try {
+        localStorage.setItem(_cloudStoreKey('leftg'), JSON.stringify(Array.from(leftGroupsSet).slice(-100)));
+      } catch (e) {}
+      const stripHeavy = (m) => {
+        if (m && m.voice_b64 && m.voice_b64.length > 120000) {
+          const { voice_b64, ...rest } = m;
+          return rest;
+        }
+        return m;
+      };
+      const sortMsgs = (arr) => arr.sort((a, b) => (Number(a.created_at || 0) - Number(b.created_at || 0)) || String(a.ts || '').localeCompare(String(b.ts || '')));
+      try {
+        const dmArr = sortMsgs(Array.from(cloudDmStore.values())).slice(-200).map(stripHeavy);
+        localStorage.setItem(_cloudStoreKey('dms'), JSON.stringify(dmArr));
+      } catch (e) {}
+      try {
+        const grpArr = [];
+        for (const g of cloudGroupStore.values()) {
+          if (leftGroupsSet.has(g.id)) continue;
+          const { _msgMap, ...meta } = g;
+          const msgs = sortMsgs(Array.from((_msgMap || new Map()).values())).slice(-120).map(stripHeavy);
+          grpArr.push({ ...meta, messages: msgs });
+        }
+        localStorage.setItem(_cloudStoreKey('groups'), JSON.stringify(grpArr));
+      } catch (e) {}
+    }
+
+    function _mergeMsgEntry(prev, incoming) {
+      if (!prev) return incoming;
+      // Never overwrite a cleanly decrypted message with a transient key-wait placeholder
+      if (prev._decryptedOk && incoming._decryptedOk === false && Boolean(prev.edited) === Boolean(incoming.edited)) {
+        return { ...incoming, text: prev.text, voice_b64: prev.voice_b64 || incoming.voice_b64, voice_mime: prev.voice_mime || incoming.voice_mime, voice_sec: prev.voice_sec || incoming.voice_sec, reply_to: prev.reply_to || incoming.reply_to, file_name: prev.file_name || incoming.file_name, file_iv: prev.file_iv || incoming.file_iv, _decryptedOk: true };
       }
-      const merged = Array.from(map.values())
-        .sort((a, b) => (Number(a.created_at || 0) - Number(b.created_at || 0)) || String(a.ts || '').localeCompare(String(b.ts || '')))
-        .slice(-200)
+      return { ...prev, ...incoming };
+    }
+
+    function _rebuildAllMessagesFromStores() {
+      const del = _readCloudDelSet();
+      const sortMsgs = (arr) => arr.sort((a, b) => (Number(a.created_at || 0) - Number(b.created_at || 0)) || String(a.ts || '').localeCompare(String(b.ts || '')));
+      const dmList = [];
+      for (const [id, m] of cloudDmStore.entries()) {
+        if (!del.has(id)) dmList.push(m);
+      }
+      const grpList = [];
+      const grpMsgsAll = [];
+      for (const [gid, g] of cloudGroupStore.entries()) {
+        if (leftGroupsSet.has(gid)) continue;
+        const gms = [];
+        if (g._msgMap) {
+          for (const [mid, m] of g._msgMap.entries()) {
+            if (!del.has(mid)) {
+              gms.push(m);
+              grpMsgsAll.push(m);
+            }
+          }
+        }
+        sortMsgs(gms);
+        const { _msgMap, ...meta } = g;
+        grpList.push({ ...meta, messages: gms });
+      }
+      grpList.sort((a, b) => String(b.created_ts || '').localeCompare(String(a.created_ts || '')));
+      cloudGroups = grpList;
+      cloudDmMessages = sortMsgs(dmList);
+      allMessages = sortMsgs([...dmList, ...grpMsgsAll])
         .map(m => ({ ...m, direction: m.sender_id === cloudClientId ? 'out' : 'in', peer: m.sender_id }));
-      try { localStorage.setItem(_cloudMsgsKey(), JSON.stringify(merged)); } catch (e) {}
+      return allMessages;
+    }
+
+    function _upsertCloudLocalMessage(msg) {
+      if (!msg || !msg.id) return;
+      const norm = { ...msg, direction: msg.sender_id === cloudClientId ? 'out' : 'in', peer: msg.sender_id };
+      seenMsgIds.add(norm.id);
+      if (norm.conv_type === 'group' || norm.group_id) {
+        const gid = norm.group_id || norm.conv_id;
+        let g = cloudGroupStore.get(gid);
+        if (g) {
+          if (!g._msgMap) g._msgMap = new Map();
+          g._msgMap.set(norm.id, _mergeMsgEntry(g._msgMap.get(norm.id), norm));
+        }
+      } else {
+        cloudDmStore.set(norm.id, _mergeMsgEntry(cloudDmStore.get(norm.id), norm));
+      }
+      _saveCloudLocalState();
+      _rebuildAllMessagesFromStores();
+      renderMessages(allMessages);
+      renderDeviceList();
+    }
+
+    function _mergeServerGroup(g, delSet) {
+      if (!g || !g.id || leftGroupsSet.has(g.id)) return null;
+      for (const mem of (g.members || [])) {
+        if (mem.client_id && mem.pub_key_jwk) _cachePeerKey(mem.client_id, mem.pub_key_jwk, mem.key_fingerprint || '');
+      }
+      const prev = cloudGroupStore.get(g.id);
+      const msgMap = prev?._msgMap ? new Map(prev._msgMap) : new Map();
+      for (const delId of delSet) msgMap.delete(delId);
+      const mergedKv = Math.max(Number(prev?.key_version || 1), Number(g.key_version || 1));
+      const mergedKey = (Number(g.key_version || 1) >= Number(prev?.key_version || 1) && g.my_key) ? g.my_key : (prev?.my_key || g.my_key || null);
+      const merged = {
+        ...(prev || {}),
+        ...g,
+        key_version: mergedKv,
+        my_key: mergedKey,
+        _msgMap: msgMap,
+      };
+      cloudGroupStore.set(g.id, merged);
       return merged;
     }
 
@@ -3160,8 +3422,11 @@
         selectedPeers = [];
         cloudPeerCache.clear();
         cloudGroups = [];
+        lastRenderedMsgSig = '';
+        lastRenderedConvKey = '';
         updateActiveHeader();
       }
+      _loadCloudLocalState();
       return true;
     }
 
@@ -3208,18 +3473,22 @@
     }
 
     async function refresh() {
+      if (refreshInFlight) return;
+      refreshInFlight = true;
       try {
         const r = await fetch('/local/lanshare/status');
         const d = await r.json();
         if (d.policies) applyGlobalPolicies(d.policies);
         if (d.cloud_mode) {
           isCloudMode = true;
+          document.body.classList.add('cloud-mode');
           if (!cloudUiInitialized) {
             cloudUiInitialized = true;
             ['fp-all', 'fp-people', 'fp-groups'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'inline-flex'; });
-            ['fp-wifi', 'fp-lan'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
-            const addIpBtn = document.getElementById('add-ip-btn'); if (addIpBtn) addIpBtn.style.display = 'none';
-            const selAllBtn = document.getElementById('select-all-btn'); if (selAllBtn) selAllBtn.style.display = 'none';
+            ['fp-wifi', 'fp-lan', 'add-ip-btn', 'select-all-btn', 'hdr-folder-btn', 'hdr-test-btn', 'composer-folder-btn', 'transfer-row-desktop'].forEach(id => {
+              const el = document.getElementById(id);
+              if (el) el.style.display = 'none';
+            });
             setListFilter('all');
           }
           hasLockPin = Boolean(localStorage.getItem('lanshare_cloud_pin'));
@@ -3245,9 +3514,9 @@
             return;
           }
           lastCloudPolicyNotice = '';
-          // Ensure our own E2EE public key is registered on the server
+          // Ensure our own E2EE public key is registered on the server (even on fresh serverless instances)
           const selfPeer = (cd.peers || []).find(p => p.self);
-          if (E2EE.available && E2EE.pubJwk && selfPeer && !selfPeer.pub_key_jwk) {
+          if (E2EE.available && E2EE.pubJwk && (!selfPeer || !selfPeer.pub_key_jwk)) {
             fetch('/api/cloud/keys', {
               method: 'POST',
               headers: {'Content-Type':'application/json'},
@@ -3260,15 +3529,35 @@
           }
           const rxPill = document.getElementById('rx-pill');
           if (rxPill) { rxPill.className = 'pill ok'; rxPill.textContent = E2EE.available ? 'E2EE Online' : 'Online'; }
-          if (document.getElementById('welcome-mode-pill')) document.getElementById('welcome-mode-pill').textContent = `Network ${cd.room}`;
-          if (document.getElementById('welcome-ip-pill')) document.getElementById('welcome-ip-pill').textContent = `${(cd.peers || []).length} Online · ${(cd.groups || []).length} Groups`;
+
+          // Sync server tombstones (deleted messages & deleted groups) before monotonic merge
+          if (Array.isArray(cd.deleted_ids) && cd.deleted_ids.length) {
+            markCloudMsgsDeleted(cd.deleted_ids);
+            for (const did of cd.deleted_ids) {
+              cloudDmStore.delete(did);
+              for (const g of cloudGroupStore.values()) g._msgMap?.delete(did);
+            }
+          }
+          if (Array.isArray(cd.deleted_groups) && cd.deleted_groups.length) {
+            for (const dgid of cd.deleted_groups) {
+              leftGroupsSet.add(dgid);
+              cloudGroupStore.delete(dgid);
+            }
+          }
+
           const nowMs = Date.now();
           const prefs = _readCloudPeerPrefs();
           (cd.peers || []).filter(p => !p.self).forEach(p => {
             const pf = prefs[p.ip] || {};
             const cname = pf.custom_name || '';
+            const prev = cloudPeerCache.get(p.ip);
+            const pubKey = p.pub_key_jwk || prev?.pub_key_jwk || cloudPeerKeyStore.get(p.ip)?.pub_key_jwk || null;
+            const keyFp = p.key_fingerprint || prev?.key_fingerprint || cloudPeerKeyStore.get(p.ip)?.key_fingerprint || '';
+            if (pubKey) _cachePeerKey(p.ip, pubKey, keyFp);
             cloudPeerCache.set(p.ip, {
               ...p,
+              pub_key_jwk: pubKey,
+              key_fingerprint: keyFp,
               isGroup: false,
               custom_name: cname,
               hostname: cname || p.remote_name || p.hostname,
@@ -3277,12 +3566,49 @@
               _seenAt: nowMs,
             });
           });
+          const curSelPeerId = (selectedPeers.length === 1 && !selectedPeers[0].isGroup) ? selectedPeers[0].ip : '';
           for (const [k, v] of cloudPeerCache.entries()) {
-            if (nowMs - v._seenAt > 60000) cloudPeerCache.delete(k);
+            if (nowMs - v._seenAt > 120000 && k !== curSelPeerId) cloudPeerCache.delete(k);
           }
 
-          // Update WhatsApp groups list & unwrap group E2EE keys
-          cloudGroups = cd.groups || [];
+          // Monotonically merge WhatsApp groups & decrypt new/updated DM + Group messages
+          const delSet = _readCloudDelSet();
+          for (const sg of (cd.groups || [])) {
+            _mergeServerGroup(sg, delSet);
+          }
+
+          const rawDm = (cd.dm_messages || []).filter(m => m && m.id && !delSet.has(m.id));
+          for (const m of rawDm) {
+            if (m.sender_id && m.sender_id !== cloudClientId && m.e2ee?.sender_pub) {
+              _cachePeerKey(m.sender_id, m.e2ee.sender_pub);
+            }
+          }
+          const decDm = await Promise.all(rawDm.map(m => _decryptCloudMessage(m, null)));
+          for (const m of decDm) {
+            if (m && m.id && !delSet.has(m.id)) {
+              cloudDmStore.set(m.id, _mergeMsgEntry(cloudDmStore.get(m.id), m));
+            }
+          }
+
+          for (const sg of (cd.groups || [])) {
+            if (!sg?.id || leftGroupsSet.has(sg.id)) continue;
+            const storeG = cloudGroupStore.get(sg.id);
+            if (!storeG) continue;
+            const gms = (sg.messages || []).filter(m => m && m.id && !delSet.has(m.id));
+            const dec = await Promise.all(gms.map(m => _decryptCloudMessage(m, storeG)));
+            for (const m of dec) {
+              if (m && m.id && !delSet.has(m.id)) {
+                storeG._msgMap.set(m.id, _mergeMsgEntry(storeG._msgMap.get(m.id), m));
+              }
+            }
+          }
+
+          _saveCloudLocalState();
+          const combined = _rebuildAllMessagesFromStores();
+
+          if (document.getElementById('welcome-mode-pill')) document.getElementById('welcome-mode-pill').textContent = `Network ${cd.room}`;
+          if (document.getElementById('welcome-ip-pill')) document.getElementById('welcome-ip-pill').textContent = `${Math.max((cd.peers || []).length, cloudPeerCache.size + 1)} Online · ${cloudGroups.length} Groups`;
+
           const groupRows = cloudGroups.map(g => {
             const pf = prefs[g.id] || {};
             return {
@@ -3305,20 +3631,6 @@
           const activeCloudPeers = Array.from(cloudPeerCache.values());
           // Strictly isolated sidebar: Groups + individual People ONLY (no shared Wi-Fi room chat!)
           knownPeers = [...groupRows, ...activeCloudPeers];
-
-          // Decrypt strictly-scoped 1-to-1 DM messages + member Group messages
-          const delSet = _readCloudDelSet();
-          const rawDm = (cd.dm_messages || []).filter(m => m && m.id && !delSet.has(m.id));
-          const decDm = await Promise.all(rawDm.map(m => _decryptCloudMessage(m, null)));
-          const decGrpAll = [];
-          for (const g of cloudGroups) {
-            const gms = (g.messages || []).filter(m => m && m.id && !delSet.has(m.id));
-            const dec = await Promise.all(gms.map(m => _decryptCloudMessage(m, g)));
-            decGrpAll.push(...dec);
-          }
-          const combined = [...decDm, ...decGrpAll]
-            .sort((a, b) => (Number(a.created_at || 0) - Number(b.created_at || 0)) || String(a.ts || '').localeCompare(String(b.ts || '')))
-            .map(m => ({ ...m, direction: m.sender_id === cloudClientId ? 'out' : 'in', peer: m.sender_id }));
 
           // Track unread badges per conversation & toast new incoming messages
           const curSelId = selectedPeers.length === 1 ? selectedPeers[0].ip : '';
@@ -3345,13 +3657,14 @@
           }
           chatInitialized = true;
 
-          // If selected group was deleted/left, clear selection cleanly
-          if (selectedPeers.length === 1 && selectedPeers[0].isGroup && !cloudGroups.some(g => g.id === selectedPeers[0].ip)) {
+          // Only clear selected group if it was explicitly left or tombstoned as deleted
+          if (selectedPeers.length === 1 && selectedPeers[0].isGroup && leftGroupsSet.has(selectedPeers[0].ip)) {
             selectedPeers = [];
           }
 
-          allMessages = combined;
-          allHistory = cd.history || [];
+          if (Array.isArray(cd.history) && cd.history.length) {
+            allHistory = cd.history;
+          }
           renderHistory();
           setPollInterval((rtcPc || pendingOffer) ? 220 : (document.hidden ? 2000 : 650));
           renderDeviceList();
@@ -3489,7 +3802,9 @@
           .then(res => res.json())
           .then(sd => { if (sd.signals?.length) handleRtcSignals(sd.signals); })
           .catch(() => {});
-      } catch (e) {}
+      } catch (e) {} finally {
+        refreshInFlight = false;
+      }
     }
 
     /* ---- WebRTC Video Call & Screen Share (Unified Plan mid/stream-aware, instant dual-stream) ---- */
@@ -5026,11 +5341,24 @@
       if (generated && d.group?.id) {
         await E2EE.storeGroupKey(d.group.id, d.group.key_version || 1, generated.raw, generated.key);
       }
+      if (d.group?.id) {
+        const delSet = _readCloudDelSet();
+        const mergedG = _mergeServerGroup(d.group, delSet);
+        if (mergedG) {
+          for (const m of (d.group.messages || [])) {
+            if (m?.id) mergedG._msgMap.set(m.id, m);
+          }
+        }
+        _saveCloudLocalState();
+        _rebuildAllMessagesFromStores();
+      }
       closeCreateGroupModal();
-      await refresh();
       if (d.group?.id) {
         selectSingleDevice({ ip: d.group.id, port: 0, hostname: d.group.name, isGroup: true, transport: 'cloud', online: true });
       }
+      renderDeviceList();
+      updateActiveHeader();
+      renderMessages(allMessages);
       notify('Encrypted Group Created', `"${name}" is ready with AES-256-GCM encryption.`, 'ok', 3500);
     }
 
@@ -5220,11 +5548,16 @@
         body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId }),
       });
       if (r.ok) {
+        leftGroupsSet.add(target.id);
+        cloudGroupStore.delete(target.id);
+        _saveCloudLocalState();
+        _rebuildAllMessagesFromStores();
         closeGroupInfoModal();
         selectedPeers = [];
         updateActiveHeader();
+        renderDeviceList();
+        renderMessages(allMessages);
         notify('Left Group', 'You left the group.', 'info', 2500);
-        await refresh();
       }
     }
 
@@ -5238,11 +5571,16 @@
         body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId }),
       });
       if (r.ok) {
+        leftGroupsSet.add(target.id);
+        cloudGroupStore.delete(target.id);
+        _saveCloudLocalState();
+        _rebuildAllMessagesFromStores();
         closeGroupInfoModal();
         selectedPeers = [];
         updateActiveHeader();
+        renderDeviceList();
+        renderMessages(allMessages);
         notify('Group Deleted', 'Group permanently removed.', 'warn', 3000);
-        await refresh();
       }
     }
 
