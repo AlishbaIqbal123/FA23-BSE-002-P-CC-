@@ -15,6 +15,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/static/lanshare.css" />
   <script>
+    /*__LANSHARE_ADMIN_BOOT__*/
     (function () {
       try {
         var saved = localStorage.getItem('lanshare_theme');
@@ -300,7 +301,7 @@
         <button class="rail-btn" data-nav="net" title="LAN &amp; Firewall Setup" onclick="showMainView('net')">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
         </button>
-        <button class="rail-btn" data-nav="admin" title="Super Admin Console" onclick="showMainView('admin')">
+        <button id="sa-rail-btn" class="rail-btn" style="display:none;" data-nav="admin" title="Control Center" onclick="showMainView('admin')">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <span id="sa-rail-dot" class="sa-dot"></span>
         </button>
@@ -787,18 +788,15 @@
               </div>
             </div>
             <label style="display:flex;flex-direction:column;gap:5px;font-size:0.8rem;font-weight:600;">Username
-              <input id="sa-user" value="superadmin" autocomplete="username" placeholder="superadmin"
+              <input id="sa-user" value="" autocomplete="username" placeholder="Enter admin username"
                      onkeydown="if(event.key==='Enter') saLogin()" />
             </label>
             <label style="display:flex;flex-direction:column;gap:5px;font-size:0.8rem;font-weight:600;">Password
-              <input id="sa-pass" type="password" autocomplete="current-password" placeholder="Enter Super Admin password"
+              <input id="sa-pass" type="password" autocomplete="current-password" placeholder="Enter admin password"
                      onkeydown="if(event.key==='Enter') saLogin()" />
             </label>
             <div id="sa-login-err" class="metric-sub" style="color:var(--err);display:none;"></div>
-            <button id="sa-login-btn" class="btn" onclick="saLogin()">Sign In as Super Admin</button>
-            <div class="metric-sub" style="font-size:0.74rem;">
-              Configure <code>LANSHARE_SUPERADMIN_USER</code>, <code>LANSHARE_SUPERADMIN_PASSWORD</code>, and <code>LANSHARE_SUPERADMIN_SECRET</code> in Vercel Environment Variables for production.
-            </div>
+            <button id="sa-login-btn" class="btn" onclick="saLogin()">Sign In</button>
           </div>
         </div>
 
@@ -1447,6 +1445,7 @@
     }
 
     function showMainView(id) {
+      if (id === 'admin' && !window.__SA_API__) return;
       currentView = id;
       if (id !== 'chats') {
         document.body.classList.remove('mobile-chat-open');
@@ -4383,17 +4382,20 @@
     try { saToken = sessionStorage.getItem('lanshare_sa_token') || ''; } catch (e) {}
 
     async function saFetch(url, opts = {}) {
+      const apiBase = String(window.__SA_API__ || '').replace(/\/+$/, '');
+      if (!apiBase) return { ok: false, status: 404, data: {} };
+      const targetUrl = url.startsWith('/api/admin') ? (apiBase + url.slice('/api/admin'.length)) : (apiBase + url);
       const headers = { ...(opts.headers || {}) };
       if (saToken) headers['Authorization'] = `Bearer ${saToken}`;
       if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-      const r = await fetch(url, { ...opts, headers, credentials: 'same-origin' });
+      const r = await fetch(targetUrl, { ...opts, headers, credentials: 'same-origin' });
       const data = await r.json().catch(() => ({}));
       if (r.status === 401 && saAuthed) {
         saAuthed = false;
         saToken = '';
         try { sessionStorage.removeItem('lanshare_sa_token'); } catch (e) {}
         saRenderAuthState();
-        notify('Session Expired', 'Please sign in as Super Admin again.', 'warn', 4000);
+        notify('Session Expired', 'Please sign in again.', 'warn', 4000);
       }
       return { ok: r.ok, status: r.status, data };
     }
@@ -4402,13 +4404,21 @@
       const loginBox = document.getElementById('sa-login-box');
       const conBox = document.getElementById('sa-console-box');
       const dot = document.getElementById('sa-rail-dot');
+      const railBtn = document.getElementById('sa-rail-btn');
+      const showPortal = Boolean(window.__SA_PORTAL__ || saAuthed);
+      if (railBtn) railBtn.style.display = showPortal ? 'flex' : 'none';
       if (loginBox) loginBox.style.display = saAuthed ? 'none' : 'flex';
       if (conBox) conBox.style.display = saAuthed ? 'flex' : 'none';
       if (dot) dot.classList.toggle('show', saAuthed);
     }
 
     async function saCheckSession() {
-      const res = await saFetch('/api/admin/me');
+      if (!window.__SA_API__) {
+        saAuthed = false;
+        saRenderAuthState();
+        return;
+      }
+      const res = await saFetch('/me');
       saAuthed = Boolean(res.ok && res.data?.authenticated);
       saRenderAuthState();
       if (saAuthed) {
@@ -5270,10 +5280,12 @@
       refresh();
       discoverPeers(false);
       setPollInterval(1000);
-      saCheckSession();
-      const qs = new URLSearchParams(location.search);
-      if (qs.get('admin') === '1' || location.hash === '#admin') {
-        showMainView('admin');
+      if (window.__SA_API__) {
+        saRenderAuthState();
+        saCheckSession();
+        if (window.__SA_PORTAL__) {
+          showMainView('admin');
+        }
       }
     })();
   </script>

@@ -4,8 +4,7 @@
 
 > ### Live Web App — Instant Cloud Rooms, Chat, File Relay & Video/Screen Share (Desktop & Mobile PWA)
 > - **[Open Live Web App on Vercel (`https://own-whatsapptransfer.vercel.app/`)](https://own-whatsapptransfer.vercel.app/)**
-> - **[Super Admin Console (`https://own-whatsapptransfer.vercel.app/?admin=1`)](https://own-whatsapptransfer.vercel.app/?admin=1)** — Manage rooms, users, bans, relayed files, global policies, announcements, and audit logs.
-> - Works on desktop and mobile browsers (installable as a PWA) with automatic same-Wi-Fi room pairing, parallel chunked file sharing, voice notes, and simultaneous camera + screen sharing.
+> - Works on desktop and mobile browsers (installable as a PWA) with End-to-End Encrypted 1-to-1 private chats, WhatsApp-style encrypted Groups, parallel chunked file sharing, voice notes, and simultaneous camera + screen sharing.
 
 > ### Direct Download — Portable Windows App (`LANShare.exe`, 32.7 MB, No Python Needed)
 > - **[1-Click Direct Download (`LANShare.exe` for Windows 10/11)](https://github.com/AlishbaIqbal123/FA23-BSE-002-P-CC-/releases/latest/download/LANShare.exe)**

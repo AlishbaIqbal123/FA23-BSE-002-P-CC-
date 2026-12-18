@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from lanshare.cloud_room import InMemoryCloudHub
-from lanshare.super_admin import DEFAULT_ADMIN_PASSWORD, DEFAULT_ADMIN_USER, SuperAdminManager
+from lanshare.super_admin import ADMIN_API_PREFIX, DEFAULT_ADMIN_PASSWORD, DEFAULT_ADMIN_USER, SuperAdminManager
 from lanshare.web_app import create_lanshare_ui_app
 
 
@@ -83,8 +83,8 @@ def test_e2ee_private_dm_isolation_and_encrypted_files(tmp_path: Path):
     assert c.post("/api/cloud/chat/delete", json={"room": room, "client_id": cid, "id": mid}).status_code == 404
 
     # Super Admin room inspector sees E2EE protected placeholder, never plaintext
-    tok = c.post("/api/admin/login", json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD}).get_json()["token"]
-    detail = c.get(f"/api/admin/rooms/{room}", headers={"Authorization": f"Bearer {tok}"}).get_json()["room"]
+    tok = c.post(f"{ADMIN_API_PREFIX}/login", json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD}).get_json()["token"]
+    detail = c.get(f"{ADMIN_API_PREFIX}/rooms/{room}", headers={"Authorization": f"Bearer {tok}"}).get_json()["room"]
     assert any(m.get("e2ee_protected") and "[End-to-End Encrypted DM]" in m.get("text", "") for m in detail["messages"])
 
 
@@ -166,12 +166,12 @@ def test_whatsapp_groups_membership_roles_and_key_rotation(tmp_path: Path):
     assert c.get(f"/api/cloud/status?room=OFFICE&client_id={bid}").get_json()["groups"][0]["my_key"]["ct"] == "wrapB2"
 
     # 5. Super Admin lists and deletes the group cleanly
-    tok = c.post("/api/admin/login", json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD}).get_json()["token"]
+    tok = c.post(f"{ADMIN_API_PREFIX}/login", json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD}).get_json()["token"]
     auth_h = {"Authorization": f"Bearer {tok}"}
-    glist = c.get("/api/admin/groups", headers=auth_h).get_json()["groups"]
+    glist = c.get(f"{ADMIN_API_PREFIX}/groups", headers=auth_h).get_json()["groups"]
     assert any(g["id"] == gid and g["key_version"] == 2 for g in glist)
-    assert c.delete(f"/api/admin/groups/OFFICE/{gid}", headers=auth_h).status_code == 200
-    assert c.get("/api/admin/groups", headers=auth_h).get_json()["groups"] == []
+    assert c.delete(f"{ADMIN_API_PREFIX}/groups/OFFICE/{gid}", headers=auth_h).status_code == 200
+    assert c.get(f"{ADMIN_API_PREFIX}/groups", headers=auth_h).get_json()["groups"] == []
 
 
 def test_e2ee_and_groups_frontend_invariants():

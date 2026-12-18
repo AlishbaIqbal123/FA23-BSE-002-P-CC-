@@ -30,7 +30,7 @@ from flask import Flask, Response, jsonify, make_response, request, send_from_di
 from werkzeug.utils import secure_filename
 
 from lanshare.cloud_room import CLOUD_HUB, InMemoryCloudHub, PolicyError
-from lanshare.super_admin import SUPER_ADMIN, SuperAdminManager
+from lanshare.super_admin import ADMIN_API_PREFIX, ADMIN_PORTAL_PATH, SUPER_ADMIN, SuperAdminManager
 from lanshare.engine import (
     LanShareReceiver, append_message, delete_message, edit_message,
     read_history, send_chat_control, send_chat_message, send_path_multi,
@@ -524,14 +524,30 @@ def create_lanshare_ui_app(
 
     favicon_png = _make_favicon_png()
 
-    @app.get("/")
-    def index():
+    def _render_ui_html(admin_portal: bool = False) -> Response:
         html = (wdir / "lanshare.html").read_text(encoding="utf-8")
         html = html.replace("/static/lanshare.css", f"/static/lanshare.css?v={ui_version}")
         html = html.replace("/favicon.ico", f"/favicon.ico?v={ui_version}")
+        allow_api = admin_portal or bool(_current_admin())
+        boot_js = (
+            f"window.__SA_PORTAL__={'true' if admin_portal else 'false'};"
+            f"window.__SA_API__={json.dumps(ADMIN_API_PREFIX if allow_api else '')};"
+        )
+        html = html.replace("/*__LANSHARE_ADMIN_BOOT__*/", boot_js)
         resp = make_response(html)
         resp.mimetype = "text/html"
+        if admin_portal:
+            resp.headers["X-Robots-Tag"] = "noindex, nofollow"
         return resp
+
+    @app.get("/")
+    def index():
+        return _render_ui_html(admin_portal=False)
+
+    @app.get(ADMIN_PORTAL_PATH)
+    @app.get(ADMIN_PORTAL_PATH + "/")
+    def super_admin_portal():
+        return _render_ui_html(admin_portal=True)
 
     @app.get("/favicon.ico")
     def favicon():
@@ -570,7 +586,7 @@ def create_lanshare_ui_app(
         "ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});\n"
         "self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;"
         "const u=new URL(r.url);if(u.origin!==location.origin||u.pathname.startsWith('/api/')"
-        "||u.pathname.startsWith('/local/'))return;"
+        "||u.pathname.startsWith('/local/')||u.pathname.startsWith('/_ops/')||u.pathname.startsWith('/portal/'))return;"
         "e.respondWith(fetch(r).then(res=>{if(r.mode==='navigate'&&res.ok){const cp=res.clone();"
         "caches.open(CACHE).then(c=>c.put('/',cp));}return res;})"
         ".catch(()=>caches.match(r.mode==='navigate'?'/':r).then(m=>m||Response.error())));});\n"
@@ -626,10 +642,10 @@ def create_lanshare_ui_app(
         return _wrapped
 
     # ------------------------------------------------------------------
-    # Super Admin Console & Governance Endpoints (/api/admin/*)
+    # Super Admin Console & Governance Endpoints (Secret Prefix)
     # ------------------------------------------------------------------
 
-    @app.post("/api/admin/login")
+    @app.post(f"{ADMIN_API_PREFIX}/login")
     def admin_login():
         body = _jbody()
         ok, res = admin.login(
@@ -650,7 +666,7 @@ def create_lanshare_ui_app(
         )
         return resp
 
-    @app.post("/api/admin/logout")
+    @app.post(f"{ADMIN_API_PREFIX}/logout")
     def admin_logout():
         tok = _extract_admin_token()
         if tok:
@@ -659,7 +675,7 @@ def create_lanshare_ui_app(
         resp.delete_cookie("lanshare_sa_token")
         return resp
 
-    @app.get("/api/admin/me")
+    @app.get(f"{ADMIN_API_PREFIX}/me")
     def admin_me():
         claims = _current_admin()
         if not claims:
@@ -672,7 +688,7 @@ def create_lanshare_ui_app(
             "capabilities": admin.capabilities(),
         })
 
-    @app.post("/api/admin/password")
+    @app.post(f"{ADMIN_API_PREFIX}/password")
     @_require_super_admin
     def admin_change_password():
         body = _jbody()
@@ -685,7 +701,7 @@ def create_lanshare_ui_app(
             return _err(400, msg)
         return jsonify({"ok": True, "message": msg})
 
-    @app.get("/api/admin/overview")
+    @app.get(f"{ADMIN_API_PREFIX}/overview")
     @_require_super_admin
     def admin_overview():
         metrics = hub.get_metrics(admin_mgr=admin)
@@ -700,23 +716,23 @@ def create_lanshare_ui_app(
             "capabilities": admin.capabilities(),
         })
 
-    @app.get("/api/admin/settings")
+    @app.get(f"{ADMIN_API_PREFIX}/settings")
     @_require_super_admin
     def admin_get_settings():
         return jsonify({"ok": True, "policies": admin.get_policies()})
 
-    @app.post("/api/admin/settings")
+    @app.post(f"{ADMIN_API_PREFIX}/settings")
     @_require_super_admin
     def admin_update_settings():
         updated = admin.update_policies(_jbody(), actor_ip=_client_ip())
         return jsonify({"ok": True, "policies": updated})
 
-    @app.get("/api/admin/rooms")
+    @app.get(f"{ADMIN_API_PREFIX}/rooms")
     @_require_super_admin
     def admin_list_rooms():
         return jsonify({"ok": True, "rooms": hub.list_all_rooms(admin_mgr=admin)})
 
-    @app.post("/api/admin/rooms/create")
+    @app.post(f"{ADMIN_API_PREFIX}/rooms/create")
     @_require_super_admin
     def admin_create_room():
         body = _jbody()
@@ -734,7 +750,7 @@ def create_lanshare_ui_app(
         )
         return jsonify({"ok": True, "room": room})
 
-    @app.get("/api/admin/rooms/<room_code>")
+    @app.get(f"{ADMIN_API_PREFIX}/rooms/<room_code>")
     @_require_super_admin
     def admin_room_detail(room_code: str):
         detail = hub.get_room_detail(room_code, admin_mgr=admin)
@@ -742,7 +758,7 @@ def create_lanshare_ui_app(
             return _err(404, f"Room {room_code.upper()} not found.")
         return jsonify({"ok": True, "room": detail})
 
-    @app.post("/api/admin/rooms/<room_code>/flags")
+    @app.post(f"{ADMIN_API_PREFIX}/rooms/<room_code>/flags")
     @_require_super_admin
     def admin_room_flags(room_code: str):
         body = _jbody()
@@ -762,7 +778,7 @@ def create_lanshare_ui_app(
         )
         return jsonify({"ok": True, "room": room})
 
-    @app.post("/api/admin/rooms/<room_code>/clear")
+    @app.post(f"{ADMIN_API_PREFIX}/rooms/<room_code>/clear")
     @_require_super_admin
     def admin_room_clear(room_code: str):
         code = room_code.strip().upper()
@@ -770,7 +786,7 @@ def create_lanshare_ui_app(
         admin.log_audit("room.clear_chat", code, "Cleared room chat history", actor_ip=_client_ip())
         return jsonify({"ok": True, "room": code})
 
-    @app.delete("/api/admin/rooms/<room_code>")
+    @app.delete(f"{ADMIN_API_PREFIX}/rooms/<room_code>")
     @_require_super_admin
     def admin_delete_room(room_code: str):
         res = hub.delete_room(room_code, admin_mgr=admin)
@@ -784,7 +800,7 @@ def create_lanshare_ui_app(
         )
         return jsonify({"ok": True, **res})
 
-    @app.delete("/api/admin/rooms/<room_code>/messages/<msg_id>")
+    @app.delete(f"{ADMIN_API_PREFIX}/rooms/<room_code>/messages/<msg_id>")
     @_require_super_admin
     def admin_delete_message(room_code: str, msg_id: str):
         code = room_code.strip().upper()
@@ -793,7 +809,7 @@ def create_lanshare_ui_app(
         admin.log_audit("message.delete", f"{code}/{msg_id}", "Deleted message", actor_ip=_client_ip())
         return jsonify({"ok": True})
 
-    @app.post("/api/admin/broadcast")
+    @app.post(f"{ADMIN_API_PREFIX}/broadcast")
     @_require_super_admin
     def admin_broadcast():
         body = _jbody()
@@ -810,12 +826,12 @@ def create_lanshare_ui_app(
         )
         return jsonify({"ok": True, "delivered_rooms": rooms})
 
-    @app.get("/api/admin/users")
+    @app.get(f"{ADMIN_API_PREFIX}/users")
     @_require_super_admin
     def admin_list_users():
         return jsonify({"ok": True, "users": hub.list_all_users(admin_mgr=admin)})
 
-    @app.post("/api/admin/users/kick")
+    @app.post(f"{ADMIN_API_PREFIX}/users/kick")
     @_require_super_admin
     def admin_kick_user():
         body = _jbody()
@@ -827,7 +843,7 @@ def create_lanshare_ui_app(
         admin.log_audit("user.kick", f"{room}/{cid}", reason, actor_ip=_client_ip())
         return jsonify({"ok": True})
 
-    @app.post("/api/admin/users/mute")
+    @app.post(f"{ADMIN_API_PREFIX}/users/mute")
     @_require_super_admin
     def admin_mute_user():
         body = _jbody()
@@ -839,7 +855,7 @@ def create_lanshare_ui_app(
         admin.set_muted(cid, muted, reason=reason, actor_ip=_client_ip())
         return jsonify({"ok": True, "client_id": cid, "muted": muted})
 
-    @app.post("/api/admin/users/role")
+    @app.post(f"{ADMIN_API_PREFIX}/users/role")
     @_require_super_admin
     def admin_user_role():
         body = _jbody()
@@ -853,12 +869,12 @@ def create_lanshare_ui_app(
         admin.log_audit("user.role", f"{room}/{cid}", f"role={new_role}", actor_ip=_client_ip())
         return jsonify({"ok": True, "room": room, "client_id": cid, "role": new_role})
 
-    @app.get("/api/admin/bans")
+    @app.get(f"{ADMIN_API_PREFIX}/bans")
     @_require_super_admin
     def admin_list_bans():
         return jsonify({"ok": True, "bans": admin.list_bans()})
 
-    @app.post("/api/admin/bans")
+    @app.post(f"{ADMIN_API_PREFIX}/bans")
     @_require_super_admin
     def admin_add_ban():
         body = _jbody()
@@ -880,19 +896,19 @@ def create_lanshare_ui_app(
         )
         return jsonify({"ok": True, "ban": entry, "kicked_sessions": kicked})
 
-    @app.delete("/api/admin/bans/<path:ban_key>")
+    @app.delete(f"{ADMIN_API_PREFIX}/bans/<path:ban_key>")
     @_require_super_admin
     def admin_remove_ban(ban_key: str):
         if not admin.remove_ban(ban_key, actor_ip=_client_ip()):
             return _err(404, "Ban record not found.")
         return jsonify({"ok": True})
 
-    @app.get("/api/admin/files")
+    @app.get(f"{ADMIN_API_PREFIX}/files")
     @_require_super_admin
     def admin_list_files():
         return jsonify({"ok": True, "files": hub.list_all_files(admin_mgr=admin)})
 
-    @app.delete("/api/admin/files/<file_id>")
+    @app.delete(f"{ADMIN_API_PREFIX}/files/<file_id>")
     @_require_super_admin
     def admin_delete_file(file_id: str):
         res = hub.delete_file(file_id)
@@ -906,7 +922,7 @@ def create_lanshare_ui_app(
         )
         return jsonify({"ok": True, **res})
 
-    @app.post("/api/admin/storage/purge")
+    @app.post(f"{ADMIN_API_PREFIX}/storage/purge")
     @_require_super_admin
     def admin_purge_storage():
         body = _jbody()
@@ -921,12 +937,12 @@ def create_lanshare_ui_app(
         )
         return jsonify({"ok": True, **res})
 
-    @app.get("/api/admin/groups")
+    @app.get(f"{ADMIN_API_PREFIX}/groups")
     @_require_super_admin
     def admin_list_groups():
         return jsonify({"ok": True, "groups": hub.list_all_groups(admin_mgr=admin)})
 
-    @app.delete("/api/admin/groups/<room_code>/<group_id>")
+    @app.delete(f"{ADMIN_API_PREFIX}/groups/<room_code>/<group_id>")
     @_require_super_admin
     def admin_delete_group(room_code: str, group_id: str):
         try:
@@ -941,14 +957,14 @@ def create_lanshare_ui_app(
         )
         return jsonify(res)
 
-    @app.get("/api/admin/audit")
+    @app.get(f"{ADMIN_API_PREFIX}/audit")
     @_require_super_admin
     def admin_get_audit():
         limit = int(request.args.get("limit") or 100)
         q = request.args.get("q", "")
         return jsonify({"ok": True, "entries": admin.get_audit(limit=limit, query=q)})
 
-    @app.post("/api/admin/audit/clear")
+    @app.post(f"{ADMIN_API_PREFIX}/audit/clear")
     @_require_super_admin
     def admin_clear_audit():
         admin.clear_audit(actor_ip=_client_ip())

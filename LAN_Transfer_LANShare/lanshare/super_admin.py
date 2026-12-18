@@ -20,12 +20,14 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-DEFAULT_ADMIN_USER = os.environ.get("LANSHARE_SUPERADMIN_USER", "superadmin").strip() or "superadmin"
-DEFAULT_ADMIN_PASSWORD = os.environ.get("LANSHARE_SUPERADMIN_PASSWORD", "LANShare@Admin2026")
+DEFAULT_ADMIN_USER = os.environ.get("LANSHARE_SUPERADMIN_USER", "ls_root_9x4k").strip() or "ls_root_9x4k"
+DEFAULT_ADMIN_PASSWORD = os.environ.get("LANSHARE_SUPERADMIN_PASSWORD", "K9#vQ4!mZ7@xR2$pL8&wT5")
+ADMIN_PORTAL_PATH = "/" + os.environ.get("LANSHARE_ADMIN_PATH", "portal/ls-ctrl-8f4k9m2x7q").strip().strip("/")
+ADMIN_API_PREFIX = "/" + os.environ.get("LANSHARE_ADMIN_API_PREFIX", "_ops/x9k4v7m2").strip().strip("/")
 TOKEN_TTL_SECONDS = int(os.environ.get("LANSHARE_SUPERADMIN_TTL", str(12 * 3600)))
 
-LOGIN_MAX_FAILURES = 10
-LOGIN_WINDOW_SECONDS = 300.0
+LOGIN_MAX_FAILURES = 5
+LOGIN_WINDOW_SECONDS = 900.0
 
 SUPER_ADMIN_CAPABILITIES: list[dict[str, Any]] = [
     {
