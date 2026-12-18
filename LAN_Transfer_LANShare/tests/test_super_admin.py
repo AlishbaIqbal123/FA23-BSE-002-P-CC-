@@ -1,0 +1,179 @@
+import io
+from pathlib import Path
+
+from lanshare.cloud_room import InMemoryCloudHub
+from lanshare.super_admin import DEFAULT_ADMIN_PASSWORD, DEFAULT_ADMIN_USER, SuperAdminManager
+import lanshare.web_app as lanshare_web_app
+from lanshare.web_app import create_lanshare_ui_app
+
+
+def _make_cloud_client(tmp_path: Path):
+    hub = InMemoryCloudHub()
+    admin = SuperAdminManager(state_file=tmp_path / "sa_state.json")
+    app = create_lanshare_ui_app(
+        base_dir=tmp_path / "app",
+        auto_start_rx=False,
+        cloud_mode=True,
+        cloud_hub=hub,
+        admin_mgr=admin,
+    )
+    return app.test_client(), hub, admin
+
+
+def test_bugfixes_endpoints_and_security_guards(tmp_path: Path, monkeypatch):
+    app = create_lanshare_ui_app(base_dir=tmp_path, auto_start_rx=False)
+    c = app.test_client()
+
+    # 1. Fixed GET /local/lanshare/network?refresh=1
+    nr = c.get("/local/lanshare/network?refresh=1")
+    assert nr.status_code == 200
+    nj = nr.get_json()
+    assert "network" in nj and "selected_mode" in nj and "network_alert" in nj
+
+    # 2. Fixed POST /local/lanshare/pick-save-dir
+    picked_dir = tmp_path / "custom_downloads"
+    monkeypatch.setattr(lanshare_web_app, "_pick_dialog", lambda folder=True: str(picked_dir))
+    ps = c.post("/local/lanshare/pick-save-dir")
+    assert ps.status_code == 200
+    assert ps.get_json()["ok"] is True
+    assert Path(ps.get_json()["path"]) == picked_dir
+    assert picked_dir.exists()
+
+    # 3. Local host security guard blocks non-loopback LAN guests from host controls
+    denied = c.post("/local/lanshare/open-save", environ_base={"REMOTE_ADDR": "192.168.1.99"})
+    assert denied.status_code == 403
+    denied_ns = c.post(
+        "/local/lanshare/netsetup",
+        json={"action": "analyze", "dry_run": True},
+        environ_base={"REMOTE_ADDR": "192.168.1.99"},
+    )
+    assert denied_ns.status_code == 403
+
+
+def test_super_admin_auth_policies_moderation_and_audit(tmp_path: Path):
+    c, hub, admin = _make_cloud_client(tmp_path)
+
+    # Unauthenticated access is blocked on protected endpoints
+    assert c.get("/api/admin/overview").status_code == 401
+    assert c.get("/api/admin/me").get_json()["authenticated"] is False
+
+    # Wrong password rejected
+    bad = c.post("/api/admin/login", json={"username": DEFAULT_ADMIN_USER, "password": "wrong"})
+    assert bad.status_code == 401
+
+    # Valid login returns signed Bearer token + sets cookie
+    ok = c.post("/api/admin/login", json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD})
+    assert ok.status_code == 200
+    tok = ok.get_json()["token"]
+    assert tok and "." in tok
+    auth_h = {"Authorization": f"Bearer {tok}"}
+
+    me = c.get("/api/admin/me", headers=auth_h).get_json()
+    assert me["authenticated"] is True and me["role"] == "super_admin" and len(me["capabilities"]) >= 5
+
+    # Create managed room & have two users join
+    cr = c.post("/api/admin/rooms/create", json={"code": "TEAM1", "description": "Engineering"}, headers=auth_h)
+    assert cr.status_code == 200 and cr.get_json()["room"]["code"] == "TEAM1"
+
+    # Use separate anonymous clients (without admin cookie) for regular users
+    u1_app = create_lanshare_ui_app(base_dir=tmp_path / "u1", auto_start_rx=False, cloud_mode=True, cloud_hub=hub, admin_mgr=admin)
+    u = u1_app.test_client()
+
+    j1 = u.post("/api/cloud/join", json={"room": "TEAM1", "display_name": "Alice"}, headers={"X-Forwarded-For": "198.51.100.10"}).get_json()
+    j2 = u.post("/api/cloud/join", json={"room": "TEAM1", "display_name": "Bob"}, headers={"X-Forwarded-For": "198.51.100.20"}).get_json()
+    cid1, cid2 = j1["client_id"], j2["client_id"]
+
+    # Regular message + direct file upload
+    m1 = u.post("/api/cloud/chat/send", json={"room": "TEAM1", "client_id": cid1, "sender_name": "Alice", "text": "Hello room"}).get_json()
+    assert m1["ok"] is True
+    f1 = u.post(
+        "/api/cloud/upload/direct",
+        data={"file": (io.BytesIO(b"hello-world-file"), "report.txt"), "room": "TEAM1", "client_id": cid1, "sender_name": "Alice"},
+    ).get_json()
+    assert f1["ok"] is True
+    fid = f1["file_id"]
+
+    # Overview reflects live counts & room history has the file
+    ov = c.get("/api/admin/overview", headers=auth_h).get_json()
+    assert ov["metrics"]["room_count"] == 1
+    assert ov["metrics"]["online_peers"] == 2
+    assert ov["metrics"]["active_files"] == 1
+    st_u1 = u.get(f"/api/cloud/status?room=TEAM1&client_id={cid1}", headers={"X-Forwarded-For": "198.51.100.10"}).get_json()
+    assert len(st_u1["history"]) == 1 and st_u1["history"][0]["item"] == "report.txt"
+
+    # Global Announcement propagates to user status
+    s_ann = c.post("/api/admin/settings", json={"announcement": "Upgrade at 10 PM", "announcement_level": "warn"}, headers=auth_h)
+    assert s_ann.status_code == 200
+    assert u.get(f"/api/cloud/status?room=TEAM1&client_id={cid1}", headers={"X-Forwarded-For": "198.51.100.10"}).get_json()["policies"]["announcement"] == "Upgrade at 10 PM"
+
+    # Room Lock blocks new user joins
+    assert c.post("/api/admin/rooms/TEAM1/flags", json={"locked": True}, headers=auth_h).status_code == 200
+    blocked_join = u.post("/api/cloud/join", json={"room": "TEAM1", "display_name": "Charlie"}, headers={"X-Forwarded-For": "198.51.100.30"})
+    assert blocked_join.status_code == 403
+    assert c.post("/api/admin/rooms/TEAM1/flags", json={"locked": False}, headers=auth_h).status_code == 200
+
+    # Room Freeze blocks regular messages & uploads, but Super Admin broadcast succeeds
+    assert c.post("/api/admin/rooms/TEAM1/flags", json={"frozen": True}, headers=auth_h).status_code == 200
+    assert u.post("/api/cloud/chat/send", json={"room": "TEAM1", "client_id": cid1, "sender_name": "Alice", "text": "Blocked"}).status_code == 403
+    bc = c.post("/api/admin/broadcast", json={"room": "TEAM1", "text": "Official notice"}, headers=auth_h)
+    assert bc.status_code == 200 and "TEAM1" in bc.get_json()["delivered_rooms"]
+    assert c.post("/api/admin/rooms/TEAM1/flags", json={"frozen": False}, headers=auth_h).status_code == 200
+
+    # Feature policy toggles: disable file uploads, voice notes, video calls
+    c.post("/api/admin/settings", json={"allow_file_uploads": False, "allow_voice_notes": False, "allow_video_calls": False}, headers=auth_h)
+    assert u.post(
+        "/api/cloud/upload/direct",
+        data={"file": (io.BytesIO(b"x"), "x.txt"), "room": "TEAM1", "client_id": cid1, "sender_name": "Alice"},
+    ).status_code == 403
+    assert u.post(
+        "/api/cloud/chat/send",
+        json={"room": "TEAM1", "client_id": cid1, "sender_name": "Alice", "voice_b64": "AAAA", "voice_mime": "audio/webm"},
+    ).status_code == 403
+    assert u.post(
+        "/api/rtc/signal",
+        json={"room": "TEAM1", "from_id": cid1, "from_name": "Alice", "to_id": cid2, "type": "offer", "payload": {}},
+    ).status_code == 403
+    c.post("/api/admin/settings", json={"allow_file_uploads": True, "allow_voice_notes": True, "allow_video_calls": True}, headers=auth_h)
+
+    # Maintenance Mode blocks regular users (503)
+    c.post("/api/admin/settings", json={"maintenance_mode": True, "maintenance_message": "Down for upgrade"}, headers=auth_h)
+    assert u.post("/api/cloud/chat/send", json={"room": "TEAM1", "client_id": cid1, "sender_name": "Alice", "text": "hi"}).status_code == 503
+    c.post("/api/admin/settings", json={"maintenance_mode": False}, headers=auth_h)
+
+    # User Moderation: Role, Mute, Kick, Ban & Unban
+    assert c.post("/api/admin/users/role", json={"room": "TEAM1", "client_id": cid1, "role": "moderator"}, headers=auth_h).status_code == 200
+    assert c.post("/api/admin/users/mute", json={"client_id": cid2, "muted": True, "reason": "Spam"}, headers=auth_h).status_code == 200
+    assert u.post("/api/cloud/chat/send", json={"room": "TEAM1", "client_id": cid2, "sender_name": "Bob", "text": "spam"}).status_code == 403
+    assert c.post("/api/admin/users/mute", json={"client_id": cid2, "muted": False}, headers=auth_h).status_code == 200
+
+    assert c.post("/api/admin/users/kick", json={"room": "TEAM1", "client_id": cid2, "reason": "Timeout"}, headers=auth_h).status_code == 200
+    kicked_st = u.get(f"/api/cloud/status?room=TEAM1&client_id={cid2}")
+    assert kicked_st.status_code == 403 and kicked_st.get_json()["kicked"] is True
+
+    # Ban by IP evicts and blocks rejoin
+    ban_res = c.post("/api/admin/bans", json={"type": "ip", "value": "198.51.100.10", "reason": "Abuse"}, headers=auth_h)
+    assert ban_res.status_code == 200 and ban_res.get_json()["kicked_sessions"] == 1
+    assert u.post("/api/cloud/join", json={"room": "TEAM1", "display_name": "Alice"}, headers={"X-Forwarded-For": "198.51.100.10"}).status_code == 403
+    assert c.delete("/api/admin/bans/ip:198.51.100.10", headers=auth_h).status_code == 200
+    assert u.post("/api/cloud/join", json={"room": "TEAM1", "display_name": "Alice"}, headers={"X-Forwarded-For": "198.51.100.10"}).status_code == 200
+
+    # File moderation: list & delete file
+    files = c.get("/api/admin/files", headers=auth_h).get_json()["files"]
+    assert any(f["id"] == fid for f in files)
+    assert c.delete(f"/api/admin/files/{fid}", headers=auth_h).status_code == 200
+    assert u.get(f"/api/cloud/download/{fid}").status_code == 404
+
+    # Destroy room
+    assert c.delete("/api/admin/rooms/TEAM1", headers=auth_h).status_code == 200
+    assert c.get("/api/admin/rooms", headers=auth_h).get_json()["rooms"] == []
+
+    # Audit log recorded actions
+    audit = c.get("/api/admin/audit?limit=100", headers=auth_h).get_json()["entries"]
+    actions = {e["action"] for e in audit}
+    assert {"auth.login", "room.create", "room.broadcast", "user.ban", "file.delete", "room.delete"} <= actions
+
+    # Password rotation & logout revocation
+    assert c.post("/api/admin/password", json={"current_password": DEFAULT_ADMIN_PASSWORD, "new_password": "NewStrongPassword!99"}, headers=auth_h).status_code == 200
+    assert c.post("/api/admin/logout", headers=auth_h).status_code == 200
+    assert c.get("/api/admin/overview", headers=auth_h).status_code == 401
+    assert c.post("/api/admin/login", json={"username": DEFAULT_ADMIN_USER, "password": "NewStrongPassword!99"}).status_code == 200

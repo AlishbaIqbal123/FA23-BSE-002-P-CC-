@@ -32,6 +32,7 @@ FLASK_HIDDEN = [
     "click",
     "waitress",
     "lanshare.cloud_room",
+    "lanshare.super_admin",
 ]
 
 README = """LANShare - Portable Single-Executable Browser File & Folder Transfer

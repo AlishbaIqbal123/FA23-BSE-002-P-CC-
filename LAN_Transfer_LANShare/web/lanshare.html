@@ -178,6 +178,20 @@
     </div>
   </div>
 
+  <!-- Super Admin Room Inspector Modal -->
+  <div id="sa-room-modal" class="modal-backdrop" onclick="if(event.target===this) closeSaRoomModal()">
+    <div class="modal-card wide">
+      <div class="card-head">
+        <div>
+          <div id="sa-rm-title" class="card-title">Inspect Room</div>
+          <div id="sa-rm-sub" class="metric-sub">--</div>
+        </div>
+        <button class="icon-btn" onclick="closeSaRoomModal()">&#10005;</button>
+      </div>
+      <div id="sa-rm-body" style="display:flex;flex-direction:column;gap:12px;"></div>
+    </div>
+  </div>
+
   <div class="wa-app">
     <!-- 1. Far-Left Slim Icon Rail -->
     <aside class="wa-rail">
@@ -197,6 +211,10 @@
         </button>
         <button class="rail-btn" data-nav="net" title="LAN &amp; Firewall Setup" onclick="showMainView('net')">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        </button>
+        <button class="rail-btn" data-nav="admin" title="Super Admin Console" onclick="showMainView('admin')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span id="sa-rail-dot" class="sa-dot"></span>
         </button>
       </div>
 
@@ -296,6 +314,16 @@
 
     <!-- 3. Right Main Workspace -->
     <main class="wa-main">
+      <!-- Global Super Admin Announcement / Maintenance Banners -->
+      <div id="global-maint-banner" class="global-banner err">
+        <span id="global-maint-text">Maintenance Mode is active.</span>
+        <span class="sa-badge err">Maintenance</span>
+      </div>
+      <div id="global-ann-banner" class="global-banner info">
+        <span id="global-ann-text"></span>
+        <span class="sa-badge">Notice</span>
+      </div>
+
       <!-- MAIN VIEW 1: WhatsApp Conversation + File Transfer -->
       <section id="view-chats" class="view-panel active">
         <!-- Welcome State (Shown when no device selected) -->
@@ -443,6 +471,10 @@
           <div id="chat-fw-banner" class="alert warn" style="display:none;margin:10px 18px 0;">
             <span>Windows Firewall is blocking incoming messages or files on this PC.</span>
             <button class="btn sm" onclick="enableFirewallUI()">Allow Firewall</button>
+          </div>
+          <!-- Room Frozen / Locked Notice (Cloud Mode) -->
+          <div id="chat-frozen-banner" class="alert warn" style="display:none;margin:10px 18px 0;">
+            <span id="chat-frozen-text">This room is currently frozen (read-only) by Super Admin.</span>
           </div>
 
           <!-- Messages Stream -->
@@ -635,6 +667,284 @@
           </details>
         </div>
       </section>
+
+      <!-- MAIN VIEW 5: Super Admin Console -->
+      <section id="view-admin" class="view-panel">
+        <!-- Sign-In Gate -->
+        <div id="sa-login-box" class="sa-login-wrap">
+          <div class="sa-login-card">
+            <div class="row" style="gap:10px;">
+              <span class="welcome-icon" style="width:46px;height:46px;border-radius:12px;">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              </span>
+              <div>
+                <div style="font-size:1.12rem;font-weight:800;">Super Admin Console</div>
+                <div class="metric-sub">Full platform governance, moderation &amp; security</div>
+              </div>
+            </div>
+            <label style="display:flex;flex-direction:column;gap:5px;font-size:0.8rem;font-weight:600;">Username
+              <input id="sa-user" value="superadmin" autocomplete="username" placeholder="superadmin"
+                     onkeydown="if(event.key==='Enter') saLogin()" />
+            </label>
+            <label style="display:flex;flex-direction:column;gap:5px;font-size:0.8rem;font-weight:600;">Password
+              <input id="sa-pass" type="password" autocomplete="current-password" placeholder="Enter Super Admin password"
+                     onkeydown="if(event.key==='Enter') saLogin()" />
+            </label>
+            <div id="sa-login-err" class="metric-sub" style="color:var(--err);display:none;"></div>
+            <button id="sa-login-btn" class="btn" onclick="saLogin()">Sign In as Super Admin</button>
+            <div class="metric-sub" style="font-size:0.74rem;">
+              Configure <code>LANSHARE_SUPERADMIN_USER</code>, <code>LANSHARE_SUPERADMIN_PASSWORD</code>, and <code>LANSHARE_SUPERADMIN_SECRET</code> in Vercel Environment Variables for production.
+            </div>
+          </div>
+        </div>
+
+        <!-- Authenticated Super Admin Workspace -->
+        <div id="sa-console-box" class="subview-scroll" style="display:none;max-width:1180px;">
+          <div class="card">
+            <div class="card-head">
+              <div class="row" style="gap:10px;">
+                <span class="sa-badge">Super Admin</span>
+                <div>
+                  <div id="sa-hdr-title" class="card-title">Control Center</div>
+                  <div id="sa-hdr-sub" class="metric-sub">Signed in</div>
+                </div>
+              </div>
+              <div class="row">
+                <button class="btn secondary sm" onclick="saRefreshAll()">Refresh</button>
+                <button class="btn danger sm" onclick="saLogout()">Sign Out</button>
+              </div>
+            </div>
+            <div class="sa-tabs">
+              <button class="sa-tab-btn active" data-satab="overview" onclick="saSwitchTab('overview')">Overview &amp; Role</button>
+              <button class="sa-tab-btn" data-satab="rooms" onclick="saSwitchTab('rooms')">Rooms</button>
+              <button class="sa-tab-btn" data-satab="users" onclick="saSwitchTab('users')">Users &amp; Bans</button>
+              <button class="sa-tab-btn" data-satab="files" onclick="saSwitchTab('files')">Files &amp; Storage</button>
+              <button class="sa-tab-btn" data-satab="policies" onclick="saSwitchTab('policies')">Policies &amp; Security</button>
+              <button class="sa-tab-btn" data-satab="audit" onclick="saSwitchTab('audit')">Audit Log</button>
+            </div>
+          </div>
+
+          <!-- Sub-tab 1: Overview & Responsibilities -->
+          <div id="sa-tab-overview" class="sa-panel active">
+            <div class="sa-kpi-grid">
+              <div class="sa-kpi"><span class="sa-kpi-lbl">Active Rooms</span><span id="sa-kpi-rooms" class="sa-kpi-val">0</span></div>
+              <div class="sa-kpi"><span class="sa-kpi-lbl">Online Users</span><span id="sa-kpi-online" class="sa-kpi-val">0</span></div>
+              <div class="sa-kpi"><span class="sa-kpi-lbl">Active Files</span><span id="sa-kpi-files" class="sa-kpi-val">0</span></div>
+              <div class="sa-kpi"><span class="sa-kpi-lbl">RAM Used</span><span id="sa-kpi-mem" class="sa-kpi-val">0 MB</span></div>
+              <div class="sa-kpi"><span class="sa-kpi-lbl">Messages</span><span id="sa-kpi-msgs" class="sa-kpi-val">0</span></div>
+              <div class="sa-kpi"><span class="sa-kpi-lbl">Active Bans</span><span id="sa-kpi-bans" class="sa-kpi-val">0</span></div>
+            </div>
+
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-title">Global Announcement Banner</div>
+                <div class="metric-sub">Displayed immediately at the top of every connected user's screen.</div>
+                <input id="sa-ann-text" placeholder="Enter system-wide notice (leave blank to clear)..." maxlength="300" />
+                <div class="row" style="justify-content:space-between;">
+                  <select id="sa-ann-level">
+                    <option value="info">Info (Teal)</option>
+                    <option value="warn">Warning (Amber)</option>
+                    <option value="err">Critical (Red)</option>
+                  </select>
+                  <div class="row">
+                    <button class="btn secondary sm" onclick="saClearAnnouncement()">Clear</button>
+                    <button class="btn sm" onclick="saSaveAnnouncement()">Publish Banner</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-title">Broadcast Official Notice to Rooms</div>
+                <div class="metric-sub">Posts a highlighted [SUPER ADMIN] message into one room or all active rooms.</div>
+                <div class="row">
+                  <input id="sa-bc-room" style="width:140px;" placeholder="Room (blank=ALL)" />
+                  <input id="sa-bc-text" style="flex:1;" placeholder="Official message to broadcast..." />
+                </div>
+                <div class="row" style="justify-content:space-between;">
+                  <div class="row">
+                    <button class="btn secondary sm" onclick="saPurgeStorage(true)">Clean Expired</button>
+                    <button id="sa-quick-maint-btn" class="btn danger sm" onclick="saQuickToggleMaint()">Enable Maintenance</button>
+                  </div>
+                  <button class="btn sm" onclick="saSendBroadcast()">Send Broadcast</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div class="card-title">Super Admin Capabilities, Scope &amp; Responsibilities</div>
+                  <div class="metric-sub">Authoritative matrix of every privilege and operational responsibility held by the Super Admin.</div>
+                </div>
+              </div>
+              <div id="sa-cap-grid" class="sa-cap-grid"></div>
+            </div>
+          </div>
+
+          <!-- Sub-tab 2: Rooms Manager -->
+          <div id="sa-tab-rooms" class="sa-panel">
+            <div class="card">
+              <div class="card-title">Create Managed Room</div>
+              <div class="row">
+                <input id="sa-new-room-code" style="width:150px;" placeholder="Code (auto if blank)" maxlength="12" />
+                <input id="sa-new-room-desc" style="flex:1;min-width:180px;" placeholder="Description (optional)" maxlength="160" />
+                <label class="row" style="font-size:0.8rem;gap:4px;"><input id="sa-new-room-locked" type="checkbox" /> Locked</label>
+                <label class="row" style="font-size:0.8rem;gap:4px;"><input id="sa-new-room-frozen" type="checkbox" /> Frozen</label>
+                <button class="btn sm" onclick="saCreateRoom()">Create Room</button>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">All Active Rooms</div>
+                <button class="btn secondary sm" onclick="saLoadRooms()">Reload</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Room</th><th>Status</th><th>Peers</th><th>Msgs</th><th>Files / RAM</th><th>Actions</th></tr>
+                  </thead>
+                  <tbody id="sa-rooms-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab 3: Users & Bans -->
+          <div id="sa-tab-users" class="sa-panel">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">Connected &amp; Recent Users Across All Rooms</div>
+                <button class="btn secondary sm" onclick="saLoadUsers()">Reload</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Device / User</th><th>Room</th><th>Client ID &amp; IP</th><th>Role / State</th><th>Moderation</th></tr>
+                  </thead>
+                  <tbody id="sa-users-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">Add Manual Ban (Client ID or IP)</div>
+              <div class="row">
+                <select id="sa-ban-type">
+                  <option value="ip">IP Address</option>
+                  <option value="cid">Client ID</option>
+                </select>
+                <input id="sa-ban-val" style="flex:1;min-width:150px;" placeholder="IP or Client ID" />
+                <input id="sa-ban-reason" style="flex:1;min-width:160px;" placeholder="Reason" />
+                <input id="sa-ban-dur" type="number" min="0" style="width:110px;" placeholder="Mins (0=perm)" />
+                <button class="btn danger sm" onclick="saAddBanForm()">Ban</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Key</th><th>Type</th><th>Reason</th><th>Created</th><th>Duration</th><th>Action</th></tr>
+                  </thead>
+                  <tbody id="sa-bans-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab 4: Files & Storage -->
+          <div id="sa-tab-files" class="sa-panel">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div class="card-title">Cloud Storage &amp; Relayed Files</div>
+                  <div id="sa-storage-sub" class="metric-sub">0 MB / 256 MB used</div>
+                </div>
+                <div class="row">
+                  <button class="btn secondary sm" onclick="saPurgeStorage(true)">Purge Expired</button>
+                  <button class="btn danger sm" onclick="saPurgeStorage(false)">Purge All Files</button>
+                </div>
+              </div>
+              <div class="progress-wrap" style="height:8px;"><div id="sa-mem-bar" class="progress-fill"></div></div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>File</th><th>Room</th><th>Sender</th><th>Size</th><th>Uploaded</th><th>Actions</th></tr>
+                  </thead>
+                  <tbody id="sa-files-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab 5: Policies & Security -->
+          <div id="sa-tab-policies" class="sa-panel">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">Global Feature Switches &amp; Maintenance</div>
+                <button class="btn sm" onclick="saSavePolicies()">Save All Policies</button>
+              </div>
+              <div class="grid-2">
+                <label class="sa-toggle-row"><span><strong>Maintenance Mode</strong><div class="metric-sub">Block non-admin users globally</div></span><input id="sa-pol-maint" type="checkbox" /></label>
+                <label class="sa-toggle-row"><span><strong>Allow File Uploads</strong><div class="metric-sub">Direct &amp; chunked cloud uploads</div></span><input id="sa-pol-files" type="checkbox" /></label>
+                <label class="sa-toggle-row"><span><strong>Allow Voice Notes</strong><div class="metric-sub">Recorded audio messages</div></span><input id="sa-pol-voice" type="checkbox" /></label>
+                <label class="sa-toggle-row"><span><strong>Allow Video &amp; Screen Calls</strong><div class="metric-sub">WebRTC call offers</div></span><input id="sa-pol-calls" type="checkbox" /></label>
+                <label class="sa-toggle-row"><span><strong>Allow New Rooms</strong><div class="metric-sub">Let regular users create rooms</div></span><input id="sa-pol-rooms" type="checkbox" /></label>
+              </div>
+              <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;font-weight:600;">Maintenance Banner Message
+                <input id="sa-pol-maint-msg" placeholder="Maintenance notice..." maxlength="300" />
+              </label>
+              <div class="grid-2">
+                <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;font-weight:600;">Max File Size (MB)
+                  <input id="sa-pol-max-file" type="number" min="1" max="500" />
+                </label>
+                <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;font-weight:600;">Max Total RAM Quota (MB)
+                  <input id="sa-pol-max-mem" type="number" min="32" max="2048" />
+                </label>
+                <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;font-weight:600;">Max Active Peers Per Room
+                  <input id="sa-pol-max-peers" type="number" min="2" max="500" />
+                </label>
+                <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;font-weight:600;">Room &amp; File TTL (Minutes)
+                  <input id="sa-pol-ttl" type="number" min="5" max="1440" />
+                </label>
+                <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;font-weight:600;">Message Rate Limit (per min/user)
+                  <input id="sa-pol-rate" type="number" min="5" max="600" />
+                </label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">Rotate Super Admin Password</div>
+              <div class="grid-2">
+                <input id="sa-pw-cur" type="password" placeholder="Current password" />
+                <input id="sa-pw-new" type="password" placeholder="New password (min 8 chars)" />
+              </div>
+              <div class="row" style="justify-content:flex-end;">
+                <button class="btn sm" onclick="saChangePassword()">Update Password</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab 6: Audit Log -->
+          <div id="sa-tab-audit" class="sa-panel">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">Super Admin Audit Log</div>
+                <div class="row">
+                  <input id="sa-audit-q" placeholder="Filter action / target..." oninput="saLoadAudit()" />
+                  <button class="btn secondary sm" onclick="saExportAudit()">Export JSON</button>
+                  <button class="btn danger sm" onclick="saClearAudit()">Clear</button>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Timestamp</th><th>Actor</th><th>IP</th><th>Action</th><th>Target</th><th>Details</th></tr>
+                  </thead>
+                  <tbody id="sa-audit-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -711,7 +1021,12 @@
 
     function showMainView(id) {
       currentView = id;
-      if (id !== 'chats') document.body.classList.remove('mobile-chat-open');
+      if (id !== 'chats') {
+        document.body.classList.remove('mobile-chat-open');
+        document.body.classList.add('mobile-subview-open');
+      } else {
+        document.body.classList.remove('mobile-subview-open');
+      }
       document.querySelectorAll('.view-panel').forEach(v => v.classList.remove('active'));
       document.querySelectorAll('.rail-btn[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === id));
       document.getElementById('view-' + id)?.classList.add('active');
@@ -720,6 +1035,8 @@
         updateChatBadge();
         const box = document.getElementById('chat-messages');
         if (box) box.scrollTop = box.scrollHeight;
+      } else if (id === 'admin') {
+        saCheckSession();
       }
     }
 
@@ -876,9 +1193,33 @@
       pendingLockPeer = null;
       document.getElementById('pin-modal')?.classList.remove('open');
     }
+    function _readCloudPeerPrefs() {
+      try { return JSON.parse(localStorage.getItem('lanshare_cloud_peer_prefs') || '{}') || {}; } catch (e) { return {}; }
+    }
+    function _saveCloudPeerPrefs(map) {
+      try { localStorage.setItem('lanshare_cloud_peer_prefs', JSON.stringify(map)); } catch (e) {}
+    }
+
     async function submitPinModal() {
       const pin = (document.getElementById('pin-input')?.value || '').trim();
       if (!pin) return notify('PIN Required', 'Please enter a PIN.', 'warn');
+      if (isCloudMode) {
+        if (pinModalPurpose === 'set_and_lock') {
+          try { localStorage.setItem('lanshare_cloud_pin', pin); } catch (e) {}
+          hasLockPin = true;
+          lockedUnlocked = true;
+          const p = pendingLockPeer;
+          closePinModal();
+          if (p) await applyPeerState(p, { locked: true });
+          return;
+        }
+        const savedPin = localStorage.getItem('lanshare_cloud_pin') || '';
+        if (savedPin && pin !== savedPin) return notify('Incorrect PIN', 'The PIN you entered is incorrect.', 'err');
+        lockedUnlocked = true;
+        closePinModal();
+        setListFilter('locked');
+        return;
+      }
       if (pinModalPurpose === 'set_and_lock') {
         const r = await fetch('/local/lanshare/lock-pin', {
           method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ pin }),
@@ -901,6 +1242,25 @@
     }
 
     async function applyPeerState(peer, patch) {
+      if (isCloudMode) {
+        const prefs = _readCloudPeerPrefs();
+        const cur = prefs[peer.ip] || {};
+        prefs[peer.ip] = { ...cur, ...patch };
+        _saveCloudPeerPrefs(prefs);
+        const k = knownPeers.find(x => x.ip === peer.ip);
+        if (k) {
+          if (patch.archived !== undefined) k.archived = Boolean(patch.archived);
+          if (patch.locked !== undefined) k.locked = Boolean(patch.locked);
+          if (patch.custom_name !== undefined) {
+            k.custom_name = patch.custom_name;
+            k.hostname = patch.custom_name || k.remote_name || k.ip;
+          }
+        }
+        selectedPeers = selectedPeers.map(s => s.ip === peer.ip ? { ...s, ...patch, hostname: (patch.custom_name !== undefined ? (patch.custom_name || s.remote_name || s.ip) : s.hostname) } : s);
+        renderDeviceList();
+        updateActiveHeader();
+        return;
+      }
       const r = await fetch('/local/lanshare/peer/state', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
@@ -1038,6 +1398,12 @@
       if (selectedPeers.length !== 1) return;
       const p = knownPeers.find(x => x.ip === selectedPeers[0].ip) || selectedPeers[0];
       const custom_name = (document.getElementById('contact-name-input')?.value || '').trim();
+      if (isCloudMode) {
+        await applyPeerState(p, { custom_name });
+        closeContactModal();
+        notify('Contact Updated', custom_name ? `Saved as "${custom_name}".` : `Using device name "${p.remote_name || p.ip}".`, 'ok', 3000);
+        return;
+      }
       const r = await fetch('/local/lanshare/peer/state', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
@@ -1209,6 +1575,16 @@
           ? `<audio controls preload="metadata" class="voice-audio" src="data:${mime};base64,${m.voice_b64}"></audio>`
           : '';
         let bodyHtml = esc(m.text) + audioHtml;
+        if (m.kind === 'admin_notice') {
+          return `
+            <div class="msg-row admin-notice${isNew ? ' msg-new' : ''}" data-msg-id="${esc(m.id)}">
+              <div class="msg-bubble">
+                <div style="margin-bottom:4px;"><span class="sa-badge">Super Admin</span></div>
+                <div style="font-weight:600;">${esc(m.text)}</div>
+              </div>
+              <div class="msg-meta"><span>Official Notice</span><span>${esc(m.ts || '')}</span></div>
+            </div>`;
+        }
         if (m.kind === 'call') {
           const iconSvg = m.call_mode === 'screen'
             ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>'
@@ -1405,8 +1781,9 @@
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, sender_name: myDisplayName, text: '', voice_b64, voice_mime, voice_sec }),
         });
-        const d = await r.json();
-        if (r.ok && d.message) {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) return notify('Voice Blocked', d.detail || 'Could not send voice note.', 'err', 4500);
+        if (d.message) {
           allMessages = mergeCloudMessages([d.message]);
           renderMessages(allMessages);
         }
@@ -1534,6 +1911,33 @@
       const m = forwardMsgObj;
       closeForwardModal();
       if (!m) return;
+      if (isCloudMode) {
+        const targetRoom = cloudRoom;
+        const fwdText = m.kind === 'file'
+          ? `Forwarded file: ${m.file_name || m.text}${m.download_url ? ' (' + location.origin + m.download_url + ')' : ''}`
+          : (m.voice_b64 ? '' : (m.text || ''));
+        const r = await fetch('/api/cloud/chat/send', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            room: targetRoom,
+            client_id: cloudClientId,
+            sender_name: myDisplayName,
+            text: fwdText,
+            voice_b64: m.voice_b64 || '',
+            voice_mime: m.voice_mime || 'audio/webm',
+            voice_sec: Number(m.voice_sec || 0),
+          }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) return notify('Forward Blocked', d.detail || 'Could not forward message.', 'err', 4000);
+        if (d.message) {
+          allMessages = mergeCloudMessages([d.message]);
+          renderMessages(allMessages);
+        }
+        notify('Forwarded', `Forwarded in room ${targetRoom}.`, 'ok', 2500);
+        return;
+      }
       const mode = (transport === 'lan' || transport === 'wifi') ? transport : selectedMode;
       if (m.kind === 'file') {
         const fpath = m.file_path || m.save_path || '';
@@ -1587,16 +1991,17 @@
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, sender_name: myDisplayName, text, reply_to: replyToMsg }),
         });
-        const d = await r.json();
-        if (r.ok) {
-          inp.value = '';
-          cancelReplyOrEdit();
-          if (d.message) {
-            allMessages = mergeCloudMessages([d.message]);
-            renderMessages(allMessages);
-          }
-          await refresh();
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          return notify('Message Blocked', d.detail || 'Could not send message.', 'err', 4500);
         }
+        inp.value = '';
+        cancelReplyOrEdit();
+        if (d.message) {
+          allMessages = mergeCloudMessages([d.message]);
+          renderMessages(allMessages);
+        }
+        await refresh();
         return;
       }
       if (editingMsgId) {
@@ -1640,6 +2045,23 @@
     }
 
     async function clearChatHistory() {
+      if (isCloudMode) {
+        await fetch('/api/cloud/chat/clear', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ room: cloudRoom }),
+        }).catch(() => {});
+        try {
+          localStorage.removeItem(_cloudMsgsKey());
+          localStorage.removeItem(_cloudDelKey());
+        } catch (e) {}
+        allMessages = [];
+        seenMsgIds.clear();
+        renderedMsgIds.clear();
+        lastRenderedMsgSig = '';
+        renderMessages([]);
+        return;
+      }
       await fetch('/local/lanshare/chat/clear', { method: 'POST' });
       seenMsgIds.clear();
       renderedMsgIds.clear();
@@ -1979,12 +2401,23 @@
 
       const tbody = document.getElementById('net-adapters-body');
       if (tbody && Array.isArray(net.adapters)) {
-        tbody.innerHTML = net.adapters.map(a => `
+        tbody.innerHTML = net.adapters.map(a => {
+          const spd = a.speed || (a.speed_mbps ? `${a.speed_mbps} Mbps` : '--');
+          return `
           <tr>
             <td>${esc(a.name)}</td><td>${esc(a.kind)}</td><td>${esc(a.status)}</td>
-            <td>${esc((a.ipv4 || []).join(', ') || '--')}</td><td>${esc(a.speed_mbps || 0)} Mbps</td>
+            <td>${esc((a.ipv4 || []).join(', ') || '--')}</td><td>${esc(spd)}</td>
             <td>${a.virtual ? 'Virtual' : 'Physical'}</td>
-          </tr>`).join('');
+          </tr>`;
+        }).join('');
+      }
+      const sel = document.getElementById('ns-adapter');
+      if (sel && Array.isArray(net.adapters)) {
+        const curVal = sel.value;
+        const phys = net.adapters.filter(a => !a.virtual);
+        sel.innerHTML = '<option value="">Auto-pick Wired Ethernet</option>' +
+          phys.map(a => `<option value="${esc(a.name)}">${esc(a.name)} (${esc(a.kind)} · ${esc(a.status)})</option>`).join('');
+        if (curVal) sel.value = curVal;
       }
     }
 
@@ -1995,12 +2428,17 @@
       const rows = allHistory.filter(h =>
         !q || (h.item || '').toLowerCase().includes(q) || (h.peer || '').toLowerCase().includes(q)
       );
-      body.innerHTML = rows.length ? rows.map(h => `
+      body.innerHTML = rows.length ? rows.map(h => {
+        const mb = h.mb !== undefined ? Number(h.mb).toFixed(2) : ((Number(h.bytes || 0)) / 1048576).toFixed(2);
+        const isOk = h.ok !== undefined ? Boolean(h.ok) : String(h.status || '').toUpperCase() === 'OK';
+        const statusLbl = isOk ? 'OK' : (h.status || 'Failed');
+        return `
         <tr>
           <td>${esc(h.ts)}</td><td>${esc(h.direction)}</td><td>${esc(h.mode)}</td><td>${esc(h.peer)}</td>
-          <td>${esc(h.item)}</td><td>${esc(h.files)}</td><td>${esc(h.mb)}</td><td>${esc(h.mbps)} MB/s</td>
-          <td><span class="pill ${h.ok ? 'ok' : 'err'}">${h.ok ? 'OK' : 'Failed'}</span></td>
-        </tr>`).join('') : '<tr><td colspan="9" class="metric-sub">No transfers yet.</td></tr>';
+          <td>${esc(h.item)}</td><td>${esc(h.files)}</td><td>${esc(mb)}</td><td>${esc(h.mbps)} MB/s</td>
+          <td><span class="pill ${isOk ? 'ok' : 'err'}" title="${esc(statusLbl)}">${isOk ? 'OK' : 'Failed'}</span></td>
+        </tr>`;
+      }).join('') : '<tr><td colspan="9" class="metric-sub">No transfers yet.</td></tr>';
     }
 
     function setPollInterval(ms) {
@@ -2064,7 +2502,11 @@
         headers: {'Content-Type':'application/json'},
         body: JSON.stringify({ room: savedRoom, client_id: cloudClientId, display_name: myDisplayName, device_type: devType }),
       });
-      const d = await r.json();
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        notify('Cannot Join Room', d.detail || 'Access blocked by Super Admin policy.', 'err', 5500);
+        return false;
+      }
       cloudRoom = d.room;
       cloudClientId = d.client_id;
       try {
@@ -2077,6 +2519,7 @@
         selectedPeers = [{ ip: cloudRoom, port: 0, hostname: `Room ${cloudRoom}`, transport: 'cloud', online: true }];
         updateActiveHeader();
       }
+      return true;
     }
 
     function copyCloudRoomLink() {
@@ -2102,23 +2545,76 @@
       await refresh();
     }
 
+    let lastCloudPolicyNotice = '';
+
+    function applyGlobalPolicies(pol) {
+      if (!pol) return;
+      const mBar = document.getElementById('global-maint-banner');
+      const mTxt = document.getElementById('global-maint-text');
+      if (mBar && mTxt) {
+        mBar.classList.toggle('show', Boolean(pol.maintenance_mode));
+        mTxt.textContent = pol.maintenance_message || 'Maintenance Mode is active.';
+      }
+      const aBar = document.getElementById('global-ann-banner');
+      const aTxt = document.getElementById('global-ann-text');
+      if (aBar && aTxt) {
+        const ann = String(pol.announcement || '').trim();
+        aBar.className = `global-banner ${pol.announcement_level || 'info'}${ann ? ' show' : ''}`;
+        aTxt.textContent = ann;
+      }
+    }
+
     async function refresh() {
       try {
         const r = await fetch('/local/lanshare/status');
         const d = await r.json();
+        if (d.policies) applyGlobalPolicies(d.policies);
         if (d.cloud_mode) {
           isCloudMode = true;
-          if (!cloudRoom) { loadCloudName(); await ensureCloudJoined(); }
+          hasLockPin = Boolean(localStorage.getItem('lanshare_cloud_pin'));
+          if (!cloudRoom) {
+            loadCloudName();
+            const joined = await ensureCloudJoined();
+            if (!joined) { setPollInterval(3000); return; }
+          }
           if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `Room ${cloudRoom}`;
           const cr = await fetch(`/api/cloud/status?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&display_name=${encodeURIComponent(myDisplayName)}&device_type=${isMobileUA ? 'mobile' : 'desktop'}`);
-          const cd = await cr.json();
+          const cd = await cr.json().catch(() => ({}));
+          if (cd.policies) applyGlobalPolicies(cd.policies);
+          if (!cr.ok) {
+            const reason = cd.reason || cd.detail || 'Access restricted by Super Admin.';
+            if (reason !== lastCloudPolicyNotice) {
+              lastCloudPolicyNotice = reason;
+              notify(cd.banned ? 'Banned' : (cd.kicked ? 'Removed from Room' : 'Room Access Denied'), reason, 'err', 7000);
+            }
+            if (cd.kicked || cd.room_closed) {
+              cloudRoom = '';
+            }
+            setPollInterval(3000);
+            return;
+          }
+          lastCloudPolicyNotice = '';
+          const frozenEl = document.getElementById('chat-frozen-banner');
+          if (frozenEl) {
+            frozenEl.style.display = cd.room_frozen ? 'flex' : 'none';
+          }
           const rxPill = document.getElementById('rx-pill');
           if (rxPill) { rxPill.className = 'pill ok'; rxPill.textContent = `Room ${cd.room}`; }
           if (document.getElementById('welcome-mode-pill')) document.getElementById('welcome-mode-pill').textContent = `Cloud Room ${cd.room}`;
           if (document.getElementById('welcome-ip-pill')) document.getElementById('welcome-ip-pill').textContent = `${(cd.peers || []).length} Online`;
           const nowMs = Date.now();
+          const prefs = _readCloudPeerPrefs();
           (cd.peers || []).filter(p => !p.self).forEach(p => {
-            cloudPeerCache.set(p.ip, { ...p, _seenAt: nowMs });
+            const pf = prefs[p.ip] || {};
+            const cname = pf.custom_name || '';
+            cloudPeerCache.set(p.ip, {
+              ...p,
+              custom_name: cname,
+              hostname: cname || p.remote_name || p.hostname,
+              archived: Boolean(pf.archived),
+              locked: Boolean(pf.locked),
+              _seenAt: nowMs,
+            });
           });
           for (const [k, v] of cloudPeerCache.entries()) {
             if (nowMs - v._seenAt > 30000) cloudPeerCache.delete(k);
@@ -2126,6 +2622,8 @@
           const activeCloudPeers = Array.from(cloudPeerCache.values());
           knownPeers = [{ ip: cd.room, port: 0, hostname: `Room ${cd.room} (${activeCloudPeers.filter(p => p.online !== false).length + 1} online)`, transport: 'cloud', online: true }, ...activeCloudPeers];
           allMessages = mergeCloudMessages(cd.messages || []);
+          allHistory = cd.history || [];
+          renderHistory();
           setPollInterval(document.hidden ? 2000 : 650);
           renderDeviceList();
           updateActiveHeader();
@@ -2317,7 +2815,7 @@
     }
 
     async function sendRtcSignal(toId, type, payload) {
-      await fetch('/api/rtc/signal', {
+      const r = await fetch('/api/rtc/signal', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
         body: JSON.stringify({
@@ -2329,6 +2827,13 @@
           payload,
         }),
       });
+      if (!r.ok && type === 'offer') {
+        const d = await r.json().catch(() => ({}));
+        notify('Call Blocked', d.detail || 'Video calls are disabled by Super Admin.', 'err', 4500);
+        endCall(false);
+        return false;
+      }
+      return r.ok;
     }
 
     let rtcRemoteStream = null;
@@ -2854,11 +3359,556 @@
       if (!dismissedIos) setTimeout(() => showInstallBanner(true), 1500);
     }
 
+    /* ---- Super Admin Console Controller ---- */
+    let saToken = '';
+    let saAuthed = false;
+    let saActiveTab = 'overview';
+    let saLastOverview = null;
+    let saLastAudit = [];
+    try { saToken = sessionStorage.getItem('lanshare_sa_token') || ''; } catch (e) {}
+
+    async function saFetch(url, opts = {}) {
+      const headers = { ...(opts.headers || {}) };
+      if (saToken) headers['Authorization'] = `Bearer ${saToken}`;
+      if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+      const r = await fetch(url, { ...opts, headers, credentials: 'same-origin' });
+      const data = await r.json().catch(() => ({}));
+      if (r.status === 401 && saAuthed) {
+        saAuthed = false;
+        saToken = '';
+        try { sessionStorage.removeItem('lanshare_sa_token'); } catch (e) {}
+        saRenderAuthState();
+        notify('Session Expired', 'Please sign in as Super Admin again.', 'warn', 4000);
+      }
+      return { ok: r.ok, status: r.status, data };
+    }
+
+    function saRenderAuthState() {
+      const loginBox = document.getElementById('sa-login-box');
+      const conBox = document.getElementById('sa-console-box');
+      const dot = document.getElementById('sa-rail-dot');
+      if (loginBox) loginBox.style.display = saAuthed ? 'none' : 'flex';
+      if (conBox) conBox.style.display = saAuthed ? 'flex' : 'none';
+      if (dot) dot.classList.toggle('show', saAuthed);
+    }
+
+    async function saCheckSession() {
+      const res = await saFetch('/api/admin/me');
+      saAuthed = Boolean(res.ok && res.data?.authenticated);
+      saRenderAuthState();
+      if (saAuthed) {
+        await saRefreshAll();
+      }
+    }
+
+    async function saLogin() {
+      const user = (document.getElementById('sa-user')?.value || '').trim();
+      const pass = document.getElementById('sa-pass')?.value || '';
+      const errEl = document.getElementById('sa-login-err');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+      const res = await saFetch('/api/admin/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: user, password: pass }),
+      });
+      if (!res.ok) {
+        if (errEl) {
+          errEl.textContent = res.data?.detail || 'Login failed.';
+          errEl.style.display = 'block';
+        }
+        return;
+      }
+      saToken = res.data.token || '';
+      saAuthed = true;
+      try { sessionStorage.setItem('lanshare_sa_token', saToken); } catch (e) {}
+      if (document.getElementById('sa-pass')) document.getElementById('sa-pass').value = '';
+      saRenderAuthState();
+      notify('Super Admin', `Signed in as ${res.data.username}.`, 'ok', 3000);
+      await saRefreshAll();
+    }
+
+    async function saLogout() {
+      await saFetch('/api/admin/logout', { method: 'POST' });
+      saAuthed = false;
+      saToken = '';
+      try { sessionStorage.removeItem('lanshare_sa_token'); } catch (e) {}
+      saRenderAuthState();
+      notify('Signed Out', 'Super Admin session ended.', 'info', 2500);
+    }
+
+    function saSwitchTab(tab) {
+      saActiveTab = tab;
+      document.querySelectorAll('.sa-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.satab === tab));
+      document.querySelectorAll('.sa-panel').forEach(p => p.classList.toggle('active', p.id === 'sa-tab-' + tab));
+      if (!saAuthed) return;
+      if (tab === 'overview') saLoadOverview();
+      else if (tab === 'rooms') saLoadRooms();
+      else if (tab === 'users') { saLoadUsers(); saLoadBans(); }
+      else if (tab === 'files') saLoadFiles();
+      else if (tab === 'policies') saLoadPolicies();
+      else if (tab === 'audit') saLoadAudit();
+    }
+
+    async function saRefreshAll() {
+      if (!saAuthed) return;
+      await saLoadOverview();
+      if (saActiveTab === 'rooms') await saLoadRooms();
+      else if (saActiveTab === 'users') { await saLoadUsers(); await saLoadBans(); }
+      else if (saActiveTab === 'files') await saLoadFiles();
+      else if (saActiveTab === 'policies') await saLoadPolicies();
+      else if (saActiveTab === 'audit') await saLoadAudit();
+    }
+
+    function _fmtBytesMB(b) {
+      return `${(Number(b || 0) / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    async function saLoadOverview() {
+      const res = await saFetch('/api/admin/overview');
+      if (!res.ok) return;
+      const d = res.data;
+      saLastOverview = d;
+      const m = d.metrics || {};
+      const pol = d.policies || {};
+      const upMin = Math.floor((d.uptime_seconds || 0) / 60);
+      if (document.getElementById('sa-hdr-title')) document.getElementById('sa-hdr-title').textContent = `Control Center (${d.admin_user || 'superadmin'})`;
+      if (document.getElementById('sa-hdr-sub')) document.getElementById('sa-hdr-sub').textContent = `Mode: ${d.mode === 'cloud' ? 'Vercel Cloud' : 'Local LAN'} · Uptime: ${upMin}m · Total relayed: ${_fmtBytesMB(m.total_bytes_relayed)}`;
+      if (document.getElementById('sa-kpi-rooms')) document.getElementById('sa-kpi-rooms').textContent = String(m.room_count || 0);
+      if (document.getElementById('sa-kpi-online')) document.getElementById('sa-kpi-online').textContent = `${m.online_peers || 0} / ${m.total_peers || 0}`;
+      if (document.getElementById('sa-kpi-files')) document.getElementById('sa-kpi-files').textContent = String(m.active_files || 0);
+      if (document.getElementById('sa-kpi-mem')) document.getElementById('sa-kpi-mem').textContent = `${_fmtBytesMB(m.stored_bytes)} (${m.mem_percent || 0}%)`;
+      if (document.getElementById('sa-kpi-msgs')) document.getElementById('sa-kpi-msgs').textContent = String(m.active_messages || 0);
+      if (document.getElementById('sa-kpi-bans')) document.getElementById('sa-kpi-bans').textContent = String(m.ban_count || 0);
+
+      if (document.getElementById('sa-ann-text')) document.getElementById('sa-ann-text').value = pol.announcement || '';
+      if (document.getElementById('sa-ann-level')) document.getElementById('sa-ann-level').value = pol.announcement_level || 'info';
+      const mb = document.getElementById('sa-quick-maint-btn');
+      if (mb) {
+        mb.textContent = pol.maintenance_mode ? 'Disable Maintenance' : 'Enable Maintenance';
+        mb.className = `btn sm ${pol.maintenance_mode ? '' : 'danger'}`;
+      }
+      applyGlobalPolicies(pol);
+
+      const grid = document.getElementById('sa-cap-grid');
+      if (grid && Array.isArray(d.capabilities)) {
+        grid.innerHTML = d.capabilities.map(c => `
+          <div class="sa-cap-card">
+            <div class="row" style="justify-content:space-between;">
+              <strong>${esc(c.domain)}</strong>
+              <span class="pill ok">${esc(c.scope)}</span>
+            </div>
+            <div class="metric-sub" style="font-weight:700;">Capabilities</div>
+            <ul>${(c.capabilities || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+            <div class="metric-sub" style="font-weight:700;margin-top:4px;">Responsibilities</div>
+            <ul>${(c.responsibilities || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+          </div>`).join('');
+      }
+    }
+
+    async function saSaveAnnouncement() {
+      const announcement = (document.getElementById('sa-ann-text')?.value || '').trim();
+      const announcement_level = document.getElementById('sa-ann-level')?.value || 'info';
+      const res = await saFetch('/api/admin/settings', {
+        method: 'POST',
+        body: JSON.stringify({ announcement, announcement_level }),
+      });
+      if (res.ok) {
+        applyGlobalPolicies(res.data.policies);
+        notify('Banner Updated', announcement ? 'Global announcement published.' : 'Global announcement cleared.', 'ok', 3000);
+      }
+    }
+
+    async function saClearAnnouncement() {
+      if (document.getElementById('sa-ann-text')) document.getElementById('sa-ann-text').value = '';
+      await saSaveAnnouncement();
+    }
+
+    async function saQuickToggleMaint() {
+      const cur = Boolean(saLastOverview?.policies?.maintenance_mode);
+      const res = await saFetch('/api/admin/settings', {
+        method: 'POST',
+        body: JSON.stringify({ maintenance_mode: !cur }),
+      });
+      if (res.ok) {
+        notify('Maintenance Mode', !cur ? 'Maintenance Mode ENABLED.' : 'Maintenance Mode DISABLED.', !cur ? 'warn' : 'ok', 3500);
+        await saLoadOverview();
+      }
+    }
+
+    async function saSendBroadcast() {
+      const room = (document.getElementById('sa-bc-room')?.value || '').trim().toUpperCase();
+      const text = (document.getElementById('sa-bc-text')?.value || '').trim();
+      if (!text) return notify('Message Required', 'Enter a broadcast message.', 'warn');
+      const res = await saFetch('/api/admin/broadcast', {
+        method: 'POST',
+        body: JSON.stringify({ room, text }),
+      });
+      if (!res.ok) return notify('Broadcast Failed', res.data?.detail || 'Error', 'err');
+      if (document.getElementById('sa-bc-text')) document.getElementById('sa-bc-text').value = '';
+      const cnt = (res.data.delivered_rooms || []).length;
+      notify('Broadcast Sent', `Delivered to ${cnt} active room(s).`, 'ok', 3500);
+    }
+
+    async function saLoadRooms() {
+      const res = await saFetch('/api/admin/rooms');
+      if (!res.ok) return;
+      const body = document.getElementById('sa-rooms-body');
+      if (!body) return;
+      const rooms = res.data.rooms || [];
+      body.innerHTML = rooms.length ? rooms.map(r => `
+        <tr>
+          <td><strong>${esc(r.code)}</strong><div class="metric-sub">${esc(r.description || r.created_ts || '')}</div></td>
+          <td>
+            ${r.locked ? '<span class="pill err">Locked</span>' : '<span class="pill ok">Open</span>'}
+            ${r.frozen ? '<span class="pill warn">Frozen</span>' : ''}
+          </td>
+          <td>${r.online_peers} / ${r.peer_count}</td>
+          <td>${r.message_count}</td>
+          <td>${r.file_count} (${_fmtBytesMB(r.memory_bytes)})</td>
+          <td class="row">
+            <button class="btn secondary sm" onclick="saInspectRoom('${esc(r.code)}')">Inspect</button>
+            <button class="btn secondary sm" onclick="saToggleRoomFlag('${esc(r.code)}', 'locked', ${!r.locked})">${r.locked ? 'Unlock' : 'Lock'}</button>
+            <button class="btn secondary sm" onclick="saToggleRoomFlag('${esc(r.code)}', 'frozen', ${!r.frozen})">${r.frozen ? 'Unfreeze' : 'Freeze'}</button>
+            <button class="btn secondary sm" onclick="saClearRoomChat('${esc(r.code)}')">Clear</button>
+            <button class="btn danger sm" onclick="saDeleteRoom('${esc(r.code)}')">Destroy</button>
+          </td>
+        </tr>`).join('') : '<tr><td colspan="6" class="metric-sub">No active rooms yet.</td></tr>';
+    }
+
+    async function saCreateRoom() {
+      const code = (document.getElementById('sa-new-room-code')?.value || '').trim().toUpperCase();
+      const description = (document.getElementById('sa-new-room-desc')?.value || '').trim();
+      const locked = Boolean(document.getElementById('sa-new-room-locked')?.checked);
+      const frozen = Boolean(document.getElementById('sa-new-room-frozen')?.checked);
+      const res = await saFetch('/api/admin/rooms/create', {
+        method: 'POST',
+        body: JSON.stringify({ code, description, locked, frozen }),
+      });
+      if (!res.ok) return notify('Error', res.data?.detail || 'Could not create room.', 'err');
+      if (document.getElementById('sa-new-room-code')) document.getElementById('sa-new-room-code').value = '';
+      if (document.getElementById('sa-new-room-desc')) document.getElementById('sa-new-room-desc').value = '';
+      notify('Room Created', `Managed room ${res.data.room.code} is ready.`, 'ok', 3000);
+      await saLoadRooms();
+    }
+
+    async function saToggleRoomFlag(code, flag, val) {
+      const res = await saFetch(`/api/admin/rooms/${encodeURIComponent(code)}/flags`, {
+        method: 'POST',
+        body: JSON.stringify({ [flag]: val }),
+      });
+      if (res.ok) {
+        notify('Room Updated', `${code}: ${flag} = ${val}`, 'ok', 2500);
+        await saLoadRooms();
+      }
+    }
+
+    async function saClearRoomChat(code) {
+      const res = await saFetch(`/api/admin/rooms/${encodeURIComponent(code)}/clear`, { method: 'POST' });
+      if (res.ok) {
+        notify('Chat Cleared', `Cleared messages in ${code}.`, 'ok', 2500);
+        await saLoadRooms();
+      }
+    }
+
+    async function saDeleteRoom(code) {
+      if (!confirm(`Destroy room ${code}, disconnect all peers, and purge its files?`)) return;
+      const res = await saFetch(`/api/admin/rooms/${encodeURIComponent(code)}`, { method: 'DELETE' });
+      if (res.ok) {
+        notify('Room Destroyed', `Closed ${code} (${res.data.removed_peers} peers, ${res.data.removed_files} files).`, 'warn', 3500);
+        await saLoadRooms();
+        await saLoadOverview();
+      }
+    }
+
+    async function saInspectRoom(code) {
+      const res = await saFetch(`/api/admin/rooms/${encodeURIComponent(code)}`);
+      if (!res.ok) return notify('Error', res.data?.detail || 'Room not found.', 'err');
+      const r = res.data.room;
+      document.getElementById('sa-rm-title').textContent = `Room ${r.code}`;
+      document.getElementById('sa-rm-sub').textContent = `${r.online_peers} online · ${r.message_count} messages · ${r.file_count} files (${_fmtBytesMB(r.memory_bytes)})`;
+      const body = document.getElementById('sa-rm-body');
+      const msgHtml = (r.messages || []).length
+        ? r.messages.map(m => `
+            <div class="sa-toggle-row">
+              <div style="min-width:0;flex:1;">
+                <strong>${esc(m.sender_name || m.sender_id)}</strong> <span class="metric-sub">${esc(m.ts || '')} (${esc(m.kind || 'text')})</span>
+                <div style="font-size:0.84rem;word-break:break-word;">${esc(m.text || m.file_name || '')}</div>
+              </div>
+              <button class="btn danger sm" onclick="saDeleteRoomMsg('${esc(r.code)}','${esc(m.id)}')">Delete</button>
+            </div>`).join('')
+        : '<div class="metric-sub">No messages in this room.</div>';
+      const fileHtml = (r.files || []).length
+        ? r.files.map(f => `
+            <div class="sa-toggle-row">
+              <div><strong>${esc(f.filename)}</strong> <span class="metric-sub">${_fmtBytesMB(f.size_bytes)} · by ${esc(f.sender_name)}</span></div>
+              <div class="row">
+                <a class="btn secondary sm" href="${esc(f.download_url)}" download="${esc(f.filename)}">Download</a>
+                <button class="btn danger sm" onclick="saDeleteFile('${esc(f.id)}', '${esc(r.code)}')">Delete</button>
+              </div>
+            </div>`).join('')
+        : '<div class="metric-sub">No files stored in this room.</div>';
+      body.innerHTML = `<div class="card-title">Messages</div>${msgHtml}<div class="card-title" style="margin-top:8px;">Files</div>${fileHtml}`;
+      document.getElementById('sa-room-modal')?.classList.add('open');
+    }
+
+    function closeSaRoomModal() {
+      document.getElementById('sa-room-modal')?.classList.remove('open');
+    }
+
+    async function saDeleteRoomMsg(code, msgId) {
+      const res = await saFetch(`/api/admin/rooms/${encodeURIComponent(code)}/messages/${encodeURIComponent(msgId)}`, { method: 'DELETE' });
+      if (res.ok) {
+        notify('Message Deleted', 'Removed violating message.', 'ok', 2500);
+        await saInspectRoom(code);
+      }
+    }
+
+    async function saLoadUsers() {
+      const res = await saFetch('/api/admin/users');
+      if (!res.ok) return;
+      const body = document.getElementById('sa-users-body');
+      if (!body) return;
+      const users = res.data.users || [];
+      body.innerHTML = users.length ? users.map(u => `
+        <tr>
+          <td><strong>${esc(u.hostname)}</strong><div class="metric-sub">${esc(u.device_type)} · ${u.online ? 'Online' : 'Offline (' + esc(u.last_seen) + ')'}</div></td>
+          <td><code>${esc(u.room)}</code></td>
+          <td><code>${esc(u.client_id)}</code><div class="metric-sub">${esc(u.client_ip || '--')}</div></td>
+          <td>
+            <span class="pill ${u.role === 'moderator' ? 'ok' : ''}">${esc(u.role)}</span>
+            ${u.muted ? '<span class="pill warn">Muted</span>' : ''}
+          </td>
+          <td class="row">
+            <button class="btn secondary sm" onclick="saToggleModRole('${esc(u.room)}','${esc(u.client_id)}','${u.role === 'moderator' ? 'user' : 'moderator'}')">${u.role === 'moderator' ? 'Demote' : 'Make Mod'}</button>
+            <button class="btn secondary sm" onclick="saToggleMute('${esc(u.client_id)}', ${!u.muted})">${u.muted ? 'Unmute' : 'Mute'}</button>
+            <button class="btn secondary sm" onclick="saKickUser('${esc(u.room)}','${esc(u.client_id)}')">Kick</button>
+            <button class="btn danger sm" onclick="saQuickBan('cid','${esc(u.client_id)}')">Ban ID</button>
+            ${u.client_ip ? `<button class="btn danger sm" onclick="saQuickBan('ip','${esc(u.client_ip)}')">Ban IP</button>` : ''}
+          </td>
+        </tr>`).join('') : '<tr><td colspan="5" class="metric-sub">No users connected yet.</td></tr>';
+    }
+
+    async function saKickUser(room, cid) {
+      const res = await saFetch('/api/admin/users/kick', {
+        method: 'POST',
+        body: JSON.stringify({ room, client_id: cid, reason: 'Kicked by Super Admin' }),
+      });
+      if (res.ok) { notify('User Kicked', `Removed ${cid} from ${room}.`, 'warn', 3000); await saLoadUsers(); }
+    }
+
+    async function saToggleMute(cid, muted) {
+      const res = await saFetch('/api/admin/users/mute', {
+        method: 'POST',
+        body: JSON.stringify({ client_id: cid, muted, reason: muted ? 'Muted by Super Admin' : '' }),
+      });
+      if (res.ok) { notify(muted ? 'Muted' : 'Unmuted', `Updated mute state for ${cid}.`, 'ok', 2500); await saLoadUsers(); }
+    }
+
+    async function saToggleModRole(room, cid, role) {
+      const res = await saFetch('/api/admin/users/role', {
+        method: 'POST',
+        body: JSON.stringify({ room, client_id: cid, role }),
+      });
+      if (res.ok) { notify('Role Updated', `${cid} is now ${role}.`, 'ok', 2500); await saLoadUsers(); }
+    }
+
+    async function saQuickBan(type, value) {
+      const reason = prompt(`Ban reason for ${type}:${value}:`, 'Violation of platform rules');
+      if (reason === null) return;
+      const res = await saFetch('/api/admin/bans', {
+        method: 'POST',
+        body: JSON.stringify({ type, value, reason, duration_minutes: 0 }),
+      });
+      if (res.ok) {
+        notify('User Banned', `Banned ${type}:${value} (${res.data.kicked_sessions} active session(s) evicted).`, 'err', 4000);
+        await saLoadUsers();
+        await saLoadBans();
+      }
+    }
+
+    async function saAddBanForm() {
+      const type = document.getElementById('sa-ban-type')?.value || 'ip';
+      const value = (document.getElementById('sa-ban-val')?.value || '').trim();
+      const reason = (document.getElementById('sa-ban-reason')?.value || '').trim() || 'Banned by Super Admin';
+      const duration_minutes = Number(document.getElementById('sa-ban-dur')?.value || 0);
+      if (!value) return notify('Target Required', 'Enter an IP or Client ID to ban.', 'warn');
+      const res = await saFetch('/api/admin/bans', {
+        method: 'POST',
+        body: JSON.stringify({ type, value, reason, duration_minutes }),
+      });
+      if (!res.ok) return notify('Ban Failed', res.data?.detail || 'Error', 'err');
+      if (document.getElementById('sa-ban-val')) document.getElementById('sa-ban-val').value = '';
+      notify('Ban Added', `Banned ${type}:${value}.`, 'err', 3500);
+      await saLoadBans();
+      await saLoadUsers();
+    }
+
+    async function saLoadBans() {
+      const res = await saFetch('/api/admin/bans');
+      if (!res.ok) return;
+      const body = document.getElementById('sa-bans-body');
+      if (!body) return;
+      const bans = res.data.bans || [];
+      body.innerHTML = bans.length ? bans.map(b => `
+        <tr>
+          <td><code>${esc(b.key)}</code></td>
+          <td>${esc(b.type.toUpperCase())}</td>
+          <td>${esc(b.reason)}</td>
+          <td>${esc(b.created_at)}</td>
+          <td>${b.duration_minutes ? `${b.duration_minutes} min` : 'Permanent'}</td>
+          <td><button class="btn secondary sm" onclick="saUnban('${esc(b.key)}')">Unban</button></td>
+        </tr>`).join('') : '<tr><td colspan="6" class="metric-sub">No active bans.</td></tr>';
+    }
+
+    async function saUnban(key) {
+      const res = await saFetch(`/api/admin/bans/${encodeURIComponent(key)}`, { method: 'DELETE' });
+      if (res.ok) { notify('Ban Lifted', `Removed ${key}.`, 'ok', 2500); await saLoadBans(); }
+    }
+
+    async function saLoadFiles() {
+      const [ov, fl] = await Promise.all([saFetch('/api/admin/overview'), saFetch('/api/admin/files')]);
+      if (ov.ok) {
+        const m = ov.data.metrics || {};
+        if (document.getElementById('sa-storage-sub')) document.getElementById('sa-storage-sub').textContent = `${_fmtBytesMB(m.stored_bytes)} / ${_fmtBytesMB(m.max_mem_bytes)} used (${m.mem_percent || 0}%)`;
+        if (document.getElementById('sa-mem-bar')) document.getElementById('sa-mem-bar').style.width = `${Math.min(100, Number(m.mem_percent || 0))}%`;
+      }
+      if (!fl.ok) return;
+      const body = document.getElementById('sa-files-body');
+      if (!body) return;
+      const files = fl.data.files || [];
+      body.innerHTML = files.length ? files.map(f => `
+        <tr>
+          <td><strong>${esc(f.filename)}</strong><div class="metric-sub">${esc(f.mime)}</div></td>
+          <td><code>${esc(f.room)}</code></td>
+          <td>${esc(f.sender_name)}<div class="metric-sub">${esc(f.client_ip || '')}</div></td>
+          <td>${_fmtBytesMB(f.size_bytes)}</td>
+          <td>${esc(f.created_ts || '')}</td>
+          <td class="row">
+            <a class="btn secondary sm" href="${esc(f.download_url)}" download="${esc(f.filename)}">Download</a>
+            <button class="btn danger sm" onclick="saDeleteFile('${esc(f.id)}')">Delete</button>
+          </td>
+        </tr>`).join('') : '<tr><td colspan="6" class="metric-sub">No files currently stored in memory.</td></tr>';
+    }
+
+    async function saDeleteFile(fid, inspectRoomCode = '') {
+      const res = await saFetch(`/api/admin/files/${encodeURIComponent(fid)}`, { method: 'DELETE' });
+      if (res.ok) {
+        notify('File Deleted', `Removed ${res.data.filename} (freed ${_fmtBytesMB(res.data.freed_bytes)}).`, 'ok', 3000);
+        if (inspectRoomCode) await saInspectRoom(inspectRoomCode);
+        await saLoadFiles();
+        await saLoadOverview();
+      }
+    }
+
+    async function saPurgeStorage(expiredOnly) {
+      if (!expiredOnly && !confirm('Purge ALL uploaded files from memory across all rooms?')) return;
+      const res = await saFetch('/api/admin/storage/purge', {
+        method: 'POST',
+        body: JSON.stringify({ expired_only: Boolean(expiredOnly) }),
+      });
+      if (res.ok) {
+        notify('Storage Purged', `Removed ${res.data.removed_files} file(s), freed ${_fmtBytesMB(res.data.freed_bytes)}.`, 'ok', 3500);
+        await saLoadFiles();
+        await saLoadOverview();
+      }
+    }
+
+    async function saLoadPolicies() {
+      const res = await saFetch('/api/admin/settings');
+      if (!res.ok) return;
+      const p = res.data.policies || {};
+      const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+      setChk('sa-pol-maint', p.maintenance_mode);
+      setChk('sa-pol-files', p.allow_file_uploads);
+      setChk('sa-pol-voice', p.allow_voice_notes);
+      setChk('sa-pol-calls', p.allow_video_calls);
+      setChk('sa-pol-rooms', p.allow_new_rooms);
+      setVal('sa-pol-maint-msg', p.maintenance_message);
+      setVal('sa-pol-max-file', p.max_file_mb);
+      setVal('sa-pol-max-mem', p.max_total_mem_mb);
+      setVal('sa-pol-max-peers', p.max_peers_per_room);
+      setVal('sa-pol-ttl', p.room_ttl_minutes);
+      setVal('sa-pol-rate', p.msg_rate_limit_per_min);
+    }
+
+    async function saSavePolicies() {
+      const payload = {
+        maintenance_mode: Boolean(document.getElementById('sa-pol-maint')?.checked),
+        allow_file_uploads: Boolean(document.getElementById('sa-pol-files')?.checked),
+        allow_voice_notes: Boolean(document.getElementById('sa-pol-voice')?.checked),
+        allow_video_calls: Boolean(document.getElementById('sa-pol-calls')?.checked),
+        allow_new_rooms: Boolean(document.getElementById('sa-pol-rooms')?.checked),
+        maintenance_message: (document.getElementById('sa-pol-maint-msg')?.value || '').trim(),
+        max_file_mb: Number(document.getElementById('sa-pol-max-file')?.value || 100),
+        max_total_mem_mb: Number(document.getElementById('sa-pol-max-mem')?.value || 256),
+        max_peers_per_room: Number(document.getElementById('sa-pol-max-peers')?.value || 50),
+        room_ttl_minutes: Number(document.getElementById('sa-pol-ttl')?.value || 60),
+        msg_rate_limit_per_min: Number(document.getElementById('sa-pol-rate')?.value || 60),
+      };
+      const res = await saFetch('/api/admin/settings', { method: 'POST', body: JSON.stringify(payload) });
+      if (!res.ok) return notify('Error', res.data?.detail || 'Could not save policies.', 'err');
+      applyGlobalPolicies(res.data.policies);
+      notify('Policies Saved', 'Global Super Admin policies updated immediately.', 'ok', 3500);
+      await saLoadOverview();
+    }
+
+    async function saChangePassword() {
+      const current_password = document.getElementById('sa-pw-cur')?.value || '';
+      const new_password = document.getElementById('sa-pw-new')?.value || '';
+      const res = await saFetch('/api/admin/password', {
+        method: 'POST',
+        body: JSON.stringify({ current_password, new_password }),
+      });
+      if (!res.ok) return notify('Password Error', res.data?.detail || 'Failed.', 'err', 4000);
+      if (document.getElementById('sa-pw-cur')) document.getElementById('sa-pw-cur').value = '';
+      if (document.getElementById('sa-pw-new')) document.getElementById('sa-pw-new').value = '';
+      notify('Password Rotated', 'Super Admin password updated securely.', 'ok', 3500);
+    }
+
+    async function saLoadAudit() {
+      const q = (document.getElementById('sa-audit-q')?.value || '').trim();
+      const res = await saFetch(`/api/admin/audit?limit=200&q=${encodeURIComponent(q)}`);
+      if (!res.ok) return;
+      saLastAudit = res.data.entries || [];
+      const body = document.getElementById('sa-audit-body');
+      if (!body) return;
+      body.innerHTML = saLastAudit.length ? saLastAudit.map(e => `
+        <tr>
+          <td>${esc(e.ts)}</td>
+          <td>${esc(e.actor)}</td>
+          <td><code>${esc(e.actor_ip || '--')}</code></td>
+          <td><span class="pill">${esc(e.action)}</span></td>
+          <td><code>${esc(e.target)}</code></td>
+          <td>${esc(e.details)}</td>
+        </tr>`).join('') : '<tr><td colspan="6" class="metric-sub">No audit events yet.</td></tr>';
+    }
+
+    function saExportAudit() {
+      const blob = new Blob([JSON.stringify(saLastAudit, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `lanshare-audit-${Date.now()}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    async function saClearAudit() {
+      if (!confirm('Clear the Super Admin audit log?')) return;
+      const res = await saFetch('/api/admin/audit/clear', { method: 'POST' });
+      if (res.ok) { notify('Cleared', 'Audit log reset.', 'info', 2500); await saLoadAudit(); }
+    }
+
     (function init() {
       applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
       refresh();
       discoverPeers(false);
       setPollInterval(1000);
+      saCheckSession();
+      const qs = new URLSearchParams(location.search);
+      if (qs.get('admin') === '1' || location.hash === '#admin') {
+        showMainView('admin');
+      }
     })();
   </script>
 </body>

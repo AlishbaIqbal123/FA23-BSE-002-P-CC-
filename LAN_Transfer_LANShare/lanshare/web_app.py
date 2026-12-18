@@ -18,6 +18,7 @@ import threading
 import time
 import uuid
 import zlib
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,8 @@ if str(ROOT) not in sys.path:
 from flask import Flask, Response, jsonify, make_response, request, send_from_directory
 from werkzeug.utils import secure_filename
 
-from lanshare.cloud_room import CLOUD_HUB
+from lanshare.cloud_room import CLOUD_HUB, InMemoryCloudHub, PolicyError
+from lanshare.super_admin import SUPER_ADMIN, SuperAdminManager
 from lanshare.engine import (
     LanShareReceiver, append_message, delete_message, edit_message,
     read_history, send_chat_control, send_chat_message, send_path_multi,
@@ -232,7 +234,11 @@ def create_lanshare_ui_app(
     role: str = "both",
     enable_bg_discovery: bool | None = None,
     cloud_mode: bool | None = None,
+    cloud_hub: InMemoryCloudHub | None = None,
+    admin_mgr: SuperAdminManager | None = None,
 ) -> Flask:
+    hub = cloud_hub if cloud_hub is not None else CLOUD_HUB
+    admin = admin_mgr if admin_mgr is not None else SUPER_ADMIN
     in_cloud = is_cloud_env() if cloud_mode is None else bool(cloud_mode)
     role = role if role in ("both", "server", "client") else "both"
     if in_cloud:
@@ -581,6 +587,354 @@ def create_lanshare_ui_app(
         return jsonify({})
 
     # ------------------------------------------------------------------
+    # Request Helpers, Super Admin Auth & Security Guards
+    # ------------------------------------------------------------------
+
+    def _client_ip() -> str:
+        return (
+            request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            or request.headers.get("X-Real-IP", "").strip()
+            or request.remote_addr
+            or ""
+        )
+
+    def _is_loopback() -> bool:
+        ip = (request.remote_addr or "").strip()
+        return ip in ("127.0.0.1", "::1", "localhost", "")
+
+    def _require_local_host():
+        if not in_cloud and not _is_loopback():
+            return _err(403, "This host action is restricted to localhost.")
+        return None
+
+    def _extract_admin_token() -> str:
+        auth = request.headers.get("Authorization", "").strip()
+        if auth.lower().startswith("bearer "):
+            return auth[7:].strip()
+        return (request.cookies.get("lanshare_sa_token") or "").strip()
+
+    def _current_admin() -> dict[str, Any] | None:
+        return admin.verify_token(_extract_admin_token())
+
+    def _require_super_admin(fn):
+        @wraps(fn)
+        def _wrapped(*args, **kwargs):
+            claims = _current_admin()
+            if not claims:
+                return _err(401, "Super Admin authentication required.")
+            return fn(*args, **kwargs)
+        return _wrapped
+
+    # ------------------------------------------------------------------
+    # Super Admin Console & Governance Endpoints (/api/admin/*)
+    # ------------------------------------------------------------------
+
+    @app.post("/api/admin/login")
+    def admin_login():
+        body = _jbody()
+        ok, res = admin.login(
+            str(body.get("username") or ""),
+            str(body.get("password") or ""),
+            client_ip=_client_ip(),
+        )
+        if not ok:
+            return _err(int(res.get("status", 401)), str(res.get("error", "Unauthorized")))
+        resp = make_response(jsonify(res))
+        resp.set_cookie(
+            "lanshare_sa_token",
+            res["token"],
+            max_age=int(res["expires_in"]),
+            httponly=True,
+            samesite="Lax",
+            secure=bool(request.is_secure or os.environ.get("VERCEL")),
+        )
+        return resp
+
+    @app.post("/api/admin/logout")
+    def admin_logout():
+        tok = _extract_admin_token()
+        if tok:
+            admin.logout(tok, actor_ip=_client_ip())
+        resp = make_response(jsonify({"ok": True}))
+        resp.delete_cookie("lanshare_sa_token")
+        return resp
+
+    @app.get("/api/admin/me")
+    def admin_me():
+        claims = _current_admin()
+        if not claims:
+            return jsonify({"authenticated": False, "role": None})
+        return jsonify({
+            "authenticated": True,
+            "username": claims.get("sub", admin.username),
+            "role": "super_admin",
+            "exp": claims.get("exp"),
+            "capabilities": admin.capabilities(),
+        })
+
+    @app.post("/api/admin/password")
+    @_require_super_admin
+    def admin_change_password():
+        body = _jbody()
+        ok, msg = admin.change_password(
+            str(body.get("current_password") or ""),
+            str(body.get("new_password") or ""),
+            actor_ip=_client_ip(),
+        )
+        if not ok:
+            return _err(400, msg)
+        return jsonify({"ok": True, "message": msg})
+
+    @app.get("/api/admin/overview")
+    @_require_super_admin
+    def admin_overview():
+        metrics = hub.get_metrics(admin_mgr=admin)
+        bans = admin.list_bans()
+        return jsonify({
+            "ok": True,
+            "mode": "cloud" if in_cloud else "local",
+            "uptime_seconds": admin.uptime_seconds,
+            "admin_user": admin.username,
+            "metrics": {**metrics, "ban_count": len(bans)},
+            "policies": admin.get_policies(),
+            "capabilities": admin.capabilities(),
+        })
+
+    @app.get("/api/admin/settings")
+    @_require_super_admin
+    def admin_get_settings():
+        return jsonify({"ok": True, "policies": admin.get_policies()})
+
+    @app.post("/api/admin/settings")
+    @_require_super_admin
+    def admin_update_settings():
+        updated = admin.update_policies(_jbody(), actor_ip=_client_ip())
+        return jsonify({"ok": True, "policies": updated})
+
+    @app.get("/api/admin/rooms")
+    @_require_super_admin
+    def admin_list_rooms():
+        return jsonify({"ok": True, "rooms": hub.list_all_rooms(admin_mgr=admin)})
+
+    @app.post("/api/admin/rooms/create")
+    @_require_super_admin
+    def admin_create_room():
+        body = _jbody()
+        room = hub.create_managed_room(
+            room_code=str(body.get("code") or ""),
+            locked=bool(body.get("locked", False)),
+            frozen=bool(body.get("frozen", False)),
+            description=str(body.get("description") or ""),
+        )
+        admin.log_audit(
+            "room.create",
+            room["code"],
+            f"locked={room['locked']} frozen={room['frozen']}",
+            actor_ip=_client_ip(),
+        )
+        return jsonify({"ok": True, "room": room})
+
+    @app.get("/api/admin/rooms/<room_code>")
+    @_require_super_admin
+    def admin_room_detail(room_code: str):
+        detail = hub.get_room_detail(room_code, admin_mgr=admin)
+        if not detail:
+            return _err(404, f"Room {room_code.upper()} not found.")
+        return jsonify({"ok": True, "room": detail})
+
+    @app.post("/api/admin/rooms/<room_code>/flags")
+    @_require_super_admin
+    def admin_room_flags(room_code: str):
+        body = _jbody()
+        room = hub.set_room_flags(
+            room_code,
+            locked=body.get("locked") if "locked" in body else None,
+            frozen=body.get("frozen") if "frozen" in body else None,
+            description=body.get("description") if "description" in body else None,
+        )
+        if not room:
+            return _err(404, f"Room {room_code.upper()} not found.")
+        admin.log_audit(
+            "room.flags",
+            room["code"],
+            f"locked={room['locked']} frozen={room['frozen']}",
+            actor_ip=_client_ip(),
+        )
+        return jsonify({"ok": True, "room": room})
+
+    @app.post("/api/admin/rooms/<room_code>/clear")
+    @_require_super_admin
+    def admin_room_clear(room_code: str):
+        code = room_code.strip().upper()
+        hub.clear_messages(code)
+        admin.log_audit("room.clear_chat", code, "Cleared room chat history", actor_ip=_client_ip())
+        return jsonify({"ok": True, "room": code})
+
+    @app.delete("/api/admin/rooms/<room_code>")
+    @_require_super_admin
+    def admin_delete_room(room_code: str):
+        res = hub.delete_room(room_code, admin_mgr=admin)
+        if not res:
+            return _err(404, f"Room {room_code.upper()} not found.")
+        admin.log_audit(
+            "room.delete",
+            res["code"],
+            f"Removed {res['removed_peers']} peer(s) and {res['removed_files']} file(s)",
+            actor_ip=_client_ip(),
+        )
+        return jsonify({"ok": True, **res})
+
+    @app.delete("/api/admin/rooms/<room_code>/messages/<msg_id>")
+    @_require_super_admin
+    def admin_delete_message(room_code: str, msg_id: str):
+        code = room_code.strip().upper()
+        if not hub.delete_message(code, msg_id):
+            return _err(404, "Message not found.")
+        admin.log_audit("message.delete", f"{code}/{msg_id}", "Deleted message", actor_ip=_client_ip())
+        return jsonify({"ok": True})
+
+    @app.post("/api/admin/broadcast")
+    @_require_super_admin
+    def admin_broadcast():
+        body = _jbody()
+        text = str(body.get("text") or "").strip()
+        room_code = str(body.get("room") or "").strip().upper()
+        if not text:
+            return _err(400, "Broadcast text cannot be empty.")
+        rooms = hub.broadcast_admin_message(text, room_code=room_code)
+        admin.log_audit(
+            "room.broadcast",
+            room_code or "ALL_ROOMS",
+            f"Delivered to {len(rooms)} room(s): {text[:80]}",
+            actor_ip=_client_ip(),
+        )
+        return jsonify({"ok": True, "delivered_rooms": rooms})
+
+    @app.get("/api/admin/users")
+    @_require_super_admin
+    def admin_list_users():
+        return jsonify({"ok": True, "users": hub.list_all_users(admin_mgr=admin)})
+
+    @app.post("/api/admin/users/kick")
+    @_require_super_admin
+    def admin_kick_user():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        reason = str(body.get("reason") or "Kicked by Super Admin").strip()
+        if not hub.kick_peer(room, cid, reason=reason, admin_mgr=admin):
+            return _err(404, "User not found in that room.")
+        admin.log_audit("user.kick", f"{room}/{cid}", reason, actor_ip=_client_ip())
+        return jsonify({"ok": True})
+
+    @app.post("/api/admin/users/mute")
+    @_require_super_admin
+    def admin_mute_user():
+        body = _jbody()
+        cid = str(body.get("client_id") or "").strip()
+        muted = bool(body.get("muted", True))
+        reason = str(body.get("reason") or "").strip()
+        if not cid:
+            return _err(400, "client_id is required.")
+        admin.set_muted(cid, muted, reason=reason, actor_ip=_client_ip())
+        return jsonify({"ok": True, "client_id": cid, "muted": muted})
+
+    @app.post("/api/admin/users/role")
+    @_require_super_admin
+    def admin_user_role():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        new_role = str(body.get("role") or "user").strip()
+        if new_role not in ("user", "moderator"):
+            return _err(400, "Role must be 'user' or 'moderator'.")
+        if not hub.set_peer_role(room, cid, new_role):
+            return _err(404, "User not found in that room.")
+        admin.log_audit("user.role", f"{room}/{cid}", f"role={new_role}", actor_ip=_client_ip())
+        return jsonify({"ok": True, "room": room, "client_id": cid, "role": new_role})
+
+    @app.get("/api/admin/bans")
+    @_require_super_admin
+    def admin_list_bans():
+        return jsonify({"ok": True, "bans": admin.list_bans()})
+
+    @app.post("/api/admin/bans")
+    @_require_super_admin
+    def admin_add_ban():
+        body = _jbody()
+        ttype = str(body.get("type") or "cid").strip().lower()
+        tval = str(body.get("value") or "").strip()
+        reason = str(body.get("reason") or "Banned by Super Admin").strip()
+        duration = int(body.get("duration_minutes") or 0)
+        if not tval:
+            return _err(400, "Ban target value is required.")
+        try:
+            entry = admin.add_ban(ttype, tval, reason=reason, duration_minutes=duration, actor_ip=_client_ip())
+        except ValueError as exc:
+            return _err(400, str(exc))
+        kicked = hub.kick_everywhere(
+            client_id=tval if entry["type"] == "cid" else "",
+            client_ip=tval if entry["type"] == "ip" else "",
+            reason=f"Banned: {entry['reason']}",
+            admin_mgr=admin,
+        )
+        return jsonify({"ok": True, "ban": entry, "kicked_sessions": kicked})
+
+    @app.delete("/api/admin/bans/<path:ban_key>")
+    @_require_super_admin
+    def admin_remove_ban(ban_key: str):
+        if not admin.remove_ban(ban_key, actor_ip=_client_ip()):
+            return _err(404, "Ban record not found.")
+        return jsonify({"ok": True})
+
+    @app.get("/api/admin/files")
+    @_require_super_admin
+    def admin_list_files():
+        return jsonify({"ok": True, "files": hub.list_all_files(admin_mgr=admin)})
+
+    @app.delete("/api/admin/files/<file_id>")
+    @_require_super_admin
+    def admin_delete_file(file_id: str):
+        res = hub.delete_file(file_id)
+        if not res:
+            return _err(404, "File not found.")
+        admin.log_audit(
+            "file.delete",
+            f"{res['room']}/{res['filename']}",
+            f"Freed {res['freed_bytes']} bytes",
+            actor_ip=_client_ip(),
+        )
+        return jsonify({"ok": True, **res})
+
+    @app.post("/api/admin/storage/purge")
+    @_require_super_admin
+    def admin_purge_storage():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        expired_only = bool(body.get("expired_only", False))
+        res = hub.purge_files(room_code=room, expired_only=expired_only, admin_mgr=admin)
+        admin.log_audit(
+            "storage.purge",
+            room or ("EXPIRED" if expired_only else "ALL_FILES"),
+            f"Removed {res['removed_files']} file(s), freed {res['freed_bytes']} bytes",
+            actor_ip=_client_ip(),
+        )
+        return jsonify({"ok": True, **res})
+
+    @app.get("/api/admin/audit")
+    @_require_super_admin
+    def admin_get_audit():
+        limit = int(request.args.get("limit") or 100)
+        q = request.args.get("q", "")
+        return jsonify({"ok": True, "entries": admin.get_audit(limit=limit, query=q)})
+
+    @app.post("/api/admin/audit/clear")
+    @_require_super_admin
+    def admin_clear_audit():
+        admin.clear_audit(actor_ip=_client_ip())
+        return jsonify({"ok": True})
+
+    # ------------------------------------------------------------------
     # High-Speed In-Memory Cloud Room Endpoints (Vercel + Mobile Web)
     # ------------------------------------------------------------------
 
@@ -588,22 +942,22 @@ def create_lanshare_ui_app(
     def cloud_join():
         body = _jbody()
         req_room = str(body.get("room") or "").strip().upper()
-        if not req_room:
-            pub_ip = (
-                request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-                or request.headers.get("X-Real-IP", "").strip()
-                or request.remote_addr
-                or ""
+        pub_ip = _client_ip()
+        if not req_room and pub_ip:
+            req_room = "WIFI-" + hashlib.sha256(pub_ip.encode("utf-8")).hexdigest()[:4].upper()
+        try:
+            res = hub.join_room(
+                room_code=req_room,
+                client_id=str(body.get("client_id") or ""),
+                display_name=str(body.get("display_name") or "Device"),
+                device_type=str(body.get("device_type") or "desktop"),
+                client_ip=pub_ip,
+                admin_mgr=admin,
+                is_admin=bool(_current_admin()),
             )
-            if pub_ip:
-                req_room = "WIFI-" + hashlib.sha256(pub_ip.encode("utf-8")).hexdigest()[:4].upper()
-        res = CLOUD_HUB.join_room(
-            room_code=req_room,
-            client_id=str(body.get("client_id") or ""),
-            display_name=str(body.get("display_name") or "Device"),
-            device_type=str(body.get("device_type") or "desktop"),
-        )
-        return jsonify(res)
+            return jsonify(res)
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
 
     @app.post("/api/cloud/profile")
     def cloud_profile():
@@ -615,7 +969,7 @@ def create_lanshare_ui_app(
             return _err(400, "Room code and client id are required.")
         if not name:
             return _err(400, "Display name cannot be empty.")
-        CLOUD_HUB.rename_peer(room, cid, name)
+        hub.rename_peer(room, cid, name)
         return jsonify({"ok": True, "display_name": name})
 
     @app.get("/api/cloud/status")
@@ -626,12 +980,29 @@ def create_lanshare_ui_app(
         dtype = request.args.get("device_type", "").strip()
         if not room:
             return _err(400, "Room code is required.")
+        hb = {"ok": True}
         if cid:
-            CLOUD_HUB.heartbeat(room, cid, dname, dtype)
-        state = CLOUD_HUB.get_room_state(room, cid)
+            hb = hub.heartbeat(room, cid, dname, dtype, client_ip=_client_ip(), admin_mgr=admin)
+            if not hb.get("ok"):
+                return jsonify({
+                    "ok": False,
+                    "cloud_mode": True,
+                    "room": room,
+                    "banned": bool(hb.get("banned")),
+                    "kicked": bool(hb.get("kicked")),
+                    "locked": bool(hb.get("locked")),
+                    "room_closed": bool(hb.get("room_closed")),
+                    "reason": hb.get("reason", "Access denied"),
+                    "policies": admin.public_policies(),
+                    "peers": [],
+                    "messages": [],
+                    "rtc_signals": [],
+                }), 403
+        state = hub.get_room_state(room, cid, admin_mgr=admin)
         state["cloud_mode"] = True
         state["ui_version"] = ui_version
-        state["rtc_signals"] = CLOUD_HUB.pop_rtc_signals(room, cid) if cid else []
+        state["policies"] = admin.public_policies()
+        state["rtc_signals"] = hub.pop_rtc_signals(room, cid) if cid else []
         return jsonify(state)
 
     @app.post("/api/cloud/chat/send")
@@ -652,19 +1023,25 @@ def create_lanshare_ui_app(
         if kind not in ("text", "call"):
             kind = "text"
         extra_meta = {"call_mode": str(body.get("call_mode") or "video")} if kind == "call" else None
-        entry = CLOUD_HUB.add_message(
-            room_code=room,
-            sender_id=cid,
-            sender_name=sname,
-            text=text,
-            voice_b64=voice,
-            voice_mime=str(body.get("voice_mime") or "audio/webm"),
-            voice_sec=float(body.get("voice_sec") or 0.0),
-            reply_to=body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None,
-            kind=kind,
-            file_meta=extra_meta,
-        )
-        return jsonify({"ok": True, "message": entry})
+        try:
+            entry = hub.add_message(
+                room_code=room,
+                sender_id=cid,
+                sender_name=sname,
+                text=text,
+                voice_b64=voice,
+                voice_mime=str(body.get("voice_mime") or "audio/webm"),
+                voice_sec=float(body.get("voice_sec") or 0.0),
+                reply_to=body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None,
+                kind=kind,
+                file_meta=extra_meta,
+                client_ip=_client_ip(),
+                admin_mgr=admin,
+                is_admin=bool(_current_admin()),
+            )
+            return jsonify({"ok": True, "message": entry})
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
 
     @app.post("/api/cloud/chat/edit")
     def cloud_chat_edit():
@@ -674,7 +1051,7 @@ def create_lanshare_ui_app(
         text = str(body.get("text") or "").strip()
         if not text:
             return _err(400, "Edited message cannot be empty.")
-        if not CLOUD_HUB.edit_message(room, mid, text):
+        if not hub.edit_message(room, mid, text):
             return _err(404, "Message not found.")
         return jsonify({"ok": True})
 
@@ -683,7 +1060,7 @@ def create_lanshare_ui_app(
         body = _jbody()
         room = str(body.get("room") or "").strip().upper()
         mid = str(body.get("id") or "").strip()
-        if not CLOUD_HUB.delete_message(room, mid):
+        if not hub.delete_message(room, mid):
             return _err(404, "Message not found.")
         return jsonify({"ok": True})
 
@@ -692,7 +1069,7 @@ def create_lanshare_ui_app(
         body = _jbody()
         room = str(body.get("room") or "").strip().upper()
         if room:
-            CLOUD_HUB.clear_messages(room)
+            hub.clear_messages(room)
         return jsonify({"ok": True})
 
     @app.post("/api/cloud/upload/init")
@@ -702,7 +1079,7 @@ def create_lanshare_ui_app(
         if not room:
             return _err(400, "Room code is required.")
         try:
-            res = CLOUD_HUB.init_file(
+            res = hub.init_file(
                 room_code=room,
                 filename=str(body.get("filename") or "file.bin"),
                 size_bytes=int(body.get("size_bytes") or 0),
@@ -710,8 +1087,13 @@ def create_lanshare_ui_app(
                 sender_id=str(body.get("client_id") or ""),
                 sender_name=str(body.get("sender_name") or "Device"),
                 mime=str(body.get("mime") or "application/octet-stream"),
+                client_ip=_client_ip(),
+                admin_mgr=admin,
+                is_admin=bool(_current_admin()),
             )
             return jsonify(res)
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
         except ValueError as exc:
             return _err(400, str(exc))
 
@@ -719,7 +1101,7 @@ def create_lanshare_ui_app(
     def cloud_upload_chunk(file_id: str, chunk_idx: int):
         data = request.get_data(cache=False)
         try:
-            res = CLOUD_HUB.put_chunk(file_id, chunk_idx, data)
+            res = hub.put_chunk(file_id, chunk_idx, data, admin_mgr=admin)
             return jsonify(res)
         except KeyError as exc:
             return _err(404, str(exc))
@@ -731,7 +1113,7 @@ def create_lanshare_ui_app(
         body = _jbody()
         reply_to = body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None
         try:
-            res = CLOUD_HUB.finalize_file(file_id, reply_to=reply_to)
+            res = hub.finalize_file(file_id, reply_to=reply_to, admin_mgr=admin, is_admin=bool(_current_admin()))
             return jsonify(res)
         except KeyError as exc:
             return _err(404, str(exc))
@@ -748,21 +1130,26 @@ def create_lanshare_ui_app(
             return _err(400, "Room code is required.")
         data = up.read()
         try:
-            res = CLOUD_HUB.add_direct_file(
+            res = hub.add_direct_file(
                 room_code=room,
                 filename=up.filename or "file.bin",
                 data=data,
                 sender_id=str(request.form.get("client_id") or ""),
                 sender_name=str(request.form.get("sender_name") or "Device"),
                 mime=up.mimetype or "application/octet-stream",
+                client_ip=_client_ip(),
+                admin_mgr=admin,
+                is_admin=bool(_current_admin()),
             )
             return jsonify(res)
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
         except ValueError as exc:
             return _err(400, str(exc))
 
     @app.get("/api/cloud/download/<file_id>")
     def cloud_download(file_id: str):
-        f = CLOUD_HUB.get_file(file_id)
+        f = hub.get_file(file_id)
         if not f:
             return _err(404, "File expired or not found.")
 
@@ -792,21 +1179,26 @@ def create_lanshare_ui_app(
         sig_type = str(body.get("type") or "").strip()
         if not from_id or not sig_type:
             return _err(400, "from_id and type are required.")
-        item = CLOUD_HUB.push_rtc_signal(
-            room_code=room,
-            from_id=from_id,
-            from_name=from_name,
-            to_id=to_id,
-            sig_type=sig_type,
-            payload=body.get("payload"),
-        )
-        return jsonify({"ok": True, "id": item["id"]})
+        try:
+            item = hub.push_rtc_signal(
+                room_code=room,
+                from_id=from_id,
+                from_name=from_name,
+                to_id=to_id,
+                sig_type=sig_type,
+                payload=body.get("payload"),
+                admin_mgr=admin,
+                is_admin=bool(_current_admin()),
+            )
+            return jsonify({"ok": True, "id": item["id"]})
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
 
     @app.get("/api/rtc/signal")
     def rtc_signal_get():
         room = request.args.get("room", "LOCAL").strip().upper()
         cid = request.args.get("client_id", "").strip()
-        return jsonify({"signals": CLOUD_HUB.pop_rtc_signals(room, cid)})
+        return jsonify({"signals": hub.pop_rtc_signals(room, cid)})
 
     # ------------------------------------------------------------------
     # Local LAN / Desktop + Mobile Wi-Fi Endpoints
@@ -838,6 +1230,18 @@ def create_lanshare_ui_app(
         net_cache["selected_mode"] = mode
         net_cache["user_picked"] = True
         _refresh_net(force=False)
+        net = net_cache["net"]
+        return jsonify({
+            "selected_mode": mode,
+            "network": net,
+            "network_alert": _compute_alert(mode, net),
+        })
+
+    @app.get("/local/lanshare/network")
+    def get_network():
+        force = request.args.get("refresh", "") in ("1", "true", "yes")
+        _refresh_net(force=force)
+        mode = net_cache["selected_mode"]
         net = net_cache["net"]
         return jsonify({
             "selected_mode": mode,
@@ -936,14 +1340,36 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/pick-file")
     def pick_file():
+        guard = _require_local_host()
+        if guard:
+            return guard
         return jsonify(_path_meta(_pick_dialog(folder=False)))
 
     @app.post("/local/lanshare/pick-folder")
     def pick_folder():
+        guard = _require_local_host()
+        if guard:
+            return guard
         return jsonify(_path_meta(_pick_dialog(folder=True)))
+
+    @app.post("/local/lanshare/pick-save-dir")
+    def pick_save_dir():
+        guard = _require_local_host()
+        if guard:
+            return guard
+        chosen = _pick_dialog(folder=True)
+        if chosen:
+            p = Path(chosen)
+            p.mkdir(parents=True, exist_ok=True)
+            rx.save_dir = p
+            return jsonify({"ok": True, "path": str(p), "save_dir": str(p)})
+        return jsonify({"ok": False, "path": "", "save_dir": str(rx.save_dir)})
 
     @app.post("/local/lanshare/save-dir")
     def set_save_dir():
+        guard = _require_local_host()
+        if guard:
+            return guard
         body = _jbody()
         p = Path(str(body.get("path") or ""))
         p.mkdir(parents=True, exist_ok=True)
@@ -952,6 +1378,9 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/open-save")
     def open_save():
+        guard = _require_local_host()
+        if guard:
+            return guard
         try:
             opened = _open_folder_windows(rx.save_dir)
             return jsonify({"ok": True, "path": opened})
@@ -960,6 +1389,9 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/receiver/toggle")
     def toggle_rx():
+        guard = _require_local_host()
+        if guard:
+            return guard
         if in_cloud:
             return jsonify({"running": False})
         if rx.running:
@@ -1332,6 +1764,9 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/netsetup")
     def netsetup_endpoint():
+        guard = _require_local_host()
+        if guard:
+            return guard
         body = _jbody()
         action = str(body.get("action") or "")
         allowed = ("analyze", "set", "firewall", "revert", "test", "wizard")
@@ -1374,6 +1809,15 @@ def create_lanshare_ui_app(
         fallback_ip = net["lan"]["ip"] or net["wifi"]["ip"] or ""
         display_ip = mode_ip or fallback_ip or "127.0.0.1"
         ip_missing = False if in_cloud else (not net[mode]["available"])
+        raw_hist = [] if in_cloud else read_history(history_file)
+        norm_hist = [
+            {
+                **row,
+                "mb": row.get("mb", round(float(row.get("bytes", 0)) / (1024 * 1024), 2)),
+                "ok": row.get("ok", str(row.get("status", "")).upper() == "OK"),
+            }
+            for row in raw_hist
+        ]
         return jsonify({
             "cloud_mode": in_cloud,
             "ui_version": ui_version,
@@ -1382,6 +1826,8 @@ def create_lanshare_ui_app(
             "display_name": profile_state["display_name"],
             "has_lock_pin": bool(profile_state.get("lock_pin")),
             "is_admin": False if in_cloud else is_admin(),
+            "super_admin": bool(_current_admin()),
+            "policies": admin.public_policies(),
             "firewall_ok": fw_state["ok"],
             "ip": display_ip,
             "mode_ip": mode_ip,
@@ -1395,7 +1841,7 @@ def create_lanshare_ui_app(
             "receiver_running": rx.running,
             "rx_progress": rx.progress,
             "tx_progress": tx_state,
-            "history": [] if in_cloud else read_history(history_file),
+            "history": norm_hist,
             "messages": [] if in_cloud else rx.get_messages(),
             "peers": [] if in_cloud else _merged_peers_list(),
         })
