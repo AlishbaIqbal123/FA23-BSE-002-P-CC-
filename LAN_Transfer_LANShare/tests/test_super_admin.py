@@ -177,3 +177,46 @@ def test_super_admin_auth_policies_moderation_and_audit(tmp_path: Path):
     assert c.post("/api/admin/logout", headers=auth_h).status_code == 200
     assert c.get("/api/admin/overview", headers=auth_h).status_code == 401
     assert c.post("/api/admin/login", json={"username": DEFAULT_ADMIN_USER, "password": "NewStrongPassword!99"}).status_code == 200
+
+
+def test_webrtc_dual_stream_and_track_state_signaling(tmp_path: Path):
+    c, hub, admin = _make_cloud_client(tmp_path)
+    j1 = c.post("/api/cloud/join", json={"room": "CALL1", "display_name": "Host"}).get_json()
+    j2 = c.post("/api/cloud/join", json={"room": "CALL1", "display_name": "Guest"}).get_json()
+    cid1, cid2 = j1["client_id"], j2["client_id"]
+
+    # 1. Start call with BOTH camera and screen enabled simultaneously
+    both_meta = {
+        "mids": {"1": "screen", "2": "cam"},
+        "streams": {"s-scr": "screen", "s-cam": "cam"},
+        "tracks": {"t-scr": "screen", "t-cam": "cam"},
+        "active_roles": {"cam": True, "screen": True},
+    }
+    r_off = c.post("/api/rtc/signal", json={
+        "room": "CALL1", "from_id": cid1, "from_name": "Host", "to_id": cid2,
+        "type": "offer",
+        "payload": {"sdp": {"type": "offer", "sdp": "v=0"}, "cam": True, "screen": True, "track_meta": both_meta},
+    })
+    assert r_off.status_code == 200
+    sigs = c.get(f"/api/cloud/status?room=CALL1&client_id={cid2}").get_json()["rtc_signals"]
+    assert len(sigs) == 1
+    assert sigs[0]["payload"]["cam"] is True and sigs[0]["payload"]["screen"] is True
+    assert sigs[0]["payload"]["track_meta"]["mids"] == {"1": "screen", "2": "cam"}
+
+    # 2. Instant track_state update when turning screen OFF while keeping camera ON
+    r_ts = c.post("/api/rtc/signal", json={
+        "room": "CALL1", "from_id": cid1, "from_name": "Host", "to_id": cid2,
+        "type": "track_state",
+        "payload": {"cam": True, "screen": False, "stopped_screen": True, "track_meta": {"active_roles": {"cam": True, "screen": False}}},
+    })
+    assert r_ts.status_code == 200
+    sigs2 = c.get(f"/api/cloud/status?room=CALL1&client_id={cid2}").get_json()["rtc_signals"]
+    assert len(sigs2) == 1 and sigs2[0]["type"] == "track_state" and sigs2[0]["payload"]["stopped_screen"] is True
+
+    # 3. Verify frontend HTML has dual-stream controls, mid-based mapping, and zero external URLs
+    html = (Path(__file__).resolve().parent.parent / "web" / "lanshare.html").read_text(encoding="utf-8")
+    assert "startCall({ cam: true, screen: true })" in html
+    assert "startCall({ cam: false, screen: true })" in html
+    assert "startCall({ cam: true, screen: false })" in html
+    assert "_collectLocalTrackMeta" in html and "_resolveRemoteVideoRole" in html and "_sendInstantTrackState" in html
+    assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()
