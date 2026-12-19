@@ -487,10 +487,13 @@ class InMemoryCloudHub:
 
             # Strict Group isolation: ONLY return groups where client_id is currently a member!
             groups_out: list[dict[str, Any]] = []
+            removed_groups_out: list[str] = []
             if client_id:
                 for g in room.get("groups", {}).values():
                     if client_id in g["members"]:
                         groups_out.append(self._serialize_group_for_member_locked(g, room, client_id))
+                    elif client_id in g.get("removed_ids", []):
+                        removed_groups_out.append(g["id"])
                 groups_out.sort(key=lambda x: x.get("created_ts", ""), reverse=True)
 
             # Filter history so private DM / non-member group files aren't leaked in history
@@ -519,6 +522,7 @@ class InMemoryCloudHub:
                 "history": hist_out,
                 "deleted_ids": list(room.get("deleted_ids", [])),
                 "deleted_groups": list(room.get("deleted_groups", [])),
+                "removed_groups": removed_groups_out,
             }
 
     # --- WhatsApp-Style Group Management ---
@@ -614,6 +618,7 @@ class InMemoryCloudHub:
                 },
                 "key_version": 1,
                 "member_keys": keys_map,
+                "removed_ids": [],
                 "messages": deque(maxlen=200),
             }
             self._append_group_system_msg_locked(grp, f'{creator_disp} created group "{clean_name}"')
@@ -662,11 +667,15 @@ class InMemoryCloudHub:
                         "joined_at": now_str,
                     }
                     added_names.append(m_disp)
+                removed_list = g.setdefault("removed_ids", [])
+                if mid in removed_list:
+                    removed_list.remove(mid)
                 if isinstance(member_keys, dict) and isinstance(member_keys.get(mid), dict):
                     g["member_keys"][mid] = {**member_keys[mid], "key_version": kv}
             if added_names:
                 self._append_group_system_msg_locked(g, f"{actor_name} added {', '.join(added_names)}")
             g["updated_at"] = time.time()
+            self._save_state_locked()
             return self._serialize_group_for_member_locked(g, room, actor_id)
 
     def remove_group_member(
@@ -689,6 +698,9 @@ class InMemoryCloudHub:
             target_name = g["members"][tid].get("name") or tid
             g["members"].pop(tid, None)
             g["member_keys"].pop(tid, None)
+            removed_list = g.setdefault("removed_ids", [])
+            if tid not in removed_list:
+                removed_list.append(tid)
             rotated = False
             if isinstance(rotated_member_keys, dict) and rotated_member_keys:
                 new_kv = int(g.get("key_version", 1)) + 1
@@ -702,6 +714,7 @@ class InMemoryCloudHub:
             note = f"{actor_name} removed {target_name}" + (" · E2EE group key rotated" if rotated else "")
             self._append_group_system_msg_locked(g, note)
             g["updated_at"] = time.time()
+            self._save_state_locked()
             return self._serialize_group_for_member_locked(g, room, actor_id)
 
     def set_group_member_role(
@@ -727,6 +740,7 @@ class InMemoryCloudHub:
                 f"{tname} is now a Group Admin" if role == "admin" else f"{tname} is no longer a Group Admin",
             )
             g["updated_at"] = time.time()
+            self._save_state_locked()
             return self._serialize_group_for_member_locked(g, room, actor_id)
 
     def update_group_settings(
@@ -761,6 +775,7 @@ class InMemoryCloudHub:
                         if val else f"{actor_name} changed settings: all members can send messages",
                     )
             g["updated_at"] = time.time()
+            self._save_state_locked()
             return self._serialize_group_for_member_locked(g, room, actor_id)
 
     def rotate_group_keys(

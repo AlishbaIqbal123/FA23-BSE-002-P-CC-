@@ -149,3 +149,82 @@ def test_whatsapp_media_preview_and_responsive_ui_invariants():
         ".chat-more-menu",
     ):
         assert css_token in css
+
+    # Anti-blink incremental DOM patching & opt-in group member selection (never pre-checked!)
+    assert 'class="cg-mem-chk" value="${esc(p.ip)}" checked' not in html
+    for token in (
+        "function _msgRenderSig(",
+        "function _buildMsgRowHtml(",
+        "dataset.renderSig",
+        "removed_groups",
+        "updateCreateGroupCount",
+    ):
+        assert token in html
+
+
+def test_group_strict_visibility_and_removed_member_sync(tmp_path: Path):
+    state_file = tmp_path / "group_priv_state.json"
+    hub = InMemoryCloudHub(state_file=str(state_file))
+    admin = SuperAdminManager(state_file=tmp_path / "sa_grp_priv.json")
+    app = create_lanshare_ui_app(
+        base_dir=tmp_path / "app",
+        auto_start_rx=False,
+        cloud_mode=True,
+        cloud_hub=hub,
+        admin_mgr=admin,
+    )
+    c = app.test_client()
+
+    ja = c.post("/api/cloud/join", json={"room": "PRIV1", "display_name": "Alice"}).get_json()
+    jb = c.post("/api/cloud/join", json={"room": "PRIV1", "display_name": "Bob"}).get_json()
+    jc = c.post("/api/cloud/join", json={"room": "PRIV1", "display_name": "Charlie"}).get_json()
+    aid, bid, cid = ja["client_id"], jb["client_id"], jc["client_id"]
+
+    # Alice creates a private group with ONLY Bob (NOT Charlie)
+    cg = c.post("/api/cloud/groups/create", json={
+        "room": "PRIV1",
+        "client_id": aid,
+        "creator_name": "Alice",
+        "name": "Secret Duo",
+        "member_ids": [bid],
+    })
+    assert cg.status_code == 200
+    gid = cg.get_json()["group"]["id"]
+
+    st_a = c.get(f"/api/cloud/status?room=PRIV1&client_id={aid}").get_json()
+    st_b = c.get(f"/api/cloud/status?room=PRIV1&client_id={bid}").get_json()
+    st_c = c.get(f"/api/cloud/status?room=PRIV1&client_id={cid}").get_json()
+    assert [g["id"] for g in st_a["groups"]] == [gid]
+    assert [g["id"] for g in st_b["groups"]] == [gid]
+    assert st_c["groups"] == []
+    assert st_c["removed_groups"] == []
+
+    # Alice removes Bob -> Bob immediately loses group in `groups` AND gets `gid` in `removed_groups`
+    rm = c.post(f"/api/cloud/groups/{gid}/members/remove", json={
+        "room": "PRIV1",
+        "client_id": aid,
+        "target_id": bid,
+    })
+    assert rm.status_code == 200
+    st_b_after = c.get(f"/api/cloud/status?room=PRIV1&client_id={bid}").get_json()
+    assert st_b_after["groups"] == []
+    assert gid in st_b_after["removed_groups"]
+
+    # Warm hub restart preserves removal tombstone so removed member still cannot view group
+    hub2 = InMemoryCloudHub(state_file=str(state_file))
+    st_b_warm = hub2.get_room_state("PRIV1", bid)
+    assert st_b_warm["groups"] == []
+    assert gid in st_b_warm["removed_groups"]
+
+    # Re-adding Bob clears `removed_groups` and restores visibility for Bob (still hidden from Charlie)
+    add_back = c.post(f"/api/cloud/groups/{gid}/members/add", json={
+        "room": "PRIV1",
+        "client_id": aid,
+        "member_ids": [bid],
+    })
+    assert add_back.status_code == 200
+    st_b_re = c.get(f"/api/cloud/status?room=PRIV1&client_id={bid}").get_json()
+    st_c_re = c.get(f"/api/cloud/status?room=PRIV1&client_id={cid}").get_json()
+    assert [g["id"] for g in st_b_re["groups"]] == [gid]
+    assert gid not in st_b_re["removed_groups"]
+    assert st_c_re["groups"] == []
