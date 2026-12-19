@@ -166,9 +166,44 @@ html, body {
   justify-content: center;
   flex-shrink: 0;
   user-select: none;
+  overflow: hidden;
 }
 .avatar-circle.sm { width: 32px; height: 32px; font-size: 0.8rem; }
 .avatar-circle.lg { width: 44px; height: 44px; font-size: 1rem; }
+.avatar-circle.xl { width: 88px; height: 88px; font-size: 1.9rem; }
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.profile-avatar-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+.profile-avatar-stage {
+  position: relative;
+  cursor: pointer;
+  border-radius: 50%;
+}
+.profile-cam-badge {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--wa-green);
+  color: #fff;
+  border: 2.5px solid var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow);
+}
 
 /* 2. Left-Middle Chat / Device List Panel */
 .wa-list-pane {
@@ -2381,6 +2416,164 @@ body.in-call-ui .toast-stack {
 .call-ctrl-btn.active { background: #00a884; color: #fff; border-color: #00a884; }
 .call-ctrl-btn.end { background: #ea0038; border-color: #ea0038; color: #fff; }
 .call-ctrl-btn.end:hover { background: #c80030; }
+
+/* Google Meet / Zoom-Style Group Meeting Overlay */
+.meet-overlay {
+  position: fixed;
+  inset: 0;
+  background: #0b141a;
+  color: #e9edef;
+  z-index: 98;
+  display: none;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: max(12px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom));
+  gap: 10px;
+}
+.meet-overlay.active { display: flex; }
+.meet-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.meet-title-lbl {
+  font-weight: 800;
+  font-size: 1rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meet-code-badge {
+  background: rgba(0, 168, 132, 0.18);
+  color: #00a884;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.meet-sub-lbl {
+  font-size: 0.74rem;
+  color: #8696a0;
+  white-space: nowrap;
+}
+.meet-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+  overflow: hidden;
+}
+.meet-grid {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  gap: 10px;
+  overflow-y: auto;
+  align-content: center;
+}
+.meet-grid.count-1 { grid-template-columns: 1fr; }
+.meet-grid.count-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.meet-grid.count-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.meet-grid.count-many { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+
+.meet-tile {
+  position: relative;
+  background: #111b21;
+  border: 1px solid #222e35;
+  border-radius: 14px;
+  overflow: hidden;
+  min-height: 200px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.meet-tile.screen-active {
+  grid-column: 1 / -1;
+  min-height: 280px;
+  border-color: #00a884;
+}
+.meet-tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #0b141a;
+}
+.meet-tile.screen-active video { object-fit: contain; }
+.meet-tile-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+.meet-tile-label {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(11, 20, 26, 0.78);
+  color: #e9edef;
+  font-size: 0.76rem;
+  font-weight: 700;
+  max-width: calc(100% - 20px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meet-side-drawer {
+  width: 280px;
+  background: #111b21;
+  border: 1px solid #222e35;
+  border-radius: 14px;
+  padding: 12px;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+  overflow-y: auto;
+}
+.meet-side-drawer.open { display: flex; }
+.meet-participants-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+.meet-part-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: #1a262d;
+}
+.meet-invite-card {
+  min-width: min(240px, 70vw);
+  padding: 4px 2px;
+}
+
+@media (max-width: 768px) {
+  .meet-grid.count-2,
+  .meet-grid.count-4 {
+    grid-template-columns: 1fr;
+  }
+  .meet-tile {
+    min-height: 160px;
+  }
+  .meet-btn-txt { display: none; }
+  .meet-side-drawer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    z-index: 5;
+  }
+}
 
 /* Global Announcement & Maintenance Banners */
 .global-banner {

@@ -77,6 +77,109 @@
     </div>
   </div>
 
+  <!-- Full-Screen Google Meet / Zoom-Style Group Meeting Overlay -->
+  <div id="meet-overlay" class="meet-overlay">
+    <div class="meet-top-bar">
+      <div style="min-width:0;display:flex;align-items:center;gap:10px;">
+        <div style="min-width:0;">
+          <div id="meet-title-lbl" class="meet-title-lbl">Group Meeting</div>
+          <div class="row" style="gap:6px;flex-wrap:nowrap;">
+            <code id="meet-code-badge" class="meet-code-badge">MEET-000000</code>
+            <span id="meet-count-lbl" class="meet-sub-lbl">1 in meeting</span>
+            <span id="meet-timer-lbl" class="meet-sub-lbl">00:00</span>
+          </div>
+        </div>
+      </div>
+      <div class="row" style="gap:6px;flex-wrap:nowrap;">
+        <button class="btn sm" style="background:#00a884;color:#fff;" title="Copy Join Link (anyone with link can join)" onclick="copyMeetJoinLink(activeMeetCode)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <span class="meet-btn-txt">Copy Link</span>
+        </button>
+        <button id="meet-people-btn" class="btn secondary sm" title="Participants" onclick="toggleMeetDrawer()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span id="meet-people-cnt">1</span>
+        </button>
+        <button id="meet-end-all-btn" class="btn sm" style="display:none;background:#ea0038;color:#fff;" onclick="leaveActiveMeeting(true)">End All</button>
+      </div>
+    </div>
+    <div class="meet-body">
+      <div id="meet-grid" class="meet-grid count-1"></div>
+      <aside id="meet-side-drawer" class="meet-side-drawer">
+        <div class="card-head" style="padding-bottom:8px;border-bottom:1px solid #222e35;">
+          <div style="font-weight:700;font-size:0.92rem;">Participants</div>
+          <button class="icon-btn" style="color:#e9edef;" onclick="toggleMeetDrawer()">&#10005;</button>
+        </div>
+        <div style="padding:8px 0;border-bottom:1px solid #222e35;display:flex;flex-direction:column;gap:6px;">
+          <div style="font-size:0.74rem;color:#8696a0;">Anyone with this link can join (even outside the group):</div>
+          <button class="btn sm" style="width:100%;justify-content:center;" onclick="copyMeetJoinLink(activeMeetCode)">Copy Meeting Join Link</button>
+        </div>
+        <div id="meet-participants-list" class="meet-participants-list"></div>
+      </aside>
+    </div>
+    <div class="call-controls">
+      <button id="meet-mic-btn" class="call-ctrl-btn active" title="Mute / Unmute Mic" onclick="toggleMeetMic()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      </button>
+      <button id="meet-cam-btn" class="call-ctrl-btn active" title="Camera On / Off" onclick="toggleMeetCam()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+      </button>
+      <button id="meet-screen-btn" class="call-ctrl-btn" title="Share Screen" onclick="toggleMeetScreen()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      </button>
+      <button id="meet-hand-btn" class="call-ctrl-btn" title="Raise / Lower Hand" onclick="toggleMeetHand()">
+        <span style="font-size:1.15rem;line-height:1;">&#9995;</span>
+      </button>
+      <button class="call-ctrl-btn" title="Copy Meeting Link" onclick="copyMeetJoinLink(activeMeetCode)">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+      </button>
+      <button class="call-ctrl-btn end" title="Leave Meeting" onclick="leaveActiveMeeting(false)">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Meeting Launcher / Join Lobby Modal (Google Meet / Zoom Style) -->
+  <div id="meet-lobby-modal" class="modal-backdrop" onclick="if(event.target===this) closeMeetLobbyModal()">
+    <div class="modal-card" style="width:min(440px,94vw);">
+      <div class="card-head">
+        <div>
+          <div id="meet-lobby-title" class="card-title">Group Meeting</div>
+          <div id="meet-lobby-sub" class="metric-sub">Start a meeting with a shareable join link, or join one by code</div>
+        </div>
+        <button class="icon-btn" onclick="closeMeetLobbyModal()">&#10005;</button>
+      </div>
+      <div id="meet-lobby-create-pane" style="display:flex;flex-direction:column;gap:10px;">
+        <input id="meet-create-title" maxlength="80" placeholder="Meeting title (e.g. Project Standup)" />
+        <button class="btn" style="justify-content:center;" onclick="createAndJoinMeetingFromModal()">Start New Meeting &amp; Copy Link</button>
+        <div class="metric-sub" style="text-align:center;font-weight:700;">— OR JOIN BY LINK / CODE —</div>
+        <div class="row" style="gap:6px;flex-wrap:nowrap;">
+          <input id="meet-join-code-input" style="flex:1;min-width:0;" placeholder="Paste link or MEET-XXXXXX"
+                 onkeydown="if(event.key==='Enter') lookupAndOpenMeetJoin()" />
+          <button class="btn secondary" onclick="lookupAndOpenMeetJoin()">Join</button>
+        </div>
+      </div>
+      <div id="meet-lobby-join-pane" style="display:none;flex-direction:column;gap:10px;">
+        <div class="sa-toggle-row" style="flex-direction:column;align-items:flex-start;gap:4px;">
+          <strong id="meet-join-info-title">Meeting</strong>
+          <div id="meet-join-info-meta" class="metric-sub">Hosted by -- · 0 participants</div>
+        </div>
+        <input id="meet-guest-name-input" maxlength="40" placeholder="Your display name" />
+        <div class="row" style="justify-content:space-between;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;cursor:pointer;">
+            <input id="meet-lobby-cam" type="checkbox" checked /> Camera On
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;cursor:pointer;">
+            <input id="meet-lobby-mic" type="checkbox" checked /> Mic On
+          </label>
+        </div>
+        <div class="row" style="justify-content:flex-end;">
+          <button class="btn secondary" onclick="closeMeetLobbyModal()">Cancel</button>
+          <button class="btn" onclick="confirmJoinLobbyMeeting()">Join Meeting Now</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Full-Screen Video Call & Screen Share Overlay -->
   <div id="call-overlay" class="call-overlay">
     <div class="call-top-bar">
@@ -132,19 +235,32 @@
     </div>
   </div>
 
-  <!-- Profile / Display Name Modal -->
+  <!-- Profile / Display Name & Profile Picture Modal -->
   <div id="profile-modal" class="modal-backdrop" onclick="if(event.target===this) closeProfileModal()">
     <div class="modal-card">
       <div class="card-head">
-        <div class="card-title">Your Device Name</div>
+        <div class="card-title">Your Profile</div>
         <button class="icon-btn" onclick="closeProfileModal()">&#10005;</button>
       </div>
-      <div class="metric-sub">Other devices on the same Wi-Fi or LAN will see this name.</div>
+      <input id="profile-pic-input" type="file" accept="image/*" style="display:none" onchange="handleProfileAvatarFile(this.files[0])" />
+      <div class="profile-avatar-picker">
+        <div class="profile-avatar-stage" onclick="document.getElementById('profile-pic-input').click()" title="Click to change profile picture">
+          <span id="profile-avatar-preview" class="avatar-circle xl">ME</span>
+          <span class="profile-cam-badge">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          </span>
+        </div>
+        <div class="row" style="gap:8px;justify-content:center;">
+          <button type="button" class="btn secondary sm" onclick="document.getElementById('profile-pic-input').click()">Change Photo</button>
+          <button type="button" id="profile-pic-remove-btn" class="btn secondary sm" style="display:none;color:var(--err);" onclick="removePendingProfileAvatar()">Remove</button>
+        </div>
+      </div>
+      <div class="metric-sub">Other devices on your network and in meetings will see your name and photo.</div>
       <input id="profile-name-input" maxlength="40" placeholder="Enter your name (e.g. Ali's Laptop)"
              onkeydown="if(event.key==='Enter') saveProfileName()" />
       <div class="row" style="justify-content:flex-end;">
         <button class="btn secondary" onclick="closeProfileModal()">Cancel</button>
-        <button class="btn" onclick="saveProfileName()">Save Name</button>
+        <button class="btn" onclick="saveProfileName()">Save Profile</button>
       </div>
     </div>
   </div>
@@ -425,6 +541,7 @@
       <div id="cloud-room-bar" class="cloud-room-bar">
         <span style="font-weight:700;">Network: <code id="cloud-room-code">--</code></span>
         <div class="row" style="gap:4px;">
+          <button class="btn secondary sm" onclick="openMeetLauncherModal()" title="Start or Join a Meeting (Zoom / Google Meet style)">Meet</button>
           <button class="btn secondary sm" onclick="openCreateGroupModal()">+ Group</button>
           <button class="btn secondary sm" onclick="copyCloudRoomLink()">Invite</button>
           <button class="btn secondary sm" onclick="switchCloudRoomPrompt()">Switch</button>
@@ -628,6 +745,7 @@
                 </button>
                 <div id="chat-more-menu" class="chat-more-menu" role="menu">
                   <button id="menu-group-info" class="chat-more-item" style="display:none;" onclick="closeChatMoreMenu(); openGroupInfoModal()">Group Info</button>
+                  <button class="chat-more-item" onclick="closeChatMoreMenu(); startGroupMeetingForActiveChat()">Start Meeting &amp; Link</button>
                   <button class="chat-more-item" onclick="closeChatMoreMenu(); startCall({ cam: false, screen: true })">Share Screen</button>
                   <button class="chat-more-item" onclick="closeChatMoreMenu(); startCall({ cam: true, screen: true })">Video + Screen Call</button>
                   <button id="menu-e2ee-btn" class="chat-more-item" onclick="closeChatMoreMenu(); openSecurityModal()">Verify Encryption Code</button>
@@ -2029,10 +2147,93 @@
       } catch (e) {}
     }
 
-    /* ---- Profile / Display Name ---- */
+    /* ---- Profile / Display Name & Profile Picture ---- */
+    let myAvatarUrl = '';
+    let _pendingAvatarUrl = null;
+    try { myAvatarUrl = localStorage.getItem('lanshare_avatar_v1') || ''; } catch (e) {}
+
+    function isSafeAvatarUrl(u) {
+      const s = String(u || '').trim();
+      return s.length > 0 && s.length <= 90000 && /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(s);
+    }
+
+    function avatarInnerHtml(name, avatarUrl) {
+      if (isSafeAvatarUrl(avatarUrl)) {
+        return `<img class="avatar-img" src="${esc(avatarUrl)}" alt="${esc(name || '')}" />`;
+      }
+      return esc(initials(name));
+    }
+
+    function setAvatarEl(el, name, avatarUrl) {
+      if (!el) return;
+      el.innerHTML = avatarInnerHtml(name, avatarUrl);
+    }
+
+    function _compressAvatarImage(file) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          try {
+            const size = 160;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            const minSide = Math.min(img.width, img.height);
+            const sx = (img.width - minSide) / 2;
+            const sy = (img.height - minSide) / 2;
+            ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+            let out = canvas.toDataURL('image/webp', 0.82);
+            if (!out.startsWith('data:image/webp') || out.length > 75000) {
+              out = canvas.toDataURL('image/jpeg', 0.78);
+            }
+            URL.revokeObjectURL(url);
+            resolve(out);
+          } catch (e) {
+            URL.revokeObjectURL(url);
+            reject(e);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error('Could not read image file.'));
+        };
+        img.src = url;
+      });
+    }
+
+    async function handleProfileAvatarFile(file) {
+      if (!file) return;
+      if (!String(file.type || '').startsWith('image/')) {
+        return notify('Invalid Image', 'Please choose a photo (PNG, JPG, WebP, or GIF).', 'warn');
+      }
+      try {
+        _pendingAvatarUrl = await _compressAvatarImage(file);
+        setAvatarEl(document.getElementById('profile-avatar-preview'), document.getElementById('profile-name-input')?.value || myDisplayName, _pendingAvatarUrl);
+        const rmBtn = document.getElementById('profile-pic-remove-btn');
+        if (rmBtn) rmBtn.style.display = 'inline-flex';
+      } catch (e) {
+        notify('Photo Error', String(e), 'err');
+      }
+    }
+
+    function removePendingProfileAvatar() {
+      _pendingAvatarUrl = '';
+      setAvatarEl(document.getElementById('profile-avatar-preview'), document.getElementById('profile-name-input')?.value || myDisplayName, '');
+      const rmBtn = document.getElementById('profile-pic-remove-btn');
+      if (rmBtn) rmBtn.style.display = 'none';
+    }
+
     function openProfileModal() {
+      _pendingAvatarUrl = myAvatarUrl;
       const inp = document.getElementById('profile-name-input');
       if (inp) { inp.value = myDisplayName; setTimeout(() => inp.focus(), 50); }
+      const fileInp = document.getElementById('profile-pic-input');
+      if (fileInp) fileInp.value = '';
+      setAvatarEl(document.getElementById('profile-avatar-preview'), myDisplayName, _pendingAvatarUrl);
+      const rmBtn = document.getElementById('profile-pic-remove-btn');
+      if (rmBtn) rmBtn.style.display = isSafeAvatarUrl(_pendingAvatarUrl) ? 'inline-flex' : 'none';
       document.getElementById('profile-modal')?.classList.add('open');
     }
     function closeProfileModal() {
@@ -2042,43 +2243,47 @@
       const inp = document.getElementById('profile-name-input');
       const name = (inp?.value || '').trim();
       if (!name) return notify('Name Required', 'Please enter a display name.', 'warn');
+      const nextAvatar = _pendingAvatarUrl !== null ? _pendingAvatarUrl : myAvatarUrl;
       if (isCloudMode) {
         if (!cloudRoom || !cloudClientId) await ensureCloudJoined();
         const cr = await fetch('/api/cloud/profile', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, display_name: name }),
+          body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, display_name: name, avatar_url: nextAvatar }),
         });
-        if (!cr.ok) return notify('Rename Failed', 'Could not update your name. Try again.', 'err');
+        if (!cr.ok) return notify('Profile Update Failed', 'Could not update your profile. Try again.', 'err');
         const cd = await cr.json();
         myDisplayName = cd.display_name;
-        try { localStorage.setItem('lanshare_cloud_name', myDisplayName); } catch (e) {}
+        myAvatarUrl = cd.avatar_url !== undefined ? cd.avatar_url : nextAvatar;
+        try {
+          localStorage.setItem('lanshare_cloud_name', myDisplayName);
+          localStorage.setItem('lanshare_avatar_v1', myAvatarUrl);
+        } catch (e) {}
         updateProfileUI();
         closeProfileModal();
-        notify('Name Updated', `Everyone in room ${cloudRoom} now sees "${myDisplayName}".`, 'ok', 3500);
+        notify('Profile Updated', `Updated your name & profile picture.`, 'ok', 3000);
         refresh();
         return;
       }
       const r = await fetch('/local/lanshare/profile', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ display_name: name }),
+        body: JSON.stringify({ display_name: name, avatar_url: nextAvatar }),
       });
       if (r.ok) {
         const d = await r.json();
         myDisplayName = d.display_name;
+        myAvatarUrl = d.avatar_url !== undefined ? d.avatar_url : nextAvatar;
+        try { localStorage.setItem('lanshare_avatar_v1', myAvatarUrl); } catch (e) {}
         updateProfileUI();
         closeProfileModal();
-        notify('Name Updated', `Your device is now shown as "${myDisplayName}".`, 'ok', 3500);
+        notify('Profile Updated', `Your device profile is now updated.`, 'ok', 3000);
       }
     }
     function updateProfileUI() {
-      const init = initials(myDisplayName);
-      const a1 = document.getElementById('my-rail-avatar');
-      const a2 = document.getElementById('my-foot-avatar');
+      setAvatarEl(document.getElementById('my-rail-avatar'), myDisplayName, myAvatarUrl);
+      setAvatarEl(document.getElementById('my-foot-avatar'), myDisplayName, myAvatarUrl);
       const nm = document.getElementById('my-display-name');
-      if (a1) a1.textContent = init;
-      if (a2) a2.textContent = init;
       if (nm) nm.textContent = myDisplayName;
     }
 
@@ -2561,7 +2766,7 @@
           if (mTest) mTest.style.display = isCloudMode ? 'none' : 'block';
           return;
         }
-        if (av) { av.textContent = initials(p.hostname); av.classList.remove('grp'); }
+        if (av) { setAvatarEl(av, p.hostname, p.avatar_url); av.classList.remove('grp'); }
         if (nm) nm.textContent = p.hostname;
         if (sb) {
           const aliasNote = (p.custom_name && p.remote_name && p.custom_name !== p.remote_name) ? ` (~${p.remote_name})` : '';
@@ -2737,7 +2942,7 @@
       const listSig = JSON.stringify(filtered.map(p => {
         const lm = lastMsgForPeer(p.ip, p.isGroup);
         const unr = unreadByConv.get(p.ip) || 0;
-        return [p.ip, p.port, p.hostname, p.isGroup, p.member_count, p.online, p.last_seen, p.archived, p.locked, isChatPinned(p.ip), bulkSelectedChats.has(p.ip), selectedPeers.some(s => s.ip === p.ip), lm?.id, lm?.text, lm?.ts, unr];
+        return [p.ip, p.port, p.hostname, p.avatar_url ? p.avatar_url.length : 0, p.isGroup, p.member_count, p.online, p.last_seen, p.archived, p.locked, isChatPinned(p.ip), bulkSelectedChats.has(p.ip), selectedPeers.some(s => s.ip === p.ip), lm?.id, lm?.text, lm?.ts, unr];
       }));
       if (listSig === lastDeviceListSig) return;
       lastDeviceListSig = listSig;
@@ -2774,7 +2979,7 @@
                oncontextmenu="onChatRowContextMenu(event, '${safeId}')"
                onclick="onChatRowClick(event, '${safeId}')">
             <div class="chat-row-avatar">
-              <span class="avatar-circle${p.isGroup ? ' grp' : ''}">${esc(initials(p.hostname))}</span>
+              <span class="avatar-circle${p.isGroup ? ' grp' : ''}">${p.isGroup ? esc(initials(p.hostname)) : avatarInnerHtml(p.hostname, p.avatar_url)}</span>
               ${isBulk ? '<span class="chat-sel-check">&#10003;</span>' : ((p.manual || isOffline || p.isGroup) ? '' : '<span class="online-dot"></span>')}
             </div>
             <div class="chat-row-body">
@@ -2887,7 +3092,26 @@
           </div>`;
       }
       let isMediaBubble = false;
-      if (m.kind === 'call') {
+      if (m.kind === 'meet') {
+        const mc = m.meet_code || '';
+        const mt = m.meet_title || m.text || 'Group Meeting';
+        bodyHtml = `
+          <div class="meet-invite-card">
+            <div class="row" style="gap:10px;flex-wrap:nowrap;">
+              <div class="file-card-ico" style="background:var(--wa-green);color:#fff;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+              </div>
+              <div style="flex:1;min-width:0;">
+                <div style="font-weight:800;font-size:0.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(mt)}</div>
+                <div class="metric-sub" style="font-size:0.72rem;">Code: <code>${esc(mc)}</code> &middot; Open to anyone with link</div>
+              </div>
+            </div>
+            <div class="row" style="gap:6px;margin-top:8px;">
+              <button class="btn sm" style="flex:1;justify-content:center;" onclick="openMeetLobbyByCode('${esc(mc)}')">Join Meeting</button>
+              <button class="btn secondary sm" onclick="copyMeetJoinLink('${esc(mc)}')">Copy Link</button>
+            </div>
+          </div>`;
+      } else if (m.kind === 'call') {
         const iconSvg = m.call_mode === 'screen'
           ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>'
           : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>';
@@ -4505,6 +4729,7 @@
           room: savedRoom,
           client_id: cloudClientId,
           display_name: myDisplayName,
+          avatar_url: myAvatarUrl,
           device_type: devType,
           pub_key_jwk: E2EE.pubJwk,
           key_fingerprint: E2EE.fingerprint,
@@ -4796,8 +5021,9 @@
         }
         if (!roleApplied && d.role) { roleApplied = true; applyRole(d.role); }
         hasLockPin = Boolean(d.has_lock_pin);
-        if (d.display_name && d.display_name !== myDisplayName) {
-          myDisplayName = d.display_name;
+        if ((d.display_name && d.display_name !== myDisplayName) || (d.avatar_url !== undefined && d.avatar_url !== myAvatarUrl)) {
+          if (d.display_name) myDisplayName = d.display_name;
+          if (d.avatar_url !== undefined) myAvatarUrl = d.avatar_url || '';
           updateProfileUI();
         }
         myLocalIp = d.ip || '127.0.0.1';
@@ -5344,6 +5570,9 @@
     }
 
     async function startCall(opts = false) {
+      if (isCloudMode && selectedPeers.length === 1 && selectedPeers[0].isGroup) {
+        return startGroupMeetingForActiveChat();
+      }
       if (!navigator.mediaDevices) {
         return notify('Call Unavailable', 'Camera/Screen API requires HTTPS or localhost.', 'err', 5000);
       }
@@ -6418,7 +6647,7 @@
           ? people.map(p => `
               <label class="member-pick-row">
                 <div class="row" style="gap:8px;">
-                  <span class="avatar-circle sm">${esc(initials(p.hostname))}</span>
+                  <span class="avatar-circle sm">${avatarInnerHtml(p.hostname, p.avatar_url)}</span>
                   <div>
                     <div style="font-weight:700;font-size:0.84rem;">${esc(p.hostname)}</div>
                     <div class="metric-sub" style="font-size:0.72rem;">${p.online !== false ? 'Online' : 'Offline'}${p.pub_key_jwk ? ' · E2EE Ready' : ''}</div>
@@ -6523,7 +6752,7 @@
           return `
             <div class="member-pick-row" style="cursor:default;">
               <div class="row" style="gap:8px;">
-                <span class="avatar-circle sm">${esc(initials(m.name))}</span>
+                <span class="avatar-circle sm">${avatarInnerHtml(m.name, m.avatar_url)}</span>
                 <div>
                   <div style="font-weight:700;font-size:0.84rem;">${esc(m.name)}${isMe ? ' (You)' : ''} ${m.role === 'admin' ? '<span class="pill ok">Admin</span>' : ''}</div>
                   <div class="metric-sub" style="font-size:0.72rem;">${m.online ? 'Online' : 'Offline'}${m.key_fingerprint ? ' · ' + esc(m.key_fingerprint) : ''}</div>
@@ -6875,12 +7104,592 @@
       }, { passive: true });
     }
 
+    /* ---- Google Meet / Zoom-Style Multi-Participant Group Meetings ---- */
+    let activeMeetCode = '';
+    let activeMeetInfo = null;
+    let meetMyClientId = '';
+    let meetLocalCamStream = null;
+    let meetLocalMicStream = null;
+    let meetLocalScreenStream = null;
+    let meetCamOn = true;
+    let meetMicOn = true;
+    let meetScreenOn = false;
+    let meetHandRaised = false;
+    let meetHeartbeatTimer = null;
+    let meetClockTimer = null;
+    let meetStartedAt = 0;
+    let pendingLobbyMeetCode = '';
+    const meetPeerConns = new Map();     // peerId -> { pc, pendingIce: [], remoteStream: MediaStream, negotiating: false }
+    let meetParticipants = [];
+
+    function _extractMeetCode(input) {
+      const s = String(input || '').trim();
+      const m = s.match(/[?&]meet=([A-Za-z0-9-]+)/i);
+      if (m) return m[1].toUpperCase();
+      return s.replace(/[^A-Za-z0-9-]/g, '').toUpperCase().slice(0, 16);
+    }
+
+    function copyMeetJoinLink(code) {
+      const c = _extractMeetCode(code);
+      if (!c) return;
+      const url = `${location.origin}/?meet=${encodeURIComponent(c)}`;
+      navigator.clipboard?.writeText(url).catch(() => {});
+      notify('Meeting Link Copied', `Anyone with ${url} can join this meeting!`, 'ok', 4500);
+    }
+
+    function openMeetLauncherModal(defaultTitle = '') {
+      pendingLobbyMeetCode = '';
+      document.getElementById('meet-lobby-title').textContent = 'Group Meeting';
+      document.getElementById('meet-lobby-sub').textContent = 'Start a meeting with a shareable join link, or join one by code';
+      const cp = document.getElementById('meet-lobby-create-pane');
+      const jp = document.getElementById('meet-lobby-join-pane');
+      if (cp) cp.style.display = 'flex';
+      if (jp) jp.style.display = 'none';
+      const ti = document.getElementById('meet-create-title');
+      if (ti) ti.value = defaultTitle || (selectedPeers[0]?.isGroup ? `${selectedPeers[0].hostname} Meeting` : `${myDisplayName}'s Meeting`);
+      const ji = document.getElementById('meet-join-code-input');
+      if (ji) ji.value = '';
+      document.getElementById('meet-lobby-modal')?.classList.add('open');
+    }
+
+    function closeMeetLobbyModal() {
+      document.getElementById('meet-lobby-modal')?.classList.remove('open');
+    }
+
+    async function openMeetLobbyByCode(rawCode) {
+      const code = _extractMeetCode(rawCode);
+      if (!code) return notify('Invalid Link', 'Please enter a valid meeting code or link.', 'warn');
+      const r = await fetch(`/api/meet/${encodeURIComponent(code)}`);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.meeting) {
+        return notify('Meeting Not Found', d.detail || 'This meeting does not exist or has already ended.', 'err', 4500);
+      }
+      if (d.meeting.ended) {
+        return notify('Meeting Ended', 'This meeting has already been ended by the host.', 'warn', 4500);
+      }
+      pendingLobbyMeetCode = d.meeting.code;
+      document.getElementById('meet-lobby-title').textContent = 'Join Meeting';
+      document.getElementById('meet-lobby-sub').textContent = `Meeting Code: ${d.meeting.code}`;
+      document.getElementById('meet-join-info-title').textContent = d.meeting.title || 'Group Meeting';
+      document.getElementById('meet-join-info-meta').textContent = `Hosted by ${d.meeting.host_name} · ${d.meeting.participant_count} participant(s) inside`;
+      const nameInp = document.getElementById('meet-guest-name-input');
+      if (nameInp) nameInp.value = myDisplayName || 'Guest';
+      const cp = document.getElementById('meet-lobby-create-pane');
+      const jp = document.getElementById('meet-lobby-join-pane');
+      if (cp) cp.style.display = 'none';
+      if (jp) jp.style.display = 'flex';
+      document.getElementById('meet-lobby-modal')?.classList.add('open');
+    }
+
+    function lookupAndOpenMeetJoin() {
+      const val = document.getElementById('meet-join-code-input')?.value || '';
+      openMeetLobbyByCode(val);
+    }
+
+    async function createAndJoinMeetingFromModal() {
+      const title = (document.getElementById('meet-create-title')?.value || '').trim() || 'Group Meeting';
+      closeMeetLobbyModal();
+      await startGroupMeetingForActiveChat(title);
+    }
+
+    async function startGroupMeetingForActiveChat(customTitle = '') {
+      if (activeMeetCode) return notify('Already in Meeting', 'Leave your current meeting first.', 'warn');
+      const target = isCloudMode ? _getActiveCloudTarget() : null;
+      const title = customTitle || (target?.type === 'group' && target.group ? `${target.group.name} Meeting` : `${myDisplayName}'s Meeting`);
+      const cid = cloudClientId || localStorage.getItem('lanshare_cloud_cid') || ('host_' + Math.random().toString(36).slice(2, 10));
+      const r = await fetch('/api/meet/create', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          client_id: cid,
+          display_name: myDisplayName || 'Host',
+          title,
+          room: cloudRoom || '',
+          group_id: target?.type === 'group' ? target.id : '',
+          avatar_url: myAvatarUrl || '',
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.meeting) {
+        return notify('Meeting Failed', d.detail || 'Could not create meeting.', 'err', 4000);
+      }
+      const m = d.meeting;
+      copyMeetJoinLink(m.code);
+      // Share clickable meeting card into active group or DM chat
+      if (isCloudMode && target) {
+        const inviteTxt = `Started meeting: ${m.title} (${m.code})`;
+        fetch('/api/cloud/chat/send', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            room: cloudRoom,
+            client_id: cloudClientId,
+            sender_name: myDisplayName,
+            kind: 'meet',
+            text: inviteTxt,
+            meet_code: m.code,
+            meet_title: m.title,
+            ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
+          }),
+        }).then(res => res.ok ? res.json() : null).then(resData => {
+          if (resData?.message?.id) _upsertCloudLocalMessage({ ...resData.message, _decryptedOk: true });
+        }).catch(() => {});
+      }
+      await _enterMeetingRoom(m, cid, myDisplayName || 'Host', true, true);
+    }
+
+    async function confirmJoinLobbyMeeting() {
+      const code = pendingLobbyMeetCode;
+      if (!code) return;
+      const guestName = (document.getElementById('meet-guest-name-input')?.value || '').trim() || myDisplayName || 'Guest';
+      const wantCam = Boolean(document.getElementById('meet-lobby-cam')?.checked);
+      const wantMic = Boolean(document.getElementById('meet-lobby-mic')?.checked);
+      closeMeetLobbyModal();
+      const cid = cloudClientId || localStorage.getItem('lanshare_cloud_cid') || ('guest_' + Math.random().toString(36).slice(2, 10));
+      const r = await fetch(`/api/meet/${encodeURIComponent(code)}/join`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          client_id: cid,
+          display_name: guestName,
+          avatar_url: myAvatarUrl || '',
+          cam_on: wantCam,
+          mic_on: wantMic,
+          screen_on: false,
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.meeting) {
+        return notify('Could Not Join', d.detail || 'Meeting unavailable.', 'err', 4500);
+      }
+      await _enterMeetingRoom(d.meeting, d.client_id || cid, guestName, wantCam, wantMic);
+    }
+
+    async function _enterMeetingRoom(meeting, cid, displayName, wantCam, wantMic) {
+      activeMeetCode = meeting.code;
+      activeMeetInfo = meeting;
+      meetMyClientId = cid;
+      meetCamOn = false;
+      meetMicOn = false;
+      meetScreenOn = false;
+      meetHandRaised = false;
+      meetParticipants = meeting.participants || [];
+      meetStartedAt = Date.now();
+
+      if (navigator.mediaDevices) {
+        if (wantCam) {
+          try {
+            meetLocalCamStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            meetCamOn = true;
+          } catch (e) { meetCamOn = false; }
+        }
+        if (wantMic) {
+          try {
+            meetLocalMicStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            meetMicOn = true;
+          } catch (e) { meetMicOn = false; }
+        }
+      }
+
+      document.getElementById('meet-title-lbl').textContent = meeting.title || 'Group Meeting';
+      document.getElementById('meet-code-badge').textContent = meeting.code;
+      const endAllBtn = document.getElementById('meet-end-all-btn');
+      if (endAllBtn) endAllBtn.style.display = (meeting.host_id === cid) ? 'inline-flex' : 'none';
+      document.getElementById('meet-overlay')?.classList.add('active');
+      _setCallUiActive(true);
+      _syncMeetControlButtons();
+      _renderMeetGrid();
+
+      clearInterval(meetClockTimer);
+      meetClockTimer = setInterval(() => {
+        const s = Math.max(0, Math.floor((Date.now() - meetStartedAt) / 1000));
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        const el = document.getElementById('meet-timer-lbl');
+        if (el) el.textContent = `${mm}:${ss}`;
+      }, 1000);
+
+      clearInterval(meetHeartbeatTimer);
+      await _pollMeetingHeartbeat(displayName);
+      meetHeartbeatTimer = setInterval(() => _pollMeetingHeartbeat(displayName), 1200);
+    }
+
+    function _syncMeetControlButtons() {
+      document.getElementById('meet-mic-btn')?.classList.toggle('active', meetMicOn);
+      document.getElementById('meet-cam-btn')?.classList.toggle('active', meetCamOn);
+      document.getElementById('meet-screen-btn')?.classList.toggle('active', meetScreenOn);
+      document.getElementById('meet-hand-btn')?.classList.toggle('active', meetHandRaised);
+    }
+
+    function _currentLocalVideoTrack() {
+      if (meetScreenOn && meetLocalScreenStream) {
+        const st = meetLocalScreenStream.getVideoTracks()[0];
+        if (st && st.readyState === 'live') return st;
+      }
+      if (meetCamOn && meetLocalCamStream) {
+        const ct = meetLocalCamStream.getVideoTracks()[0];
+        if (ct && ct.readyState === 'live') return ct;
+      }
+      return null;
+    }
+
+    function _createMeetPc(peerId) {
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      const entry = { pc, pendingIce: [], remoteStream: new MediaStream(), negotiating: false };
+      meetPeerConns.set(peerId, entry);
+
+      const audioTrack = meetLocalMicStream?.getAudioTracks()[0];
+      if (audioTrack) pc.addTrack(audioTrack, meetLocalMicStream);
+      const vidTrack = _currentLocalVideoTrack();
+      if (vidTrack) pc.addTrack(vidTrack, meetScreenOn ? meetLocalScreenStream : meetLocalCamStream);
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate && activeMeetCode) {
+          fetch(`/api/meet/${encodeURIComponent(activeMeetCode)}/signal`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ from_id: meetMyClientId, from_name: myDisplayName, to_id: peerId, type: 'ice', payload: ev.candidate }),
+          }).catch(() => {});
+        }
+      };
+
+      pc.ontrack = (ev) => {
+        const t = ev.track;
+        if (!entry.remoteStream.getTracks().some(x => x.id === t.id)) {
+          entry.remoteStream.addTrack(t);
+        }
+        t.onended = () => {
+          try { entry.remoteStream.removeTrack(t); } catch (e) {}
+          _renderMeetGrid();
+        };
+        _renderMeetGrid();
+      };
+
+      return entry;
+    }
+
+    async function _sendMeetOfferTo(peerId) {
+      const entry = meetPeerConns.get(peerId) || _createMeetPc(peerId);
+      if (entry.negotiating || entry.pc.signalingState !== 'stable') return;
+      entry.negotiating = true;
+      try {
+        const offer = await entry.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+        await entry.pc.setLocalDescription(offer);
+        await fetch(`/api/meet/${encodeURIComponent(activeMeetCode)}/signal`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ from_id: meetMyClientId, from_name: myDisplayName, to_id: peerId, type: 'offer', payload: { sdp: entry.pc.localDescription } }),
+        });
+      } catch (e) {
+      } finally {
+        entry.negotiating = false;
+      }
+    }
+
+    async function _renegotiateAllMeetPeers() {
+      const vidTrack = _currentLocalVideoTrack();
+      const vidStream = meetScreenOn ? meetLocalScreenStream : meetLocalCamStream;
+      const audTrack = meetLocalMicStream?.getAudioTracks()[0] || null;
+      for (const [peerId, entry] of meetPeerConns.entries()) {
+        const senders = entry.pc.getSenders();
+        const vSender = senders.find(s => s.track && s.track.kind === 'video') || senders.find(s => !s.track);
+        const aSender = senders.find(s => s.track && s.track.kind === 'audio');
+        try {
+          if (vidTrack) {
+            if (vSender) await vSender.replaceTrack(vidTrack);
+            else entry.pc.addTrack(vidTrack, vidStream);
+          } else if (vSender && vSender.track) {
+            await vSender.replaceTrack(null);
+          }
+          if (audTrack) {
+            if (aSender) await aSender.replaceTrack(audTrack);
+            else entry.pc.addTrack(audTrack, meetLocalMicStream);
+          }
+        } catch (e) {}
+        await _sendMeetOfferTo(peerId);
+      }
+    }
+
+    async function _pollMeetingHeartbeat(displayName) {
+      if (!activeMeetCode) return;
+      try {
+        const r = await fetch(`/api/meet/${encodeURIComponent(activeMeetCode)}/heartbeat`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            client_id: meetMyClientId,
+            display_name: displayName || myDisplayName || 'Guest',
+            avatar_url: myAvatarUrl || '',
+            cam_on: meetCamOn,
+            mic_on: meetMicOn,
+            screen_on: meetScreenOn,
+            hand_raised: meetHandRaised,
+          }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (d.ended) {
+          notify('Meeting Ended', 'The host ended this meeting.', 'info', 4000);
+          _cleanupMeetingLocal();
+          return;
+        }
+        if (Array.isArray(d.participants)) {
+          meetParticipants = d.participants;
+          const activeIds = new Set(meetParticipants.map(p => p.client_id));
+          // Close connections for departed peers
+          for (const [pid, entry] of Array.from(meetPeerConns.entries())) {
+            if (!activeIds.has(pid)) {
+              try { entry.pc.close(); } catch (e) {}
+              meetPeerConns.delete(pid);
+            }
+          }
+          // Connect to new peers (smaller client_id initiates offer to avoid glare)
+          for (const p of meetParticipants) {
+            if (p.client_id === meetMyClientId) continue;
+            if (!meetPeerConns.has(p.client_id)) {
+              _createMeetPc(p.client_id);
+              if (meetMyClientId < p.client_id) {
+                _sendMeetOfferTo(p.client_id);
+              }
+            }
+          }
+          _renderMeetGrid();
+        }
+        for (const sig of (d.signals || [])) {
+          await _handleMeetSignal(sig);
+        }
+      } catch (e) {}
+    }
+
+    async function _handleMeetSignal(sig) {
+      if (!sig || !sig.from_id || sig.from_id === meetMyClientId) return;
+      const pid = sig.from_id;
+      const entry = meetPeerConns.get(pid) || _createMeetPc(pid);
+      try {
+        if (sig.type === 'offer' && sig.payload?.sdp) {
+          await entry.pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+          const ans = await entry.pc.createAnswer();
+          await entry.pc.setLocalDescription(ans);
+          for (const cand of entry.pendingIce.splice(0)) {
+            await entry.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          }
+          await fetch(`/api/meet/${encodeURIComponent(activeMeetCode)}/signal`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ from_id: meetMyClientId, from_name: myDisplayName, to_id: pid, type: 'answer', payload: { sdp: entry.pc.localDescription } }),
+          });
+        } else if (sig.type === 'answer' && sig.payload?.sdp) {
+          if (entry.pc.signalingState === 'have-local-offer') {
+            await entry.pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+            for (const cand of entry.pendingIce.splice(0)) {
+              await entry.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+            }
+          }
+        } else if (sig.type === 'ice' && sig.payload) {
+          if (entry.pc.remoteDescription) {
+            await entry.pc.addIceCandidate(new RTCIceCandidate(sig.payload)).catch(() => {});
+          } else {
+            entry.pendingIce.push(sig.payload);
+          }
+        }
+      } catch (e) {}
+    }
+
+    function _renderMeetGrid() {
+      const grid = document.getElementById('meet-grid');
+      if (!grid) return;
+      const list = meetParticipants.length ? meetParticipants : [{
+        client_id: meetMyClientId,
+        display_name: myDisplayName || 'You',
+        avatar_url: myAvatarUrl || '',
+        cam_on: meetCamOn,
+        mic_on: meetMicOn,
+        screen_on: meetScreenOn,
+        hand_raised: meetHandRaised,
+        is_host: activeMeetInfo?.host_id === meetMyClientId,
+      }];
+      const cnt = list.length;
+      const cntLbl = document.getElementById('meet-count-lbl');
+      if (cntLbl) cntLbl.textContent = `${cnt} in meeting`;
+      const pCnt = document.getElementById('meet-people-cnt');
+      if (pCnt) pCnt.textContent = String(cnt);
+
+      grid.className = 'meet-grid ' + (cnt <= 1 ? 'count-1' : (cnt === 2 ? 'count-2' : (cnt <= 4 ? 'count-4' : 'count-many')));
+      const activeIds = new Set(list.map(p => p.client_id));
+      grid.querySelectorAll('.meet-tile[data-pid]').forEach(el => {
+        if (!activeIds.has(el.getAttribute('data-pid'))) el.remove();
+      });
+
+      for (const p of list) {
+        const isMe = p.client_id === meetMyClientId;
+        let tile = grid.querySelector(`.meet-tile[data-pid="${CSS.escape(p.client_id)}"]`);
+        if (!tile) {
+          tile = document.createElement('div');
+          tile.className = 'meet-tile';
+          tile.setAttribute('data-pid', p.client_id);
+          tile.innerHTML = `
+            <video autoplay playsinline ${isMe ? 'muted' : ''}></video>
+            <div class="meet-tile-avatar"><span class="avatar-circle xl"></span></div>
+            <div class="meet-tile-label"></div>`;
+          grid.appendChild(tile);
+        }
+        const vid = tile.querySelector('video');
+        const avWrap = tile.querySelector('.meet-tile-avatar');
+        const avCircle = avWrap.querySelector('.avatar-circle');
+        const lbl = tile.querySelector('.meet-tile-label');
+
+        let stream = null;
+        let hasLiveVideo = false;
+        if (isMe) {
+          if (meetScreenOn && meetLocalScreenStream) { stream = meetLocalScreenStream; hasLiveVideo = true; }
+          else if (meetCamOn && meetLocalCamStream) { stream = meetLocalCamStream; hasLiveVideo = true; }
+        } else {
+          const entry = meetPeerConns.get(p.client_id);
+          if (entry && entry.remoteStream) {
+            stream = entry.remoteStream;
+            hasLiveVideo = (p.cam_on || p.screen_on) && entry.remoteStream.getVideoTracks().some(t => t.readyState === 'live');
+          }
+        }
+        if (vid && stream && vid.srcObject !== stream) {
+          vid.srcObject = stream;
+          vid.play?.().catch(() => {});
+        }
+        if (vid) vid.style.display = hasLiveVideo ? 'block' : 'none';
+        if (avWrap) avWrap.style.display = hasLiveVideo ? 'none' : 'flex';
+        setAvatarEl(avCircle, p.display_name, p.avatar_url);
+        tile.classList.toggle('screen-active', Boolean(p.screen_on));
+        const hostTag = p.is_host ? ' · Host' : '';
+        const micTag = p.mic_on ? '' : ' · Muted';
+        const handTag = p.hand_raised ? ' ✋' : '';
+        lbl.textContent = `${p.display_name}${isMe ? ' (You)' : ''}${hostTag}${micTag}${handTag}`;
+      }
+
+      const plist = document.getElementById('meet-participants-list');
+      if (plist) {
+        plist.innerHTML = list.map(p => `
+          <div class="meet-part-row">
+            <span class="avatar-circle sm">${avatarInnerHtml(p.display_name, p.avatar_url)}</span>
+            <div style="flex:1;min-width:0;">
+              <div style="font-weight:700;font-size:0.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.display_name)}${p.client_id === meetMyClientId ? ' (You)' : ''}</div>
+              <div style="font-size:0.7rem;color:#8696a0;">${p.is_host ? 'Host · ' : ''}${p.mic_on ? 'Mic On' : 'Muted'}${p.screen_on ? ' · Presenting' : ''}${p.hand_raised ? ' · Hand Raised ✋' : ''}</div>
+            </div>
+          </div>`).join('');
+      }
+    }
+
+    function toggleMeetDrawer() {
+      document.getElementById('meet-side-drawer')?.classList.toggle('open');
+    }
+
+    async function toggleMeetMic() {
+      if (!meetLocalMicStream && navigator.mediaDevices) {
+        try {
+          meetLocalMicStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          meetMicOn = true;
+          await _renegotiateAllMeetPeers();
+        } catch (e) {
+          return notify('Mic Unavailable', 'Could not access microphone.', 'warn');
+        }
+      } else if (meetLocalMicStream) {
+        meetMicOn = !meetMicOn;
+        meetLocalMicStream.getAudioTracks().forEach(t => { t.enabled = meetMicOn; });
+      }
+      _syncMeetControlButtons();
+      _renderMeetGrid();
+    }
+
+    async function toggleMeetCam() {
+      if (!meetCamOn) {
+        if (!navigator.mediaDevices) return notify('Camera Unavailable', 'Requires HTTPS or localhost.', 'warn');
+        try {
+          meetLocalCamStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          meetCamOn = true;
+          await _renegotiateAllMeetPeers();
+        } catch (e) {
+          return notify('Camera Error', 'Could not open camera.', 'warn');
+        }
+      } else {
+        meetCamOn = false;
+        if (meetLocalCamStream) { meetLocalCamStream.getTracks().forEach(t => t.stop()); meetLocalCamStream = null; }
+        await _renegotiateAllMeetPeers();
+      }
+      _syncMeetControlButtons();
+      _renderMeetGrid();
+    }
+
+    async function toggleMeetScreen() {
+      if (!meetScreenOn) {
+        if (!navigator.mediaDevices?.getDisplayMedia) return notify('Screen Share Unavailable', 'Not supported on this browser.', 'warn');
+        try {
+          meetLocalScreenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+          meetScreenOn = true;
+          meetLocalScreenStream.getVideoTracks()[0].onended = () => {
+            if (meetScreenOn) toggleMeetScreen();
+          };
+          await _renegotiateAllMeetPeers();
+        } catch (e) {
+          return;
+        }
+      } else {
+        meetScreenOn = false;
+        if (meetLocalScreenStream) { meetLocalScreenStream.getTracks().forEach(t => t.stop()); meetLocalScreenStream = null; }
+        await _renegotiateAllMeetPeers();
+      }
+      _syncMeetControlButtons();
+      _renderMeetGrid();
+    }
+
+    function toggleMeetHand() {
+      meetHandRaised = !meetHandRaised;
+      _syncMeetControlButtons();
+      _renderMeetGrid();
+    }
+
+    function _cleanupMeetingLocal() {
+      clearInterval(meetHeartbeatTimer);
+      clearInterval(meetClockTimer);
+      meetHeartbeatTimer = null;
+      meetClockTimer = null;
+      for (const entry of meetPeerConns.values()) {
+        try { entry.pc.close(); } catch (e) {}
+      }
+      meetPeerConns.clear();
+      if (meetLocalCamStream) { meetLocalCamStream.getTracks().forEach(t => t.stop()); meetLocalCamStream = null; }
+      if (meetLocalMicStream) { meetLocalMicStream.getTracks().forEach(t => t.stop()); meetLocalMicStream = null; }
+      if (meetLocalScreenStream) { meetLocalScreenStream.getTracks().forEach(t => t.stop()); meetLocalScreenStream = null; }
+      activeMeetCode = '';
+      activeMeetInfo = null;
+      meetParticipants = [];
+      document.getElementById('meet-overlay')?.classList.remove('active');
+      document.getElementById('meet-side-drawer')?.classList.remove('open');
+      _setCallUiActive(false);
+    }
+
+    async function leaveActiveMeeting(endForAll = false) {
+      if (endForAll && !confirm('End this meeting for all participants?')) return;
+      const code = activeMeetCode;
+      const cid = meetMyClientId;
+      _cleanupMeetingLocal();
+      if (code) {
+        fetch(`/api/meet/${encodeURIComponent(code)}/leave`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ client_id: cid, end_for_all: endForAll }),
+        }).catch(() => {});
+      }
+      notify(endForAll ? 'Meeting Ended' : 'Left Meeting', endForAll ? 'Meeting closed for everyone.' : 'You left the meeting.', 'info', 2500);
+    }
+
     (function init() {
       _setupWhatsAppUX();
       applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
+      updateProfileUI();
       refresh();
       discoverPeers(false);
       setPollInterval(1000);
+      const urlMeet = new URLSearchParams(location.search).get('meet');
+      if (urlMeet) {
+        setTimeout(() => openMeetLobbyByCode(urlMeet), 350);
+      }
       if (window.__SA_API__) {
         saRenderAuthState();
         saCheckSession();

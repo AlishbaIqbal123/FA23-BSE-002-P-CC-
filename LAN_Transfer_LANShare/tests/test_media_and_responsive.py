@@ -174,6 +174,29 @@ def test_whatsapp_media_preview_and_responsive_ui_invariants():
     assert ".list-select-bar" in css
     assert ".pin-badge" in css
 
+    # Profile picture upload/sync + Google Meet / Zoom open-link group meetings
+    for token in (
+        'id="profile-avatar-preview"',
+        'id="profile-pic-input"',
+        "handleProfileAvatarFile",
+        "_compressAvatarImage",
+        "avatarInnerHtml",
+        'id="meet-overlay"',
+        'id="meet-lobby-modal"',
+        "startGroupMeetingForActiveChat",
+        "openMeetLobbyByCode",
+        "copyMeetJoinLink",
+        "toggleMeetScreen",
+    ):
+        assert token in html
+    for css_token in (
+        ".profile-avatar-stage",
+        ".meet-overlay",
+        ".meet-grid",
+        ".meet-invite-card",
+    ):
+        assert css_token in css
+
 
 def test_group_strict_visibility_and_removed_member_sync(tmp_path: Path):
     state_file = tmp_path / "group_priv_state.json"
@@ -316,3 +339,210 @@ def test_neon_store_sanitizes_media_and_syncs_encrypted_text():
     h2.delete_group("NEON1", g["id"], actor_id=j1["client_id"])
     assert g["id"] not in pg.groups
     assert g["id"] in pg.deleted_groups
+
+
+def test_profile_avatar_cloud_and_local(tmp_path: Path):
+    import base64
+    avatar_data_uri = "data:image/png;base64," + base64.b64encode(TINY_PNG).decode("ascii")
+
+    # 1) Cloud mode: avatar_url saved on join & profile update, sanitized on invalid input, visible in peers & groups
+    hub = InMemoryCloudHub()
+    admin = SuperAdminManager(state_file=tmp_path / "sa_av.json")
+    app = create_lanshare_ui_app(
+        base_dir=tmp_path / "cloud_app",
+        auto_start_rx=False,
+        cloud_mode=True,
+        cloud_hub=hub,
+        admin_mgr=admin,
+    )
+    c = app.test_client()
+
+    ja = c.post("/api/cloud/join", json={
+        "room": "AVTR1",
+        "display_name": "Alice",
+        "avatar_url": avatar_data_uri,
+    }).get_json()
+    jb = c.post("/api/cloud/join", json={
+        "room": "AVTR1",
+        "display_name": "Bob",
+        "avatar_url": "javascript:alert(1)",  # must be stripped
+    }).get_json()
+    aid, bid = ja["client_id"], jb["client_id"]
+    assert ja["avatar_url"] == avatar_data_uri
+    assert jb["avatar_url"] == ""
+
+    # Create a group so Bob sees Alice's avatar both in peer list and group member roster
+    cg = c.post("/api/cloud/groups/create", json={
+        "room": "AVTR1",
+        "client_id": aid,
+        "creator_name": "Alice",
+        "name": "Design",
+        "member_ids": [bid],
+    }).get_json()
+    assert cg["ok"] is True
+
+    st_b = c.get(f"/api/cloud/status?room=AVTR1&client_id={bid}").get_json()
+    alice_peer = next(p for p in st_b["peers"] if p["ip"] == aid)
+    assert alice_peer["avatar_url"] == avatar_data_uri
+    grp_alice = next(m for m in st_b["groups"][0]["members"] if m["client_id"] == aid)
+    assert grp_alice["avatar_url"] == avatar_data_uri
+
+    # Bob updates profile with a valid avatar, then Alice removes hers
+    upd_b = c.post("/api/cloud/profile", json={
+        "room": "AVTR1",
+        "client_id": bid,
+        "display_name": "Bobby",
+        "avatar_url": avatar_data_uri,
+    }).get_json()
+    assert upd_b["ok"] is True
+    assert upd_b["avatar_url"] == avatar_data_uri
+
+    clr_a = c.post("/api/cloud/profile", json={
+        "room": "AVTR1",
+        "client_id": aid,
+        "display_name": "Alice",
+        "avatar_url": "",
+    }).get_json()
+    assert clr_a["ok"] is True
+    assert clr_a["avatar_url"] == ""
+
+    st_a = c.get(f"/api/cloud/status?room=AVTR1&client_id={aid}").get_json()
+    bob_peer = next(p for p in st_a["peers"] if p["ip"] == bid)
+    assert bob_peer["hostname"] == "Bobby"
+    assert bob_peer["avatar_url"] == avatar_data_uri
+
+    # 2) Local LAN mode: profile avatar persists in lanshare_profile.json and returns in /local/lanshare/status
+    local_app = create_lanshare_ui_app(base_dir=tmp_path / "local_app", auto_start_rx=False)
+    lc = local_app.test_client()
+    r = lc.post("/local/lanshare/profile", json={
+        "display_name": "My Laptop",
+        "avatar_url": avatar_data_uri,
+    })
+    assert r.status_code == 200
+    assert r.get_json()["avatar_url"] == avatar_data_uri
+    lst = lc.get("/local/lanshare/status").get_json()
+    assert lst["display_name"] == "My Laptop"
+    assert lst["avatar_url"] == avatar_data_uri
+    assert (tmp_path / "local_app" / "lanshare_profile.json").exists()
+
+
+def test_open_link_group_meeting_and_external_guest(tmp_path: Path):
+    import base64
+    avatar_data_uri = "data:image/png;base64," + base64.b64encode(TINY_PNG).decode("ascii")
+
+    hub = InMemoryCloudHub()
+    admin = SuperAdminManager(state_file=tmp_path / "sa_meet.json")
+    app = create_lanshare_ui_app(
+        base_dir=tmp_path / "meet_app",
+        auto_start_rx=False,
+        cloud_mode=True,
+        cloud_hub=hub,
+        admin_mgr=admin,
+    )
+    c = app.test_client()
+
+    # Alice joins a cloud room and creates a private group
+    ja = c.post("/api/cloud/join", json={"room": "MEETRM", "display_name": "Alice", "avatar_url": avatar_data_uri}).get_json()
+    aid = ja["client_id"]
+    grp = c.post("/api/cloud/groups/create", json={
+        "room": "MEETRM",
+        "client_id": aid,
+        "creator_name": "Alice",
+        "name": "Core Team",
+        "member_ids": [],
+    }).get_json()["group"]
+
+    # Alice creates a shareable open-link meeting tied to the group
+    created = c.post("/api/meet/create", json={
+        "title": "Core Team Sync",
+        "client_id": aid,
+        "display_name": "Alice",
+        "avatar_url": avatar_data_uri,
+        "room": "MEETRM",
+        "group_id": grp["id"],
+    })
+    assert created.status_code == 200
+    mdata = created.get_json()
+    code = mdata["meeting"]["code"]
+    assert code.startswith("MEET-")
+    assert mdata["meeting"]["title"] == "Core Team Sync"
+
+    # Alice posts a rich meeting invite message in the group chat
+    inv = c.post("/api/cloud/chat/send", json={
+        "room": "MEETRM",
+        "client_id": aid,
+        "sender_name": "Alice",
+        "group_id": grp["id"],
+        "text": f"Join Core Team Sync ({code})",
+        "kind": "meet",
+        "meet_code": code,
+        "meet_title": "Core Team Sync",
+    })
+    assert inv.status_code == 200
+    assert inv.get_json()["message"]["kind"] == "meet"
+    assert inv.get_json()["message"]["meet_code"] == code
+
+    # External guest (NEVER joined MEETRM or Core Team group!) opens the link and inspects lobby info
+    info = c.get(f"/api/meet/{code}")
+    assert info.status_code == 200
+    assert info.get_json()["meeting"]["title"] == "Core Team Sync"
+    assert info.get_json()["meeting"]["ended"] is False
+
+    # External guest joins directly with just the meeting link/code
+    g_join = c.post(f"/api/meet/{code}/join", json={
+        "display_name": "External Guest Zara",
+        "avatar_url": avatar_data_uri,
+        "cam_on": True,
+        "mic_on": True,
+    })
+    assert g_join.status_code == 200
+    gj = g_join.get_json()
+    gid_client = gj["client_id"]
+    assert gj["meeting"]["host_id"] == aid
+    assert len(gj["meeting"]["participants"]) == 2
+    assert any(p["display_name"] == "External Guest Zara" for p in gj["meeting"]["participants"])
+
+    # Guest raises hand and sends WebRTC offer signal to host Alice
+    hb_g = c.post(f"/api/meet/{code}/heartbeat", json={
+        "client_id": gid_client,
+        "cam_on": True,
+        "mic_on": False,
+        "screen_on": False,
+        "hand_raised": True,
+    }).get_json()
+    assert hb_g["ok"] is True
+
+    sig = c.post(f"/api/meet/{code}/signal", json={
+        "from_id": gid_client,
+        "from_name": "External Guest Zara",
+        "to_id": aid,
+        "type": "offer",
+        "payload": {"sdp": "v=0-fake-offer"},
+    })
+    assert sig.status_code == 200
+
+    # Host Alice heartbeats and receives both Zara's updated media flags AND the WebRTC offer signal
+    hb_a = c.post(f"/api/meet/{code}/heartbeat", json={
+        "client_id": aid,
+        "cam_on": True,
+        "mic_on": True,
+        "screen_on": True,
+    }).get_json()
+    assert hb_a["ok"] is True
+    zara = next(p for p in hb_a["participants"] if p["client_id"] == gid_client)
+    assert zara["mic_on"] is False
+    assert zara["hand_raised"] is True
+    assert len(hb_a["signals"]) == 1
+    assert hb_a["signals"][0]["type"] == "offer"
+    assert hb_a["signals"][0]["from_id"] == gid_client
+
+    # Host ends meeting for everyone -> subsequent join returns 410 Gone
+    end_res = c.post(f"/api/meet/{code}/leave", json={
+        "client_id": aid,
+        "end_for_all": True,
+    })
+    assert end_res.status_code == 200
+    assert end_res.get_json()["ended"] is True
+
+    late_join = c.post(f"/api/meet/{code}/join", json={"display_name": "Latecomer"})
+    assert late_join.status_code == 410

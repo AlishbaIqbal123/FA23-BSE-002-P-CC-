@@ -31,7 +31,7 @@ if str(ROOT) not in sys.path:
 from flask import Flask, Response, jsonify, make_response, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
-from lanshare.cloud_room import CLOUD_HUB, InMemoryCloudHub, PolicyError
+from lanshare.cloud_room import CLOUD_HUB, InMemoryCloudHub, PolicyError, sanitize_avatar_url
 from lanshare.super_admin import ADMIN_API_PREFIX, ADMIN_PORTAL_PATH, SUPER_ADMIN, SuperAdminManager
 from lanshare.engine import (
     LanShareReceiver, append_message, delete_message, edit_message,
@@ -272,6 +272,7 @@ def create_lanshare_ui_app(
 
     default_name = "Cloud Device" if in_cloud else socket.gethostname()
     saved_pin = ""
+    saved_avatar = ""
     if not in_cloud:
         for pf in (profile_file, legacy_profile):
             try:
@@ -282,10 +283,12 @@ def create_lanshare_ui_app(
                             default_name = str(pdata["display_name"]).strip()[:40]
                         if str(pdata.get("lock_pin", "")).strip():
                             saved_pin = str(pdata["lock_pin"]).strip()[:12]
+                        if str(pdata.get("avatar_url", "")).strip():
+                            saved_avatar = sanitize_avatar_url(pdata.get("avatar_url"))
                         break
             except Exception:  # noqa: BLE001
                 pass
-    profile_state = {"display_name": default_name, "lock_pin": saved_pin}
+    profile_state = {"display_name": default_name, "lock_pin": saved_pin, "avatar_url": saved_avatar}
 
     rx = LanShareReceiver(
         save_dir=save_dir,
@@ -995,6 +998,7 @@ def create_lanshare_ui_app(
                 client_ip=pub_ip,
                 pub_key_jwk=body.get("pub_key_jwk") if isinstance(body.get("pub_key_jwk"), dict) else None,
                 key_fingerprint=str(body.get("key_fingerprint") or ""),
+                avatar_url=body.get("avatar_url") if "avatar_url" in body else None,
                 admin_mgr=admin,
                 is_admin=bool(_current_admin()),
             )
@@ -1024,8 +1028,10 @@ def create_lanshare_ui_app(
             return _err(400, "Room code and client id are required.")
         if not name:
             return _err(400, "Display name cannot be empty.")
-        hub.rename_peer(room, cid, name)
-        return jsonify({"ok": True, "display_name": name})
+        has_avatar = "avatar_url" in body
+        avatar_val = sanitize_avatar_url(body.get("avatar_url")) if has_avatar else None
+        hub.rename_peer(room, cid, name, avatar_url=avatar_val)
+        return jsonify({"ok": True, "display_name": name, **({"avatar_url": avatar_val} if has_avatar else {})})
 
     @app.get("/api/cloud/status")
     def cloud_status():
@@ -1081,9 +1087,16 @@ def create_lanshare_ui_app(
         if len(voice) > 4_000_000 or (has_ct and len(str(e2ee.get("ct", ""))) > 5_500_000):
             return _err(400, "Message payload is too large.")
         kind = str(body.get("kind") or "text")
-        if kind not in ("text", "call", "voice"):
+        if kind not in ("text", "call", "voice", "meet"):
             kind = "text"
-        extra_meta = {"call_mode": str(body.get("call_mode") or "video")} if kind == "call" else None
+        extra_meta = None
+        if kind == "call":
+            extra_meta = {"call_mode": str(body.get("call_mode") or "video")}
+        elif kind == "meet":
+            extra_meta = {
+                "meet_code": str(body.get("meet_code") or "").strip().upper()[:16],
+                "meet_title": str(body.get("meet_title") or "Group Meeting").strip()[:80],
+            }
         try:
             entry = hub.add_message(
                 room_code=room,
@@ -1487,6 +1500,98 @@ def create_lanshare_ui_app(
         room = request.args.get("room", "LOCAL").strip().upper()
         cid = request.args.get("client_id", "").strip()
         return jsonify({"signals": hub.pop_rtc_signals(room, cid)})
+
+    # ------------------------------------------------------------------
+    # Google Meet / Zoom-Style Open-Link Group Meetings
+    # ------------------------------------------------------------------
+
+    @app.post("/api/meet/create")
+    def meet_create():
+        body = _jbody()
+        try:
+            m = hub.create_meeting(
+                host_id=str(body.get("client_id") or ""),
+                host_name=str(body.get("display_name") or profile_state["display_name"]),
+                title=str(body.get("title") or "Group Meeting"),
+                room_code=str(body.get("room") or ""),
+                group_id=str(body.get("group_id") or ""),
+                avatar_url=str(body.get("avatar_url") or ""),
+                admin_mgr=admin,
+                is_admin=bool(_current_admin()),
+            )
+            return jsonify({"ok": True, "meeting": m})
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+
+    @app.get("/api/meet/<code>")
+    def meet_info(code: str):
+        info = hub.get_meeting_info(code)
+        if not info:
+            return _err(404, "Meeting not found or has ended.")
+        return jsonify({"ok": True, "meeting": info})
+
+    @app.post("/api/meet/<code>/join")
+    def meet_join(code: str):
+        body = _jbody()
+        try:
+            res = hub.join_meeting(
+                code=code,
+                client_id=str(body.get("client_id") or ""),
+                display_name=str(body.get("display_name") or "Guest"),
+                avatar_url=str(body.get("avatar_url") or ""),
+                cam_on=bool(body.get("cam_on", True)),
+                mic_on=bool(body.get("mic_on", True)),
+                screen_on=bool(body.get("screen_on", False)),
+                admin_mgr=admin,
+                is_admin=bool(_current_admin()),
+            )
+            return jsonify(res)
+        except KeyError as exc:
+            return _err(404, str(exc))
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+
+    @app.post("/api/meet/<code>/heartbeat")
+    def meet_heartbeat(code: str):
+        body = _jbody()
+        res = hub.heartbeat_meeting(
+            code=code,
+            client_id=str(body.get("client_id") or ""),
+            display_name=str(body.get("display_name") or ""),
+            avatar_url=body.get("avatar_url") if "avatar_url" in body else None,
+            cam_on=body.get("cam_on") if "cam_on" in body else None,
+            mic_on=body.get("mic_on") if "mic_on" in body else None,
+            screen_on=body.get("screen_on") if "screen_on" in body else None,
+            hand_raised=body.get("hand_raised") if "hand_raised" in body else None,
+        )
+        return jsonify(res)
+
+    @app.post("/api/meet/<code>/signal")
+    def meet_signal(code: str):
+        body = _jbody()
+        from_id = str(body.get("from_id") or "").strip()
+        sig_type = str(body.get("type") or "").strip()
+        if not from_id or not sig_type:
+            return _err(400, "from_id and type are required.")
+        item = hub.push_meeting_signal(
+            code=code,
+            from_id=from_id,
+            from_name=str(body.get("from_name") or "Guest"),
+            to_id=str(body.get("to_id") or "*"),
+            sig_type=sig_type,
+            payload=body.get("payload"),
+        )
+        return jsonify({"ok": True, "id": item["id"]})
+
+    @app.post("/api/meet/<code>/leave")
+    def meet_leave(code: str):
+        body = _jbody()
+        res = hub.leave_meeting(
+            code=code,
+            client_id=str(body.get("client_id") or ""),
+            end_for_all=bool(body.get("end_for_all", False)),
+        )
+        return jsonify(res)
 
     # ------------------------------------------------------------------
     # Local LAN / Desktop + Mobile Wi-Fi Endpoints
@@ -2059,16 +2164,22 @@ def create_lanshare_ui_app(
         if not clean:
             return _err(400, "Display name cannot be empty.")
         profile_state["display_name"] = clean
+        if "avatar_url" in body:
+            profile_state["avatar_url"] = sanitize_avatar_url(body.get("avatar_url"))
         if not in_cloud:
             try:
                 profile_file.parent.mkdir(parents=True, exist_ok=True)
                 profile_file.write_text(
-                    json.dumps({"display_name": clean, "lock_pin": profile_state.get("lock_pin", "")}),
+                    json.dumps({
+                        "display_name": clean,
+                        "lock_pin": profile_state.get("lock_pin", ""),
+                        "avatar_url": profile_state.get("avatar_url", ""),
+                    }),
                     encoding="utf-8",
                 )
             except OSError:
                 pass
-        return jsonify({"ok": True, "display_name": clean})
+        return jsonify({"ok": True, "display_name": clean, "avatar_url": profile_state.get("avatar_url", "")})
 
     @app.post("/local/lanshare/peer/state")
     def set_peer_state():
@@ -2187,6 +2298,7 @@ def create_lanshare_ui_app(
             "ui_port": request.host.split(":")[-1] if ":" in request.host else "8446",
             "role": role_state["role"],
             "display_name": profile_state["display_name"],
+            "avatar_url": profile_state.get("avatar_url", ""),
             "has_lock_pin": bool(profile_state.get("lock_pin")),
             "is_admin": False if in_cloud else is_admin(),
             "super_admin": bool(_current_admin()),

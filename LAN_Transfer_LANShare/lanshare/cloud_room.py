@@ -43,6 +43,25 @@ def dm_conv_id(cid_a: str, cid_b: str) -> str:
     return f"dm:{a}:{b}"
 
 
+def sanitize_avatar_url(raw: Any) -> str:
+    """Allow safe compressed image data URLs (up to ~65 KB) or empty string."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if len(s) > 90_000:
+        return ""
+    low = s.lower()
+    if low.startswith((
+        "data:image/png;base64,",
+        "data:image/jpeg;base64,",
+        "data:image/jpg;base64,",
+        "data:image/webp;base64,",
+        "data:image/gif;base64,",
+    )):
+        return s
+    return ""
+
+
 class PolicyError(ValueError):
     """Raised when an action is blocked by a Super Admin, room, or group policy."""
 
@@ -60,6 +79,7 @@ class InMemoryCloudHub:
         self._pg: NeonPostgresStore | None = pg_store if pg_store is not None else (NeonPostgresStore() if use_pg else None)
         self._pg_last_sync: dict[str, float] = {}
         self._rooms: dict[str, dict[str, Any]] = {}
+        self._meetings: dict[str, dict[str, Any]] = {}
         self._files: dict[str, dict[str, Any]] = {}
         self._total_file_bytes = 0
         self._msg_timestamps: dict[str, deque[float]] = {}
@@ -309,6 +329,7 @@ class InMemoryCloudHub:
         client_ip: str = "",
         pub_key_jwk: dict[str, Any] | None = None,
         key_fingerprint: str = "",
+        avatar_url: str | None = None,
         admin_mgr=None,
         is_admin: bool = False,
     ) -> dict[str, Any]:
@@ -344,12 +365,14 @@ class InMemoryCloudHub:
 
             clean_name = (display_name or "Device").strip()[:40] or "Device"
             prev_peer = room["peers"].get(cid, {})
+            clean_avatar = sanitize_avatar_url(avatar_url) if avatar_url is not None else prev_peer.get("avatar_url", "")
             room["peers"][cid] = {
                 "ip": cid,
                 "client_ip": client_ip or prev_peer.get("client_ip", ""),
                 "port": 0,
                 "hostname": clean_name,
                 "remote_name": clean_name,
+                "avatar_url": clean_avatar,
                 "device_type": device_type if device_type in ("mobile", "desktop") else "desktop",
                 "role": prev_peer.get("role", "user"),
                 "pub_key_jwk": pub_key_jwk if isinstance(pub_key_jwk, dict) else prev_peer.get("pub_key_jwk"),
@@ -364,7 +387,7 @@ class InMemoryCloudHub:
                 assert self._pg is not None
                 self._pg.upsert_room(room)
                 self._pg.upsert_peer(room["code"], cid, room["peers"][cid])
-            return {"room": room["code"], "client_id": cid, "display_name": clean_name}
+            return {"room": room["code"], "client_id": cid, "display_name": clean_name, "avatar_url": clean_avatar}
 
     def update_peer_key(
         self,
@@ -390,7 +413,7 @@ class InMemoryCloudHub:
                 self._pg.upsert_peer(room["code"], client_id, peer)
             return True
 
-    def rename_peer(self, room_code: str, client_id: str, display_name: str) -> bool:
+    def rename_peer(self, room_code: str, client_id: str, display_name: str, avatar_url: str | None = None) -> bool:
         clean = (display_name or "").strip()[:40]
         if not clean or not client_id:
             return False
@@ -402,6 +425,8 @@ class InMemoryCloudHub:
                 peer = {"ip": client_id, "port": 0, "transport": "cloud", "device_type": "desktop", "role": "user"}
             peer["hostname"] = clean
             peer["remote_name"] = clean
+            if avatar_url is not None:
+                peer["avatar_url"] = sanitize_avatar_url(avatar_url)
             peer["online"] = True
             peer["last_seen"] = time.strftime("%H:%M")
             peer["last_seen_ts"] = time.time()
@@ -410,6 +435,8 @@ class InMemoryCloudHub:
             for g in room.get("groups", {}).values():
                 if client_id in g["members"]:
                     g["members"][client_id]["name"] = clean
+                    if avatar_url is not None:
+                        g["members"][client_id]["avatar_url"] = peer.get("avatar_url", "")
                     if self._pg_enabled():
                         assert self._pg is not None
                         self._pg.upsert_group(g)
@@ -493,6 +520,7 @@ class InMemoryCloudHub:
             members_out.append({
                 "client_id": mid,
                 "name": p.get("hostname") or minfo.get("name") or mid,
+                "avatar_url": p.get("avatar_url") or minfo.get("avatar_url") or "",
                 "role": minfo.get("role", "member"),
                 "online": is_on,
                 "device_type": p.get("device_type", "desktop"),
@@ -531,6 +559,7 @@ class InMemoryCloudHub:
                     "port": 0,
                     "hostname": p.get("hostname", cid),
                     "remote_name": p.get("remote_name", cid),
+                    "avatar_url": p.get("avatar_url", ""),
                     "device_type": p.get("device_type", "desktop"),
                     "role": p.get("role", "user"),
                     "muted": bool(admin_mgr and admin_mgr.is_muted(cid)),
@@ -1593,11 +1622,12 @@ class InMemoryCloudHub:
     def pop_rtc_signals(self, room_code: str, client_id: str) -> list[dict[str, Any]]:
         if not room_code or not client_id:
             return []
+        norm_code = room_code.strip().upper()[:12]
         if self._pg_enabled():
             assert self._pg is not None
-            return self._pg.pop_rtc_signals(room_code.strip().upper(), client_id)
+            return self._pg.pop_rtc_signals(norm_code, client_id)
         with self._lock:
-            room = self._rooms.get(room_code.upper())
+            room = self._rooms.get(norm_code)
             if not room or "rtc_signals" not in room:
                 return []
             now = time.time()
@@ -1618,6 +1648,264 @@ class InMemoryCloudHub:
                     keep.append(s)
             room["rtc_signals"] = keep
             return [{k: v for k, v in item.items() if k != "_seen"} for item in out]
+
+    # --- Google Meet / Zoom-Style Open-Link Group Meetings ---
+
+    def _norm_meet_code(self, raw: str) -> str:
+        clean = "".join(ch for ch in (raw or "").strip().upper() if ch.isalnum() or ch == "-")[:16]
+        return clean
+
+    def _load_meeting_locked(self, code: str) -> dict[str, Any] | None:
+        c = self._norm_meet_code(code)
+        if not c:
+            return None
+        if self._pg_enabled():
+            assert self._pg is not None
+            snap = self._pg.load_meeting(c)
+            if snap:
+                self._meetings[c] = snap
+        return self._meetings.get(c)
+
+    def _serialize_meeting_locked(self, m: dict[str, Any]) -> dict[str, Any]:
+        now = time.time()
+        parts_out = []
+        stale_ids = []
+        for cid, p in (m.get("participants") or {}).items():
+            if now - float(p.get("last_seen_ts", 0)) > 30.0:
+                stale_ids.append(cid)
+                continue
+            parts_out.append({
+                "client_id": cid,
+                "display_name": p.get("display_name") or cid,
+                "avatar_url": p.get("avatar_url") or "",
+                "cam_on": bool(p.get("cam_on", False)),
+                "mic_on": bool(p.get("mic_on", True)),
+                "screen_on": bool(p.get("screen_on", False)),
+                "hand_raised": bool(p.get("hand_raised", False)),
+                "is_host": cid == m.get("host_id"),
+                "joined_at": float(p.get("joined_at", now)),
+            })
+        for cid in stale_ids:
+            m["participants"].pop(cid, None)
+        parts_out.sort(key=lambda x: (not x["is_host"], x["joined_at"]))
+        return {
+            "code": m["code"],
+            "title": m.get("title") or "Group Meeting",
+            "host_id": m.get("host_id") or "",
+            "host_name": m.get("host_name") or "Host",
+            "room_code": m.get("room_code") or "",
+            "group_id": m.get("group_id") or "",
+            "ended": bool(m.get("ended", False)),
+            "created_at": float(m.get("created_at", now)),
+            "participant_count": len(parts_out),
+            "participants": parts_out,
+            "join_path": f"/?meet={m['code']}",
+        }
+
+    def create_meeting(
+        self,
+        host_id: str,
+        host_name: str,
+        title: str = "Group Meeting",
+        room_code: str = "",
+        group_id: str = "",
+        avatar_url: str = "",
+        admin_mgr=None,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
+        if not is_admin and admin_mgr is not None:
+            pol = admin_mgr.get_policies()
+            if pol.get("maintenance_mode"):
+                raise PolicyError(pol.get("maintenance_message") or "Maintenance mode is active.", 503)
+            if not pol.get("allow_video_calls", True):
+                raise PolicyError("Meetings & video calls are disabled by Super Admin.", 403)
+        cid = (host_id or "").strip() or uuid.uuid4().hex[:12]
+        cname = (host_name or "Host").strip()[:40] or "Host"
+        clean_title = (title or "Group Meeting").strip()[:80] or "Group Meeting"
+        code = "MEET-" + _gen_room_code(6)
+        now = time.time()
+        with self._lock:
+            meeting = {
+                "code": code,
+                "title": clean_title,
+                "host_id": cid,
+                "host_name": cname,
+                "room_code": (room_code or "").strip().upper(),
+                "group_id": (group_id or "").strip(),
+                "ended": False,
+                "created_at": now,
+                "updated_at": now,
+                "participants": {
+                    cid: {
+                        "client_id": cid,
+                        "display_name": cname,
+                        "avatar_url": sanitize_avatar_url(avatar_url),
+                        "cam_on": True,
+                        "mic_on": True,
+                        "screen_on": False,
+                        "hand_raised": False,
+                        "joined_at": now,
+                        "last_seen_ts": now,
+                    }
+                },
+            }
+            self._meetings[code] = meeting
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_meeting(meeting)
+            return self._serialize_meeting_locked(meeting)
+
+    def get_meeting_info(self, code: str) -> dict[str, Any] | None:
+        with self._lock:
+            m = self._load_meeting_locked(code)
+            if not m:
+                return None
+            return self._serialize_meeting_locked(m)
+
+    def join_meeting(
+        self,
+        code: str,
+        client_id: str = "",
+        display_name: str = "Guest",
+        avatar_url: str = "",
+        cam_on: bool = True,
+        mic_on: bool = True,
+        screen_on: bool = False,
+        admin_mgr=None,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
+        if not is_admin and admin_mgr is not None:
+            pol = admin_mgr.get_policies()
+            if pol.get("maintenance_mode"):
+                raise PolicyError(pol.get("maintenance_message") or "Maintenance mode is active.", 503)
+            if not pol.get("allow_video_calls", True):
+                raise PolicyError("Meetings & video calls are disabled by Super Admin.", 403)
+        c = self._norm_meet_code(code)
+        cid = (client_id or "").strip() or ("guest_" + uuid.uuid4().hex[:10])
+        cname = (display_name or "Guest").strip()[:40] or "Guest"
+        now = time.time()
+        with self._lock:
+            m = self._load_meeting_locked(c)
+            if not m:
+                raise KeyError("Meeting not found or has ended.")
+            if m.get("ended"):
+                raise PolicyError("This meeting has been ended by the host.", 410)
+            prev = (m.get("participants") or {}).get(cid, {})
+            m.setdefault("participants", {})[cid] = {
+                "client_id": cid,
+                "display_name": cname,
+                "avatar_url": sanitize_avatar_url(avatar_url) if avatar_url else prev.get("avatar_url", ""),
+                "cam_on": bool(cam_on),
+                "mic_on": bool(mic_on),
+                "screen_on": bool(screen_on),
+                "hand_raised": bool(prev.get("hand_raised", False)),
+                "joined_at": float(prev.get("joined_at", now)),
+                "last_seen_ts": now,
+            }
+            m["updated_at"] = now
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_meeting(m)
+            return {"ok": True, "client_id": cid, "meeting": self._serialize_meeting_locked(m)}
+
+    def heartbeat_meeting(
+        self,
+        code: str,
+        client_id: str,
+        display_name: str = "",
+        avatar_url: str | None = None,
+        cam_on: bool | None = None,
+        mic_on: bool | None = None,
+        screen_on: bool | None = None,
+        hand_raised: bool | None = None,
+    ) -> dict[str, Any]:
+        c = self._norm_meet_code(code)
+        cid = (client_id or "").strip()
+        now = time.time()
+        with self._lock:
+            m = self._load_meeting_locked(c)
+            if not m:
+                return {"ok": False, "ended": True, "participants": [], "signals": []}
+            if m.get("ended"):
+                return {"ok": False, "ended": True, "meeting": self._serialize_meeting_locked(m), "participants": [], "signals": []}
+            if cid:
+                p = m.setdefault("participants", {}).get(cid)
+                if p is None:
+                    p = {
+                        "client_id": cid,
+                        "display_name": (display_name or "Guest").strip()[:40] or "Guest",
+                        "avatar_url": sanitize_avatar_url(avatar_url) if avatar_url else "",
+                        "cam_on": bool(cam_on) if cam_on is not None else False,
+                        "mic_on": bool(mic_on) if mic_on is not None else True,
+                        "screen_on": bool(screen_on) if screen_on is not None else False,
+                        "hand_raised": bool(hand_raised) if hand_raised is not None else False,
+                        "joined_at": now,
+                        "last_seen_ts": now,
+                    }
+                    m["participants"][cid] = p
+                else:
+                    if display_name:
+                        p["display_name"] = display_name.strip()[:40] or p["display_name"]
+                    if avatar_url is not None:
+                        p["avatar_url"] = sanitize_avatar_url(avatar_url)
+                    if cam_on is not None:
+                        p["cam_on"] = bool(cam_on)
+                    if mic_on is not None:
+                        p["mic_on"] = bool(mic_on)
+                    if screen_on is not None:
+                        p["screen_on"] = bool(screen_on)
+                    if hand_raised is not None:
+                        p["hand_raised"] = bool(hand_raised)
+                    p["last_seen_ts"] = now
+                m["updated_at"] = now
+                if self._pg_enabled():
+                    assert self._pg is not None
+                    self._pg.upsert_meeting(m)
+            ser = self._serialize_meeting_locked(m)
+        signals = self.pop_rtc_signals(c, cid) if cid else []
+        return {"ok": True, "ended": False, "meeting": ser, "participants": ser["participants"], "signals": signals}
+
+    def leave_meeting(self, code: str, client_id: str, end_for_all: bool = False) -> dict[str, Any]:
+        c = self._norm_meet_code(code)
+        cid = (client_id or "").strip()
+        with self._lock:
+            m = self._load_meeting_locked(c)
+            if not m:
+                return {"ok": True, "ended": True}
+            if end_for_all and cid and cid == m.get("host_id"):
+                m["ended"] = True
+                m["participants"] = {}
+                m["updated_at"] = time.time()
+                if self._pg_enabled():
+                    assert self._pg is not None
+                    self._pg.upsert_meeting(m)
+                return {"ok": True, "ended": True}
+            m.get("participants", {}).pop(cid, None)
+            m["updated_at"] = time.time()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_meeting(m)
+            return {"ok": True, "ended": bool(m.get("ended", False))}
+
+    def push_meeting_signal(
+        self,
+        code: str,
+        from_id: str,
+        from_name: str,
+        to_id: str,
+        sig_type: str,
+        payload: Any = None,
+    ) -> dict[str, Any]:
+        c = self._norm_meet_code(code)
+        return self.push_rtc_signal(
+            room_code=c,
+            from_id=from_id,
+            from_name=from_name,
+            to_id=to_id,
+            sig_type=sig_type,
+            payload=payload,
+            is_admin=True,
+        )
 
     # --- Super Admin Governance & Telemetry APIs (Privacy-Preserving for E2EE) ---
 

@@ -139,6 +139,11 @@ class NeonPostgresStore:
                         data JSONB NOT NULL,
                         updated_at DOUBLE PRECISION NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS lanshare_meetings (
+                        code TEXT PRIMARY KEY,
+                        data JSONB NOT NULL,
+                        updated_at DOUBLE PRECISION NOT NULL
+                    );
                     """
                 )
             self._schema_ready = True
@@ -514,3 +519,51 @@ class NeonPostgresStore:
                     return row[0] if isinstance(row[0], dict) else json.loads(row[0])
         except Exception:  # noqa: BLE001
             return None
+
+    # --- Google Meet / Zoom-Style Group Meetings ---
+
+    def upsert_meeting(self, meeting: dict[str, Any]) -> None:
+        if not self.enabled or not meeting.get("code"):
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_meetings (code, data, updated_at)
+                        VALUES (%s, %s::jsonb, %s)
+                        ON CONFLICT (code) DO UPDATE
+                        SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at
+                        """,
+                        (meeting["code"], json.dumps(meeting), float(meeting.get("updated_at", time.time()))),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def load_meeting(self, code: str) -> dict[str, Any] | None:
+        if not self.enabled or not code:
+            return None
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("SELECT data FROM lanshare_meetings WHERE code = %s", (code,))
+                    row = cur.fetchone()
+                    if not row:
+                        return None
+                    return row[0] if isinstance(row[0], dict) else json.loads(row[0])
+        except Exception:  # noqa: BLE001
+            return None
+
+    def delete_meeting(self, code: str) -> None:
+        if not self.enabled or not code:
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM lanshare_meetings WHERE code = %s", (code,))
+                    cur.execute("DELETE FROM lanshare_rtc_signals WHERE room_code = %s", (f"MEET:{code}",))
+        except Exception:  # noqa: BLE001
+            pass

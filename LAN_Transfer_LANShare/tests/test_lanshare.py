@@ -342,7 +342,9 @@ def test_lanshare_multi_device_transfer_and_chat(tmp_path: Path):
 
 
 def test_flask_cloud_room_mobile_and_chunked_transfer():
-    app = create_lanshare_ui_app(cloud_mode=True)
+    from lanshare.cloud_room import InMemoryCloudHub
+
+    app = create_lanshare_ui_app(cloud_mode=True, cloud_hub=InMemoryCloudHub())
     c = TestClient(app)
 
     st = c.get("/local/lanshare/status")
