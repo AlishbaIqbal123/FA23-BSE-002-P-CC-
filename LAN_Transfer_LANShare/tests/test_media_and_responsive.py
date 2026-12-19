@@ -150,7 +150,7 @@ def test_whatsapp_media_preview_and_responsive_ui_invariants():
     ):
         assert css_token in css
 
-    # Anti-blink incremental DOM patching & opt-in group member selection (never pre-checked!)
+    # Anti-blink incremental DOM patching, opt-in group members, local IndexedDB media vault & opposite-side call toast guard
     assert 'class="cg-mem-chk" value="${esc(p.ip)}" checked' not in html
     for token in (
         "function _msgRenderSig(",
@@ -158,8 +158,13 @@ def test_whatsapp_media_preview_and_responsive_ui_invariants():
         "dataset.renderSig",
         "removed_groups",
         "updateCreateGroupCount",
+        "const LocalMediaDB =",
+        "LANShareMediaVaultV1",
+        "callUiGuardUntil",
+        "_setCallUiActive",
     ):
         assert token in html
+    assert "body.in-call-ui .toast-stack" in css
 
 
 def test_group_strict_visibility_and_removed_member_sync(tmp_path: Path):

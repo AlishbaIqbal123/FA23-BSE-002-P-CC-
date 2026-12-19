@@ -1540,13 +1540,115 @@
       return m.text || '';
     }
 
+    /* ---- WhatsApp-Style Local Device Media Vault (IndexedDB) ---- */
+    const LocalMediaDB = {
+      dbName: 'LANShareMediaVaultV1',
+      storeName: 'media',
+      maxItems: 250,
+      _dbPromise: null,
+
+      open() {
+        if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+        if (this._dbPromise) return this._dbPromise;
+        this._dbPromise = new Promise((resolve) => {
+          try {
+            const req = indexedDB.open(this.dbName, 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains(this.storeName)) {
+                const st = db.createObjectStore(this.storeName, { keyPath: 'id' });
+                st.createIndex('savedAt', 'savedAt', { unique: false });
+              }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
+          } catch (e) {
+            resolve(null);
+          }
+        });
+        return this._dbPromise;
+      },
+
+      async put(id, blob, mime = '', filename = '') {
+        if (!id || !blob) return false;
+        const db = await this.open();
+        if (!db) return false;
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction(this.storeName, 'readwrite');
+            const st = tx.objectStore(this.storeName);
+            st.put({ id, blob, mime: mime || blob.type || 'application/octet-stream', filename, savedAt: Date.now() });
+            tx.oncomplete = () => {
+              this._prune().catch(() => {});
+              resolve(true);
+            };
+            tx.onerror = () => resolve(false);
+          } catch (e) {
+            resolve(false);
+          }
+        });
+      },
+
+      async get(id) {
+        if (!id) return null;
+        const db = await this.open();
+        if (!db) return null;
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction(this.storeName, 'readonly');
+            const req = tx.objectStore(this.storeName).get(id);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+          } catch (e) {
+            resolve(null);
+          }
+        });
+      },
+
+      async del(id) {
+        if (!id) return;
+        const db = await this.open();
+        if (!db) return;
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction(this.storeName, 'readwrite');
+            tx.objectStore(this.storeName).delete(id);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          } catch (e) {
+            resolve();
+          }
+        });
+      },
+
+      async _prune() {
+        const db = await this.open();
+        if (!db) return;
+        const tx = db.transaction(this.storeName, 'readwrite');
+        const st = tx.objectStore(this.storeName);
+        const countReq = st.count();
+        countReq.onsuccess = () => {
+          let excess = (countReq.result || 0) - this.maxItems;
+          if (excess <= 0) return;
+          const idx = st.index('savedAt');
+          idx.openCursor().onsuccess = (ev) => {
+            const cur = ev.target.result;
+            if (cur && excess > 0) {
+              cur.delete();
+              excess -= 1;
+              cur.continue();
+            }
+          };
+        };
+      },
+    };
+
     function _inlineMediaUrl(m) {
       if (!m) return '';
+      const cached = decryptedMediaCache.get(m.id);
+      if (cached && cached.status === 'ready' && cached.url) return cached.url;
       const isEnc = Boolean(m.e2ee_file && m.file_iv);
-      if (isEnc) {
-        const cached = decryptedMediaCache.get(m.id);
-        return (cached && cached.status === 'ready') ? cached.url : '';
-      }
+      if (isEnc) return '';
       const mime = inferFileMime(m.file_name, m.file_mime);
       if (m.file_b64) return `data:${mime};base64,${m.file_b64}`;
       if (m.preview_url) return m.preview_url;
@@ -1580,7 +1682,7 @@
     }
 
     async function _ensureDecryptedMediaUrl(m, force = false) {
-      if (!m || !m.id || !m.e2ee_file || !m.file_iv || !m.download_url) return '';
+      if (!m || !m.id) return '';
       const existing = decryptedMediaCache.get(m.id);
       if (existing) {
         if (existing.status === 'ready') return existing.url;
@@ -1589,7 +1691,22 @@
       }
       decryptedMediaCache.set(m.id, { url: '', mime: inferFileMime(m.file_name, m.file_mime), status: 'loading' });
       try {
+        // 1. WhatsApp-style local device vault check first (instant offline preview!)
+        const localRec = await LocalMediaDB.get(m.id);
+        if (localRec && localRec.blob) {
+          const url = URL.createObjectURL(localRec.blob);
+          decryptedMediaCache.set(m.id, { url, mime: localRec.mime || localRec.blob.type, status: 'ready' });
+          lastRenderedMsgSig = '';
+          renderMessages(allMessages);
+          return url;
+        }
+        if (!m.e2ee_file || !m.file_iv || !m.download_url) {
+          decryptedMediaCache.delete(m.id);
+          return '';
+        }
+        // 2. Fetch encrypted blob, decrypt locally on device, and persist into device vault
         const blob = await _decryptMediaBlob(m);
+        LocalMediaDB.put(m.id, blob, blob.type, m.file_name || '').catch(() => {});
         const url = URL.createObjectURL(blob);
         decryptedMediaCache.set(m.id, { url, mime: blob.type, status: 'ready' });
         lastRenderedMsgSig = '';
@@ -1614,16 +1731,24 @@
 
     async function downloadEncryptedCloudFile(msgId) {
       const m = findMsgById(msgId);
-      if (!m || !m.download_url) return notify('Download Error', 'File link unavailable.', 'err');
+      if (!m) return notify('Download Error', 'File unavailable.', 'err');
       try {
         const cached = decryptedMediaCache.get(m.id);
         let url = (cached && cached.status === 'ready') ? cached.url : '';
         let shouldRevoke = false;
         if (!url) {
-          notify('Decrypting File', `Downloading & decrypting ${m.file_name || 'file'}...`, 'info', 2500);
-          const blob = await _decryptMediaBlob(m);
-          url = URL.createObjectURL(blob);
-          shouldRevoke = true;
+          const localRec = await LocalMediaDB.get(m.id);
+          if (localRec && localRec.blob) {
+            url = URL.createObjectURL(localRec.blob);
+            decryptedMediaCache.set(m.id, { url, mime: localRec.mime || localRec.blob.type, status: 'ready' });
+          } else {
+            if (!m.download_url) return notify('Download Error', 'File link unavailable.', 'err');
+            notify('Decrypting File', `Downloading & decrypting ${m.file_name || 'file'}...`, 'info', 2500);
+            const blob = await _decryptMediaBlob(m);
+            LocalMediaDB.put(m.id, blob, blob.type, m.file_name || '').catch(() => {});
+            url = URL.createObjectURL(blob);
+            decryptedMediaCache.set(m.id, { url, mime: blob.type, status: 'ready' });
+          }
         }
         const a = document.createElement('a');
         a.href = url;
@@ -1797,13 +1922,19 @@
       applyTheme(cur === 'light' ? 'dark' : 'light');
     }
 
+    let callUiGuardUntil = 0;
+    function _setCallUiActive(active) {
+      document.body.classList.toggle('in-call-ui', Boolean(active));
+      if (active) callUiGuardUntil = Math.max(callUiGuardUntil, Date.now() + 450);
+    }
+
     function notify(title, msg, kind = 'info', ms = 4000) {
       const stack = document.getElementById('toast-stack');
       if (!stack) return;
       const el = document.createElement('div');
       el.className = `toast ${kind}`;
       el.innerHTML = `<div><strong>${esc(title)}</strong><div class="metric-sub">${esc(msg)}</div></div>
-        <button class="icon-btn" style="width:24px;height:24px;" onclick="this.parentElement.remove()">&#10005;</button>`;
+        <button class="icon-btn" style="width:24px;height:24px;" onclick="event.stopPropagation(); callUiGuardUntil=Date.now()+400; this.parentElement.remove()">&#10005;</button>`;
       stack.appendChild(el);
       if (ms > 0) setTimeout(() => el.remove(), ms);
     }
@@ -2976,6 +3107,8 @@
       if (isCloudMode) {
         markCloudMsgDeleted(id);
         cloudDmStore.delete(id);
+        decryptedMediaCache.delete(id);
+        LocalMediaDB.del(id).catch(() => {});
         for (const g of cloudGroupStore.values()) g._msgMap?.delete(id);
         const target = _getActiveCloudTarget();
         await fetch('/api/cloud/chat/delete', {
@@ -3246,6 +3379,7 @@
           }
         }
         markCloudMsgsDeleted(removedIds);
+        removedIds.forEach(rid => { decryptedMediaCache.delete(rid); LocalMediaDB.del(rid).catch(() => {}); });
         _saveCloudLocalState();
         _rebuildAllMessagesFromStores();
         lastRenderedMsgSig = '';
@@ -3585,6 +3719,7 @@
       lastTxState = { active: false };
       if (!r.ok) return notify('Upload Failed', d.detail || 'Error uploading file.', 'err');
       if (d.message?.id) {
+        LocalMediaDB.put(d.message.id, file, fileMime, file.name).catch(() => {});
         if (isImageFile(file.name, fileMime) || isVideoFile(file.name, fileMime) || isAudioFile(file.name, fileMime)) {
           decryptedMediaCache.set(d.message.id, { url: URL.createObjectURL(file), mime: fileMime, status: 'ready' });
         }
@@ -3687,6 +3822,7 @@
         const compData = await compRes.json().catch(() => ({}));
         lastTxState = { active: false };
         if (compData.message?.id) {
+          LocalMediaDB.put(compData.message.id, file, fileMime, file.name).catch(() => {});
           if (isImageFile(file.name, fileMime) || isVideoFile(file.name, fileMime) || isAudioFile(file.name, fileMime)) {
             decryptedMediaCache.set(compData.message.id, { url: URL.createObjectURL(file), mime: fileMime, status: 'ready' });
           }
@@ -4991,6 +5127,7 @@
         : (rtcScreenOn ? 'Sharing Screen · Ringing...' : 'Video Calling...');
       document.getElementById('call-status-lbl').textContent = callDesc;
       document.getElementById('call-overlay')?.classList.add('active');
+      _setCallUiActive(true);
       setPollInterval(220);
 
       rtcPc = _createRtcPc(rtcTargetId);
@@ -5030,10 +5167,12 @@
     }
 
     async function acceptIncomingCall() {
+      if (Date.now() < callUiGuardUntil) return;
       if (!pendingOffer) return;
       const sig = pendingOffer;
       pendingOffer = null;
       document.getElementById('incoming-call-bar')?.classList.remove('active');
+      _setCallUiActive(true);
       rtcTargetId = sig.from_id;
       const remoteHasScreen = Boolean(sig.payload?.screen);
       const remoteHasCam = sig.payload?.cam !== undefined ? Boolean(sig.payload.cam) : !remoteHasScreen;
@@ -5061,6 +5200,7 @@
         ? 'Connecting Screen + Video...'
         : (remoteHasScreen ? 'Viewing Screen Share...' : 'Connecting...');
       document.getElementById('call-overlay')?.classList.add('active');
+      _setCallUiActive(true);
       setPollInterval(220);
 
       rtcPc = _createRtcPc(rtcTargetId);
@@ -5091,6 +5231,7 @@
     }
 
     function declineIncomingCall() {
+      if (Date.now() < callUiGuardUntil) return;
       if (pendingOffer) {
         sendRtcSignal(pendingOffer.from_id, 'hangup', {}).catch(() => {});
         logCallHistory('Declined call', pendingOffer.payload?.screen ? 'screen' : 'video');
@@ -5098,9 +5239,11 @@
       }
       pendingIceCandidates = [];
       document.getElementById('incoming-call-bar')?.classList.remove('active');
+      _setCallUiActive(false);
     }
 
     function endCall(notifyPeer = true) {
+      if (notifyPeer && Date.now() < callUiGuardUntil) return;
       const wasActive = Boolean(rtcPc);
       if (notifyPeer && rtcPc) {
         sendRtcSignal(rtcTargetId, 'hangup', {}).catch(() => {});
@@ -5132,6 +5275,7 @@
       _refreshCallStage();
       document.getElementById('call-overlay')?.classList.remove('active');
       document.getElementById('incoming-call-bar')?.classList.remove('active');
+      _setCallUiActive(false);
     }
 
     function toggleCallMic() {
@@ -5328,6 +5472,7 @@
           document.getElementById('incoming-call-text').textContent =
             `${sig.from_name || 'Device'} is ${label}...`;
           document.getElementById('incoming-call-bar')?.classList.add('active');
+          _setCallUiActive(true);
           notify('Incoming Call', `${sig.from_name || 'Device'} is ${label}`, 'info', 6000);
         } else if (sig.type === 'mode') {
           _applyRemoteTrackMeta(sig.payload);

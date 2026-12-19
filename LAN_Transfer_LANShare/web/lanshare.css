@@ -1131,16 +1131,26 @@ th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
   gap: 14px;
 }
 
-/* Toasts */
+/* Toasts — Anchored on the OPPOSITE side (bottom-left) so they NEVER overlap top-right Call / Accept / Decline / End Call controls */
 .toast-stack {
   position: fixed;
-  top: 14px;
-  right: 16px;
-  z-index: 80;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 76px;
+  top: auto;
+  right: auto;
+  z-index: 105;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   gap: 8px;
-  max-width: 340px;
+  max-width: min(340px, calc(100vw - 96px));
+  pointer-events: none;
+}
+body.in-call-ui .toast-stack {
+  left: 14px;
+  bottom: calc(92px + env(safe-area-inset-bottom));
+  top: auto;
+  right: auto;
+  max-width: min(310px, 78vw);
 }
 .toast {
   background: var(--surface);
@@ -1154,6 +1164,7 @@ th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
   justify-content: space-between;
   gap: 10px;
   animation: slideIn 0.16s ease;
+  pointer-events: auto;
 }
 .toast.warn { border-left-color: var(--warn); }
 .toast.err { border-left-color: var(--err); }
@@ -2060,9 +2071,10 @@ th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
   }
   .toast-stack {
     left: 10px;
-    right: 10px;
-    top: max(10px, env(safe-area-inset-top));
-    max-width: none;
+    right: auto;
+    top: auto;
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    max-width: min(300px, calc(100vw - 20px));
   }
 }
 
@@ -2173,16 +2185,21 @@ th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
 
 /* Video Call & Screen Share Overlay */
 .incoming-call-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
   display: none;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 16px;
+  padding: max(10px, env(safe-area-inset-top)) 16px 10px;
   background: var(--wa-green-dark);
   color: #fff;
   font-size: 0.86rem;
   font-weight: 600;
-  z-index: 45;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  z-index: 95;
 }
 .incoming-call-bar.active { display: flex; }
 
