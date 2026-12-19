@@ -162,9 +162,17 @@ def test_whatsapp_media_preview_and_responsive_ui_invariants():
         "LANShareMediaVaultV1",
         "callUiGuardUntil",
         "_setCallUiActive",
+        "const MAX_PINNED_CHATS = 5;",
+        "onChatRowPointerDown",
+        "bulkTogglePinSelected",
+        "bulkDeleteSelected",
+        "list-select-bar",
+        "/delete",
     ):
         assert token in html
     assert "body.in-call-ui .toast-stack" in css
+    assert ".list-select-bar" in css
+    assert ".pin-badge" in css
 
 
 def test_group_strict_visibility_and_removed_member_sync(tmp_path: Path):
@@ -233,3 +241,78 @@ def test_group_strict_visibility_and_removed_member_sync(tmp_path: Path):
     assert [g["id"] for g in st_b_re["groups"]] == [gid]
     assert gid not in st_b_re["removed_groups"]
     assert st_c_re["groups"] == []
+
+    # Non-admin Bob cannot delete group via POST /delete (403); admin Alice can (200)
+    assert c.post(f"/api/cloud/groups/{gid}/delete", json={"room": "PRIV1", "client_id": bid}).status_code == 403
+    del_ok = c.post(f"/api/cloud/groups/{gid}/delete", json={"room": "PRIV1", "client_id": aid})
+    assert del_ok.status_code == 200
+    st_after_del = c.get(f"/api/cloud/status?room=PRIV1&client_id={bid}").get_json()
+    assert st_after_del["groups"] == []
+    assert gid in st_after_del["deleted_groups"]
+
+
+def test_neon_store_sanitizes_media_and_syncs_encrypted_text():
+    from lanshare.neon_store import _sanitize_msg_for_db
+
+    sample = {
+        "id": "m1",
+        "text": "",
+        "e2ee": {"v": 1, "iv": "abc", "ct": "ciphertext"},
+        "file_b64": "AAAA" * 1000,
+        "voice_b64": "B" * 300_000,
+    }
+    clean = _sanitize_msg_for_db(sample)
+    assert "file_b64" not in clean
+    assert "voice_b64" not in clean
+    assert clean["e2ee"] == sample["e2ee"]
+
+    class _FakePg:
+        enabled = True
+        def __init__(self):
+            self.rooms = {}
+            self.peers = {}
+            self.groups = {}
+            self.msgs = {}
+            self.deleted_groups = []
+        def upsert_room(self, r): self.rooms[r["code"]] = r
+        def upsert_peer(self, rc, cid, p): self.peers[(rc, cid)] = p
+        def upsert_group(self, g): self.groups[g["id"]] = g
+        def delete_group(self, rc, gid):
+            self.groups.pop(gid, None)
+            self.deleted_groups.append(gid)
+        def upsert_message(self, rc, m): self.msgs[m["id"]] = m
+        def delete_message(self, rc, mid): self.msgs.pop(mid, None)
+        def clear_conv_messages(self, rc, cid): pass
+        def load_room_snapshot(self, rc):
+            if rc not in self.rooms:
+                return None
+            return {
+                "code": rc,
+                "meta": {},
+                "updated_at": __import__("time").time(),
+                "peers": {cid: p for (r, cid), p in self.peers.items() if r == rc},
+                "groups": {gid: dict(g) for gid, g in self.groups.items() if g["room"] == rc},
+                "messages": [],
+                "dm_threads": {},
+                "deleted_ids": [],
+                "deleted_groups": list(self.deleted_groups),
+            }
+
+    pg = _FakePg()
+    h1 = InMemoryCloudHub(pg_store=pg)
+    j1 = h1.join_room("NEON1", "c1", "Alice")
+    j2 = h1.join_room("NEON1", "c2", "Bob")
+    g = h1.create_group("NEON1", j1["client_id"], "Alice", "Neon Team", member_ids=[j2["client_id"]])
+    h1.add_message("NEON1", j1["client_id"], "Alice", group_id=g["id"], e2ee={"v": 1, "iv": "iv1", "ct": "ct1"})
+    assert g["id"] in pg.groups
+    assert any(m.get("e2ee", {}).get("ct") == "ct1" for m in pg.msgs.values())
+
+    # Second serverless instance hydrates the group from Neon Postgres seamlessly
+    h2 = InMemoryCloudHub(pg_store=pg)
+    st2 = h2.get_room_state("NEON1", j2["client_id"])
+    assert [x["id"] for x in st2["groups"]] == [g["id"]]
+
+    # Deleting on instance 2 removes it in Neon Postgres
+    h2.delete_group("NEON1", g["id"], actor_id=j1["client_id"])
+    assert g["id"] not in pg.groups
+    assert g["id"] in pg.deleted_groups

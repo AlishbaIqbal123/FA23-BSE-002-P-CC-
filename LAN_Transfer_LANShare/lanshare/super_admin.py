@@ -20,6 +20,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from lanshare.neon_store import NeonPostgresStore
+
 DEFAULT_ADMIN_USER = os.environ.get("LANSHARE_SUPERADMIN_USER", "ls_root_9x4k").strip() or "ls_root_9x4k"
 DEFAULT_ADMIN_PASSWORD = os.environ.get("LANSHARE_SUPERADMIN_PASSWORD", "K9#vQ4!mZ7@xR2$pL8&wT5")
 ADMIN_PORTAL_PATH = "/" + os.environ.get("LANSHARE_ADMIN_PATH", "portal/ls-ctrl-8f4k9m2x7q").strip().strip("/")
@@ -164,10 +166,11 @@ def _default_policies() -> dict[str, Any]:
 class SuperAdminManager:
     """Thread-safe Super Admin auth, global policy store, ban registry, and audit logger."""
 
-    def __init__(self, state_file: Path | None = None) -> None:
+    def __init__(self, state_file: Path | None = None, pg_store: NeonPostgresStore | None = None, use_pg: bool = False) -> None:
         self._lock = threading.RLock()
         self._started_at = time.time()
         self._state_file = state_file or (Path(tempfile.gettempdir()) / "lanshare_superadmin_state.json")
+        self._pg: NeonPostgresStore | None = pg_store if pg_store is not None else (NeonPostgresStore() if use_pg else None)
         self._secret = _default_signing_secret()
         self._username = DEFAULT_ADMIN_USER
         self._password_hash = _hash_password(DEFAULT_ADMIN_PASSWORD)
@@ -181,12 +184,17 @@ class SuperAdminManager:
         self._load_state()
 
     def _load_state(self) -> None:
-        if not self._state_file.exists():
+        raw = None
+        if self._pg is not None and self._pg.enabled:
+            raw = self._pg.load_admin_state()
+        if raw is None and self._state_file.exists():
+            try:
+                raw = json.loads(self._state_file.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                raw = None
+        if not isinstance(raw, dict):
             return
         try:
-            raw = json.loads(self._state_file.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                return
             if isinstance(raw.get("policies"), dict):
                 self._policies.update(raw["policies"])
             if isinstance(raw.get("bans"), dict):
@@ -196,26 +204,27 @@ class SuperAdminManager:
             if isinstance(raw.get("audit"), list):
                 self._audit = deque(raw["audit"][-500:], maxlen=500)
             if isinstance(raw.get("password_hash"), str) and raw["password_hash"].startswith("pbkdf2_sha256$"):
-                # Only restore rotated password if env default matches the original baseline
                 if raw.get("baseline_user") == DEFAULT_ADMIN_USER:
                     self._password_hash = raw["password_hash"]
         except Exception:  # noqa: BLE001
             pass
 
     def _persist_state_locked(self) -> None:
+        payload = {
+            "baseline_user": DEFAULT_ADMIN_USER,
+            "password_hash": self._password_hash,
+            "policies": self._policies,
+            "bans": self._bans,
+            "muted": self._muted,
+            "audit": list(self._audit),
+        }
         try:
             self._state_file.parent.mkdir(parents=True, exist_ok=True)
-            payload = {
-                "baseline_user": DEFAULT_ADMIN_USER,
-                "password_hash": self._password_hash,
-                "policies": self._policies,
-                "bans": self._bans,
-                "muted": self._muted,
-                "audit": list(self._audit),
-            }
             self._state_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         except OSError:
             pass
+        if self._pg is not None and self._pg.enabled:
+            self._pg.save_admin_state(payload)
 
     # --- Audit Logging ---
 
@@ -553,4 +562,4 @@ class SuperAdminManager:
         return SUPER_ADMIN_CAPABILITIES
 
 
-SUPER_ADMIN = SuperAdminManager()
+SUPER_ADMIN = SuperAdminManager(use_pg=True)

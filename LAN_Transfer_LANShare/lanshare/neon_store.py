@@ -1,0 +1,516 @@
+"""Neon Serverless Postgres persistence layer for LANShare Cloud Mode.
+
+Design:
+- Stores ONLY lightweight encrypted text/metadata (E2EE ciphertext envelopes, rooms,
+  peers/public keys, WhatsApp groups, tombstones, WebRTC signaling, and admin policies).
+- Heavy binary media (photos, videos, audio files) is NEVER stored in Postgres — it is
+  encrypted end-to-end in transit and persisted locally on each user's device in IndexedDB.
+- Activates automatically when DATABASE_URL (or POSTGRES_URL / NEON_DATABASE_URL) is set
+  in the environment or local .env file. Falls back cleanly to in-memory mode otherwise.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+
+def _load_dotenv_database_url() -> str:
+    """Read DATABASE_URL from env or local .env / .env.local without printing secrets."""
+    for key in ("DATABASE_URL", "POSTGRES_URL", "NEON_DATABASE_URL"):
+        val = os.environ.get(key, "").strip()
+        if val:
+            return val
+    root = Path(__file__).resolve().parent.parent
+    for fname in (".env.local", ".env"):
+        p = root / fname
+        if not p.exists():
+            continue
+        try:
+            for raw in p.read_text(encoding="utf-8").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                if k in ("DATABASE_URL", "POSTGRES_URL", "NEON_DATABASE_URL"):
+                    v = v.strip().strip('"').strip("'")
+                    if v:
+                        return v
+        except OSError:
+            continue
+    return ""
+
+
+def _sanitize_msg_for_db(msg: dict[str, Any]) -> dict[str, Any]:
+    """Strip heavy binary/base64 payloads so Postgres stores encrypted text & metadata only."""
+    out = dict(msg)
+    out.pop("file_b64", None)
+    vb = out.get("voice_b64")
+    if isinstance(vb, str) and len(vb) > 250_000:
+        out.pop("voice_b64", None)
+    return out
+
+
+class NeonPostgresStore:
+    """Thread-safe, serverless-friendly Neon Postgres store using psycopg v3."""
+
+    def __init__(self, dsn: str | None = None) -> None:
+        self._dsn = (dsn if dsn is not None else _load_dotenv_database_url()).strip()
+        self._lock = threading.RLock()
+        self._schema_ready = False
+        self._psycopg = None
+        if self._dsn:
+            try:
+                import psycopg  # type: ignore[import-not-found]
+                self._psycopg = psycopg
+            except Exception:  # noqa: BLE001
+                self._psycopg = None
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self._dsn and self._psycopg is not None)
+
+    def _connect(self):
+        assert self._psycopg is not None
+        return self._psycopg.connect(self._dsn, autocommit=True, connect_timeout=5)
+
+    def _ensure_schema(self, conn) -> None:
+        if self._schema_ready:
+            return
+        with self._lock:
+            if self._schema_ready:
+                return
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS lanshare_rooms (
+                        code TEXT PRIMARY KEY,
+                        meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+                        updated_at DOUBLE PRECISION NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS lanshare_peers (
+                        room_code TEXT NOT NULL,
+                        client_id TEXT NOT NULL,
+                        data JSONB NOT NULL,
+                        last_seen_ts DOUBLE PRECISION NOT NULL,
+                        PRIMARY KEY (room_code, client_id)
+                    );
+                    CREATE TABLE IF NOT EXISTS lanshare_groups (
+                        id TEXT PRIMARY KEY,
+                        room_code TEXT NOT NULL,
+                        data JSONB NOT NULL,
+                        updated_at DOUBLE PRECISION NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_ls_groups_room ON lanshare_groups (room_code);
+                    CREATE TABLE IF NOT EXISTS lanshare_messages (
+                        id TEXT PRIMARY KEY,
+                        room_code TEXT NOT NULL,
+                        conv_type TEXT NOT NULL,
+                        conv_id TEXT NOT NULL,
+                        sender_id TEXT NOT NULL DEFAULT '',
+                        recipient_id TEXT NOT NULL DEFAULT '',
+                        group_id TEXT NOT NULL DEFAULT '',
+                        data JSONB NOT NULL,
+                        created_at DOUBLE PRECISION NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_ls_msgs_room_created ON lanshare_messages (room_code, created_at);
+                    CREATE TABLE IF NOT EXISTS lanshare_tombstones (
+                        room_code TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        target_id TEXT NOT NULL,
+                        created_at DOUBLE PRECISION NOT NULL,
+                        PRIMARY KEY (room_code, kind, target_id)
+                    );
+                    CREATE TABLE IF NOT EXISTS lanshare_rtc_signals (
+                        id TEXT PRIMARY KEY,
+                        room_code TEXT NOT NULL,
+                        to_id TEXT NOT NULL,
+                        data JSONB NOT NULL,
+                        created_at DOUBLE PRECISION NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_ls_rtc_room_to ON lanshare_rtc_signals (room_code, to_id);
+                    CREATE TABLE IF NOT EXISTS lanshare_admin_state (
+                        key TEXT PRIMARY KEY,
+                        data JSONB NOT NULL,
+                        updated_at DOUBLE PRECISION NOT NULL
+                    );
+                    """
+                )
+            self._schema_ready = True
+
+    def ping(self) -> bool:
+        if not self.enabled:
+            return False
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1")
+                    return cur.fetchone() is not None
+        except Exception:  # noqa: BLE001
+            return False
+
+    # --- Room / Peer / Group / Message Mutations ---
+
+    def upsert_room(self, room: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        meta = {
+            "locked": bool(room.get("locked", False)),
+            "frozen": bool(room.get("frozen", False)),
+            "description": room.get("description", ""),
+            "persistent": bool(room.get("persistent", False)),
+            "created_at": float(room.get("created_at", time.time())),
+            "created_ts": room.get("created_ts", ""),
+        }
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_rooms (code, meta, updated_at)
+                        VALUES (%s, %s::jsonb, %s)
+                        ON CONFLICT (code) DO UPDATE
+                        SET meta = EXCLUDED.meta, updated_at = EXCLUDED.updated_at
+                        """,
+                        (room["code"], json.dumps(meta), float(room.get("updated_at", time.time()))),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def delete_room(self, room_code: str) -> None:
+        if not self.enabled:
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM lanshare_rooms WHERE code = %s", (room_code,))
+                    cur.execute("DELETE FROM lanshare_peers WHERE room_code = %s", (room_code,))
+                    cur.execute("DELETE FROM lanshare_groups WHERE room_code = %s", (room_code,))
+                    cur.execute("DELETE FROM lanshare_messages WHERE room_code = %s", (room_code,))
+                    cur.execute("DELETE FROM lanshare_tombstones WHERE room_code = %s", (room_code,))
+                    cur.execute("DELETE FROM lanshare_rtc_signals WHERE room_code = %s", (room_code,))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def upsert_peer(self, room_code: str, client_id: str, peer: dict[str, Any]) -> None:
+        if not self.enabled or not room_code or not client_id:
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_peers (room_code, client_id, data, last_seen_ts)
+                        VALUES (%s, %s, %s::jsonb, %s)
+                        ON CONFLICT (room_code, client_id) DO UPDATE
+                        SET data = EXCLUDED.data, last_seen_ts = EXCLUDED.last_seen_ts
+                        """,
+                        (room_code, client_id, json.dumps(peer), float(peer.get("last_seen_ts", time.time()))),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def delete_peer(self, room_code: str, client_id: str) -> None:
+        if not self.enabled or not room_code or not client_id:
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "DELETE FROM lanshare_peers WHERE room_code = %s AND client_id = %s",
+                        (room_code, client_id),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def upsert_group(self, group: dict[str, Any]) -> None:
+        if not self.enabled or not group.get("id"):
+            return
+        g_meta = {k: v for k, v in group.items() if k != "messages"}
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_groups (id, room_code, data, updated_at)
+                        VALUES (%s, %s, %s::jsonb, %s)
+                        ON CONFLICT (id) DO UPDATE
+                        SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at
+                        """,
+                        (group["id"], group["room"], json.dumps(g_meta), float(group.get("updated_at", time.time()))),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def delete_group(self, room_code: str, group_id: str) -> None:
+        if not self.enabled or not group_id:
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM lanshare_groups WHERE id = %s", (group_id,))
+                    cur.execute("DELETE FROM lanshare_messages WHERE group_id = %s", (group_id,))
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_tombstones (room_code, kind, target_id, created_at)
+                        VALUES (%s, 'group', %s, %s)
+                        ON CONFLICT (room_code, kind, target_id) DO NOTHING
+                        """,
+                        (room_code, group_id, time.time()),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def upsert_message(self, room_code: str, msg: dict[str, Any]) -> None:
+        if not self.enabled or not msg.get("id"):
+            return
+        clean = _sanitize_msg_for_db(msg)
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_messages
+                            (id, room_code, conv_type, conv_id, sender_id, recipient_id, group_id, data, created_at)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                        ON CONFLICT (id) DO UPDATE
+                        SET data = EXCLUDED.data
+                        """,
+                        (
+                            clean["id"],
+                            room_code,
+                            str(clean.get("conv_type") or "room"),
+                            str(clean.get("conv_id") or ""),
+                            str(clean.get("sender_id") or ""),
+                            str(clean.get("recipient_id") or ""),
+                            str(clean.get("group_id") or ""),
+                            json.dumps(clean),
+                            float(clean.get("created_at", time.time())),
+                        ),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def delete_message(self, room_code: str, msg_id: str) -> None:
+        if not self.enabled or not msg_id:
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM lanshare_messages WHERE id = %s", (msg_id,))
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_tombstones (room_code, kind, target_id, created_at)
+                        VALUES (%s, 'msg', %s, %s)
+                        ON CONFLICT (room_code, kind, target_id) DO NOTHING
+                        """,
+                        (room_code, msg_id, time.time()),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def clear_conv_messages(self, room_code: str, conv_id: str) -> None:
+        if not self.enabled or not room_code or not conv_id:
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT id FROM lanshare_messages WHERE room_code = %s AND conv_id = %s",
+                        (room_code, conv_id),
+                    )
+                    ids = [row[0] for row in cur.fetchall()]
+                    cur.execute(
+                        "DELETE FROM lanshare_messages WHERE room_code = %s AND conv_id = %s",
+                        (room_code, conv_id),
+                    )
+                    now = time.time()
+                    for mid in ids:
+                        cur.execute(
+                            """
+                            INSERT INTO lanshare_tombstones (room_code, kind, target_id, created_at)
+                            VALUES (%s, 'msg', %s, %s)
+                            ON CONFLICT (room_code, kind, target_id) DO NOTHING
+                            """,
+                            (room_code, mid, now),
+                        )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def load_room_snapshot(self, room_code: str) -> dict[str, Any] | None:
+        """Load latest room metadata, peers, groups, encrypted messages, and tombstones from Neon."""
+        if not self.enabled or not room_code:
+            return None
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("SELECT meta, updated_at FROM lanshare_rooms WHERE code = %s", (room_code,))
+                    row = cur.fetchone()
+                    if not row:
+                        return None
+                    meta = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+                    updated_at = float(row[1])
+
+                    cur.execute("SELECT client_id, data FROM lanshare_peers WHERE room_code = %s", (room_code,))
+                    peers: dict[str, dict[str, Any]] = {}
+                    for cid, pdata in cur.fetchall():
+                        peers[cid] = pdata if isinstance(pdata, dict) else json.loads(pdata)
+
+                    cur.execute("SELECT id, data FROM lanshare_groups WHERE room_code = %s", (room_code,))
+                    groups: dict[str, dict[str, Any]] = {}
+                    for gid, gdata in cur.fetchall():
+                        gobj = gdata if isinstance(gdata, dict) else json.loads(gdata)
+                        gobj["messages"] = []
+                        groups[gid] = gobj
+
+                    cur.execute(
+                        """
+                        SELECT conv_type, conv_id, group_id, data
+                        FROM lanshare_messages
+                        WHERE room_code = %s
+                        ORDER BY created_at ASC
+                        LIMIT 600
+                        """,
+                        (room_code,),
+                    )
+                    room_msgs: list[dict[str, Any]] = []
+                    dm_threads: dict[str, list[dict[str, Any]]] = {}
+                    for ctype, cid_col, gid_col, mdata in cur.fetchall():
+                        m = mdata if isinstance(mdata, dict) else json.loads(mdata)
+                        if ctype == "group" and gid_col in groups:
+                            groups[gid_col]["messages"].append(m)
+                        elif ctype == "dm" and cid_col:
+                            dm_threads.setdefault(cid_col, []).append(m)
+                        else:
+                            room_msgs.append(m)
+
+                    cur.execute(
+                        "SELECT kind, target_id FROM lanshare_tombstones WHERE room_code = %s ORDER BY created_at DESC LIMIT 400",
+                        (room_code,),
+                    )
+                    del_msgs: list[str] = []
+                    del_grps: list[str] = []
+                    for kind, tid in cur.fetchall():
+                        if kind == "group":
+                            del_grps.append(tid)
+                        else:
+                            del_msgs.append(tid)
+
+                    return {
+                        "code": room_code,
+                        "meta": meta,
+                        "updated_at": updated_at,
+                        "peers": peers,
+                        "groups": groups,
+                        "messages": room_msgs,
+                        "dm_threads": dm_threads,
+                        "deleted_ids": del_msgs,
+                        "deleted_groups": del_grps,
+                    }
+        except Exception:  # noqa: BLE001
+            return None
+
+    # --- Cross-Instance WebRTC Signaling ---
+
+    def push_rtc_signal(self, room_code: str, item: dict[str, Any]) -> None:
+        if not self.enabled or not room_code or not item.get("id"):
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_rtc_signals (id, room_code, to_id, data, created_at)
+                        VALUES (%s, %s, %s, %s::jsonb, %s)
+                        ON CONFLICT (id) DO NOTHING
+                        """,
+                        (item["id"], room_code, str(item.get("to_id") or "*"), json.dumps(item), float(item.get("ts", time.time()))),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def pop_rtc_signals(self, room_code: str, client_id: str) -> list[dict[str, Any]]:
+        if not self.enabled or not room_code or not client_id:
+            return []
+        cutoff = time.time() - 60.0
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM lanshare_rtc_signals WHERE created_at < %s", (cutoff,))
+                    cur.execute(
+                        """
+                        SELECT id, data FROM lanshare_rtc_signals
+                        WHERE room_code = %s AND (to_id = %s OR to_id = '*')
+                        ORDER BY created_at ASC
+                        """,
+                        (room_code, client_id),
+                    )
+                    rows = cur.fetchall()
+                    out: list[dict[str, Any]] = []
+                    del_ids: list[str] = []
+                    for sid, sdata in rows:
+                        item = sdata if isinstance(sdata, dict) else json.loads(sdata)
+                        if item.get("from_id") == client_id:
+                            continue
+                        out.append(item)
+                        if item.get("to_id") == client_id:
+                            del_ids.append(sid)
+                    for sid in del_ids:
+                        cur.execute("DELETE FROM lanshare_rtc_signals WHERE id = %s", (sid,))
+                    return out
+        except Exception:  # noqa: BLE001
+            return []
+
+    # --- Super Admin Persistence ---
+
+    def save_admin_state(self, payload: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_admin_state (key, data, updated_at)
+                        VALUES ('superadmin', %s::jsonb, %s)
+                        ON CONFLICT (key) DO UPDATE
+                        SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at
+                        """,
+                        (json.dumps(payload), time.time()),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def load_admin_state(self) -> dict[str, Any] | None:
+        if not self.enabled:
+            return None
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("SELECT data FROM lanshare_admin_state WHERE key = 'superadmin'")
+                    row = cur.fetchone()
+                    if not row:
+                        return None
+                    return row[0] if isinstance(row[0], dict) else json.loads(row[0])
+        except Exception:  # noqa: BLE001
+            return None

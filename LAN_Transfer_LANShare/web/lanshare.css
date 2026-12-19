@@ -198,6 +198,56 @@ html, body {
   gap: 8px;
 }
 
+/* WhatsApp-Style Long-Press Multi-Select Bar & Pin Badges */
+.list-select-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: max(10px, env(safe-area-inset-top)) 12px 10px;
+  background: var(--wa-green-soft);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+.list-select-bar.active { display: flex; }
+.list-select-bar .icon-btn.active {
+  background: var(--wa-green);
+  color: #fff;
+}
+.chat-row {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.chat-row.bulk-selected {
+  background: var(--wa-green-soft) !important;
+  outline: 1.5px solid var(--wa-green);
+}
+.chat-sel-check {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--wa-green);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  border: 2px solid var(--list-bg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pin-badge {
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
 .list-title {
   font-size: 1.32rem;
   font-weight: 800;

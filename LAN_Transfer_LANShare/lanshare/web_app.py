@@ -1316,7 +1316,8 @@ def create_lanshare_ui_app(
         except KeyError as exc:
             return _err(404, str(exc))
 
-    @app.delete("/api/cloud/groups/<group_id>")
+    @app.route("/api/cloud/groups/<group_id>", methods=["DELETE"])
+    @app.route("/api/cloud/groups/<group_id>/delete", methods=["POST", "DELETE"])
     def cloud_group_delete(group_id: str):
         body = _jbody()
         room = str(body.get("room") or request.args.get("room") or "").strip().upper()

@@ -24,6 +24,8 @@ import uuid
 from collections import deque
 from typing import Any
 
+from lanshare.neon_store import NeonPostgresStore
+
 # Baseline fallbacks (overridden dynamically by SuperAdmin policies when attached)
 MAX_FILE_BYTES = int(os.environ.get("LANSHARE_MAX_FILE_BYTES", str(100 * 1024 * 1024)))  # 100 MB
 MAX_TOTAL_MEM_BYTES = int(os.environ.get("LANSHARE_MAX_MEM_BYTES", str(256 * 1024 * 1024)))  # 256 MB
@@ -52,9 +54,11 @@ class PolicyError(ValueError):
 class InMemoryCloudHub:
     """Thread-safe in-memory hub for discovery rooms, E2EE 1-to-1 DMs, Groups, and file relay."""
 
-    def __init__(self, state_file: str | None = None) -> None:
+    def __init__(self, state_file: str | None = None, pg_store: NeonPostgresStore | None = None, use_pg: bool = False) -> None:
         self._lock = threading.RLock()
         self._state_file = (state_file or "").strip() or None
+        self._pg: NeonPostgresStore | None = pg_store if pg_store is not None else (NeonPostgresStore() if use_pg else None)
+        self._pg_last_sync: dict[str, float] = {}
         self._rooms: dict[str, dict[str, Any]] = {}
         self._files: dict[str, dict[str, Any]] = {}
         self._total_file_bytes = 0
@@ -64,6 +68,50 @@ class InMemoryCloudHub:
         self._total_bytes_relayed = 0
         if self._state_file:
             self._load_state_locked()
+
+    def _pg_enabled(self) -> bool:
+        return bool(self._pg is not None and self._pg.enabled)
+
+    def _sync_room_from_pg_locked(self, room_code: str, force: bool = False) -> None:
+        if not self._pg_enabled() or not room_code:
+            return
+        code = room_code.strip().upper()
+        now = time.monotonic()
+        if not force and code in self._rooms and (now - self._pg_last_sync.get(code, 0.0)) < 0.35:
+            return
+        self._pg_last_sync[code] = now
+        assert self._pg is not None
+        snap = self._pg.load_room_snapshot(code)
+        if not snap:
+            return
+        meta = snap.get("meta") or {}
+        groups_des: dict[str, Any] = {}
+        for gid, g in (snap.get("groups") or {}).items():
+            groups_des[gid] = {
+                **g,
+                "messages": deque(g.get("messages") or [], maxlen=200),
+            }
+        prev = self._rooms.get(code)
+        self._rooms[code] = {
+            "code": code,
+            "peers": snap.get("peers") or {},
+            "messages": deque(snap.get("messages") or [], maxlen=200),
+            "dm_threads": {
+                cid: deque(msgs or [], maxlen=200)
+                for cid, msgs in (snap.get("dm_threads") or {}).items()
+            },
+            "groups": groups_des,
+            "history": prev["history"] if prev else deque(maxlen=100),
+            "deleted_ids": deque(snap.get("deleted_ids") or [], maxlen=300),
+            "deleted_groups": deque(snap.get("deleted_groups") or [], maxlen=100),
+            "locked": bool(meta.get("locked", False)),
+            "frozen": bool(meta.get("frozen", False)),
+            "description": meta.get("description", ""),
+            "persistent": bool(meta.get("persistent", False)),
+            "created_at": float(meta.get("created_at", time.time())),
+            "created_ts": meta.get("created_ts", ""),
+            "updated_at": float(snap.get("updated_at", time.time())),
+        }
 
     def _save_state_locked(self) -> None:
         if not self._state_file:
@@ -312,6 +360,10 @@ class InMemoryCloudHub:
                 "last_seen_ts": now,
             }
             self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_room(room)
+                self._pg.upsert_peer(room["code"], cid, room["peers"][cid])
             return {"room": room["code"], "client_id": cid, "display_name": clean_name}
 
     def update_peer_key(
@@ -324,6 +376,7 @@ class InMemoryCloudHub:
         if not room_code or not client_id or not isinstance(pub_key_jwk, dict):
             return False
         with self._lock:
+            self._sync_room_from_pg_locked(room_code, force=(room_code.strip().upper() not in self._rooms))
             room = self._get_or_create_room_locked(room_code)
             peer = room["peers"].get(client_id)
             if not peer:
@@ -332,6 +385,9 @@ class InMemoryCloudHub:
             if key_fingerprint:
                 peer["key_fingerprint"] = key_fingerprint.strip()[:48]
             self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_peer(room["code"], client_id, peer)
             return True
 
     def rename_peer(self, room_code: str, client_id: str, display_name: str) -> bool:
@@ -339,6 +395,7 @@ class InMemoryCloudHub:
         if not clean or not client_id:
             return False
         with self._lock:
+            self._sync_room_from_pg_locked(room_code, force=(room_code.strip().upper() not in self._rooms))
             room = self._get_or_create_room_locked(room_code)
             peer = room["peers"].get(client_id)
             if peer is None:
@@ -353,6 +410,12 @@ class InMemoryCloudHub:
             for g in room.get("groups", {}).values():
                 if client_id in g["members"]:
                     g["members"][client_id]["name"] = clean
+                    if self._pg_enabled():
+                        assert self._pg is not None
+                        self._pg.upsert_group(g)
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_peer(room["code"], client_id, peer)
             return True
 
     def heartbeat(
@@ -415,6 +478,10 @@ class InMemoryCloudHub:
             peer["last_seen"] = time.strftime("%H:%M")
             peer["last_seen_ts"] = now
             room["peers"][client_id] = peer
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_room(room)
+                self._pg.upsert_peer(room["code"], client_id, peer)
             return {"ok": True}
 
     def _serialize_group_for_member_locked(self, g: dict[str, Any], room: dict[str, Any], client_id: str) -> dict[str, Any]:
@@ -452,6 +519,7 @@ class InMemoryCloudHub:
 
     def get_room_state(self, room_code: str, client_id: str = "", admin_mgr=None) -> dict[str, Any]:
         with self._lock:
+            self._sync_room_from_pg_locked(room_code)
             self._prune_locked(admin_mgr)
             room = self._get_or_create_room_locked(room_code)
             now = time.time()
@@ -624,10 +692,18 @@ class InMemoryCloudHub:
             self._append_group_system_msg_locked(grp, f'{creator_disp} created group "{clean_name}"')
             room["groups"][gid] = grp
             self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_room(room)
+                self._pg.upsert_group(grp)
+                for sm in grp["messages"]:
+                    self._pg.upsert_message(room["code"], sm)
             return self._serialize_group_for_member_locked(grp, room, creator_id)
 
     def _require_group_admin_locked(self, room_code: str, group_id: str, actor_id: str, is_super_admin: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
-        room = self._rooms.get((room_code or "").strip().upper())
+        code = (room_code or "").strip().upper()
+        self._sync_room_from_pg_locked(code, force=True)
+        room = self._rooms.get(code)
         if not room:
             raise KeyError("Room not found.")
         g = room.get("groups", {}).get(group_id)
@@ -676,6 +752,11 @@ class InMemoryCloudHub:
                 self._append_group_system_msg_locked(g, f"{actor_name} added {', '.join(added_names)}")
             g["updated_at"] = time.time()
             self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_group(g)
+                if g["messages"]:
+                    self._pg.upsert_message(room["code"], g["messages"][-1])
             return self._serialize_group_for_member_locked(g, room, actor_id)
 
     def remove_group_member(
@@ -715,6 +796,11 @@ class InMemoryCloudHub:
             self._append_group_system_msg_locked(g, note)
             g["updated_at"] = time.time()
             self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_group(g)
+                if g["messages"]:
+                    self._pg.upsert_message(room["code"], g["messages"][-1])
             return self._serialize_group_for_member_locked(g, room, actor_id)
 
     def set_group_member_role(
@@ -741,6 +827,11 @@ class InMemoryCloudHub:
             )
             g["updated_at"] = time.time()
             self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_group(g)
+                if g["messages"]:
+                    self._pg.upsert_message(room["code"], g["messages"][-1])
             return self._serialize_group_for_member_locked(g, room, actor_id)
 
     def update_group_settings(
@@ -776,6 +867,11 @@ class InMemoryCloudHub:
                     )
             g["updated_at"] = time.time()
             self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_group(g)
+                if g["messages"]:
+                    self._pg.upsert_message(room["code"], g["messages"][-1])
             return self._serialize_group_for_member_locked(g, room, actor_id)
 
     def rotate_group_keys(
@@ -800,11 +896,18 @@ class InMemoryCloudHub:
             self._append_group_system_msg_locked(g, f"E2EE group security key rotated (v{new_kv})")
             g["updated_at"] = time.time()
             self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_group(g)
+                if g["messages"]:
+                    self._pg.upsert_message(room["code"], g["messages"][-1])
             return self._serialize_group_for_member_locked(g, room, actor_id)
 
     def leave_group(self, room_code: str, group_id: str, actor_id: str) -> dict[str, Any]:
         with self._lock:
-            room = self._rooms.get((room_code or "").strip().upper())
+            code = (room_code or "").strip().upper()
+            self._sync_room_from_pg_locked(code, force=True)
+            room = self._rooms.get(code)
             if not room:
                 raise KeyError("Room not found.")
             g = room.get("groups", {}).get(group_id)
@@ -817,6 +920,9 @@ class InMemoryCloudHub:
                 room["groups"].pop(group_id, None)
                 self._record_deleted_group_locked(room, group_id)
                 self._save_state_locked()
+                if self._pg_enabled():
+                    assert self._pg is not None
+                    self._pg.delete_group(room["code"], group_id)
                 return {"ok": True, "deleted": True, "group_id": group_id}
             # Ensure at least one admin remains
             if not any(m.get("role") == "admin" for m in g["members"].values()):
@@ -827,6 +933,11 @@ class InMemoryCloudHub:
                 self._append_group_system_msg_locked(g, f"{actor_name} left the group")
             g["updated_at"] = time.time()
             self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_group(g)
+                if g["messages"]:
+                    self._pg.upsert_message(room["code"], g["messages"][-1])
             return {"ok": True, "deleted": False, "group_id": group_id}
 
     def delete_group(self, room_code: str, group_id: str, actor_id: str = "", is_super_admin: bool = False) -> dict[str, Any]:
@@ -841,6 +952,9 @@ class InMemoryCloudHub:
                 if self._remove_file_locked(fid):
                     removed_files += 1
             self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.delete_group(room["code"], group_id)
             return {"ok": True, "group_id": group_id, "name": name, "room": room["code"], "removed_files": removed_files}
 
     # --- Messaging (Isolated 1-to-1 DMs, Groups, and Legacy/Admin Notices) ---
@@ -880,6 +994,8 @@ class InMemoryCloudHub:
         is_e2ee = isinstance(e2ee, dict) and bool(e2ee.get("ct"))
 
         with self._lock:
+            if grp_id:
+                self._sync_room_from_pg_locked(room_code, force=(room_code.strip().upper() not in self._rooms))
             room = self._get_or_create_room_locked(room_code)
             if not is_admin:
                 if admin_mgr is not None:
@@ -959,6 +1075,10 @@ class InMemoryCloudHub:
             target_deque.append(entry)
             self._total_messages_ever += 1
             self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_room(room)
+                self._pg.upsert_message(room["code"], entry)
             return dict(entry)
 
     def _find_conv_deques_locked(
@@ -997,6 +1117,7 @@ class InMemoryCloudHub:
         if (not clean and not is_e2ee) or not msg_id:
             return False
         with self._lock:
+            self._sync_room_from_pg_locked(room_code, force=(room_code.upper() not in self._rooms))
             room = self._rooms.get(room_code.upper())
             if not room:
                 return False
@@ -1012,6 +1133,9 @@ class InMemoryCloudHub:
                             m["text"] = clean
                         m["edited"] = True
                         self._save_state_locked()
+                        if self._pg_enabled():
+                            assert self._pg is not None
+                            self._pg.upsert_message(room["code"], m)
                         return True
             return False
 
@@ -1027,6 +1151,7 @@ class InMemoryCloudHub:
         if not msg_id:
             return False
         with self._lock:
+            self._sync_room_from_pg_locked(room_code, force=(room_code.upper() not in self._rooms))
             room = self._rooms.get(room_code.upper())
             if not room:
                 return False
@@ -1036,6 +1161,9 @@ class InMemoryCloudHub:
             if len(room["messages"]) < before:
                 self._record_deleted_id_locked(room, msg_id)
                 self._save_state_locked()
+                if self._pg_enabled():
+                    assert self._pg is not None
+                    self._pg.delete_message(room["code"], msg_id)
                 return True
             # Check DM threads
             for cid, dq in list(room.get("dm_threads", {}).items()):
@@ -1048,6 +1176,9 @@ class InMemoryCloudHub:
                     room["dm_threads"][cid] = kept
                     self._record_deleted_id_locked(room, msg_id)
                     self._save_state_locked()
+                    if self._pg_enabled():
+                        assert self._pg is not None
+                        self._pg.delete_message(room["code"], msg_id)
                     return True
             # Check groups
             for gid, g in room.get("groups", {}).items():
@@ -1062,6 +1193,9 @@ class InMemoryCloudHub:
                     g["messages"] = kept
                     self._record_deleted_id_locked(room, msg_id)
                     self._save_state_locked()
+                    if self._pg_enabled():
+                        assert self._pg is not None
+                        self._pg.delete_message(room["code"], msg_id)
                     return True
             return False
 
@@ -1074,6 +1208,7 @@ class InMemoryCloudHub:
         is_admin: bool = False,
     ) -> None:
         with self._lock:
+            self._sync_room_from_pg_locked(room_code, force=(room_code.upper() not in self._rooms))
             room = self._rooms.get(room_code.upper())
             if not room:
                 return
@@ -1084,6 +1219,9 @@ class InMemoryCloudHub:
                         self._record_deleted_id_locked(room, str(m.get("id") or ""))
                     g["messages"].clear()
                     self._save_state_locked()
+                    if self._pg_enabled():
+                        assert self._pg is not None
+                        self._pg.clear_conv_messages(room["code"], group_id)
                 return
             if recipient_id and sender_id:
                 cid = dm_conv_id(sender_id, recipient_id)
@@ -1092,6 +1230,9 @@ class InMemoryCloudHub:
                         self._record_deleted_id_locked(room, str(m.get("id") or ""))
                     room["dm_threads"][cid].clear()
                     self._save_state_locked()
+                    if self._pg_enabled():
+                        assert self._pg is not None
+                        self._pg.clear_conv_messages(room["code"], cid)
                 return
             for m in room["messages"]:
                 self._record_deleted_id_locked(room, str(m.get("id") or ""))
@@ -1444,11 +1585,17 @@ class InMemoryCloudHub:
                 "ts": time.time(),
             }
             signals.append(item)
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.push_rtc_signal(room["code"], item)
             return item
 
     def pop_rtc_signals(self, room_code: str, client_id: str) -> list[dict[str, Any]]:
         if not room_code or not client_id:
             return []
+        if self._pg_enabled():
+            assert self._pg is not None
+            return self._pg.pop_rtc_signals(room_code.strip().upper(), client_id)
         with self._lock:
             room = self._rooms.get(room_code.upper())
             if not room or "rtc_signals" not in room:
@@ -1866,4 +2013,4 @@ _DEFAULT_CLOUD_STATE_FILE = (
     or (os.path.join(tempfile.gettempdir(), "lanshare_cloud_hub_state.json") if os.environ.get("VERCEL") else "")
 )
 
-CLOUD_HUB = InMemoryCloudHub(state_file=_DEFAULT_CLOUD_STATE_FILE or None)
+CLOUD_HUB = InMemoryCloudHub(state_file=_DEFAULT_CLOUD_STATE_FILE or None, use_pg=True)

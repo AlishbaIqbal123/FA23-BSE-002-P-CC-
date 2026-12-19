@@ -32,6 +32,7 @@ FLASK_HIDDEN = [
     "click",
     "waitress",
     "lanshare.cloud_room",
+    "lanshare.neon_store",
     "lanshare.super_admin",
 ]
 
