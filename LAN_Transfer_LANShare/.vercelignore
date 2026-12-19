@@ -12,3 +12,4 @@ __pycache__/
 *.pyc
 LANShare_Received/
 .pytest_cache/
+brag-output/

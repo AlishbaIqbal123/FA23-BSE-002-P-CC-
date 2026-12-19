@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import json
+import mimetypes
 import os
 import random
 import tempfile
@@ -1232,6 +1233,7 @@ class InMemoryCloudHub:
         file_id: str,
         reply_to: dict[str, Any] | None = None,
         e2ee: dict[str, Any] | None = None,
+        caption: str = "",
         admin_mgr=None,
         is_admin: bool = False,
     ) -> dict[str, Any]:
@@ -1255,11 +1257,15 @@ class InMemoryCloudHub:
                 conv_type=ctype, sender_id=f["sender_id"], recipient_id=rec_id,
                 group_id=grp_id, e2ee_file=bool(f.get("e2ee_file")),
             )
+            clean_caption = (caption or "").strip()[:500]
+            stored_mime = f.get("mime") or "application/octet-stream"
+            if not f.get("e2ee_file") and stored_mime == "application/octet-stream":
+                stored_mime = mimetypes.guess_type(f["filename"])[0] or stored_mime
             msg = self.add_message(
                 room_code=f["room"],
                 sender_id=f["sender_id"],
                 sender_name=f["sender_name"],
-                text=f"Sent {f['filename']}",
+                text=clean_caption or f"Sent {f['filename']}",
                 reply_to=reply_to,
                 kind="file",
                 recipient_id=rec_id,
@@ -1270,7 +1276,8 @@ class InMemoryCloudHub:
                     "file_name": "Encrypted File" if f.get("e2ee_file") else f["filename"],
                     "file_bytes": f["stored_bytes"],
                     "total_bytes": f["stored_bytes"],
-                    "file_mime": f.get("mime") or "application/octet-stream",
+                    "file_mime": stored_mime,
+                    "caption": "" if f.get("e2ee_file") else clean_caption,
                     "e2ee_file": bool(f.get("e2ee_file")),
                     "download_url": f"/api/cloud/download/{file_id}",
                 },
@@ -1288,6 +1295,7 @@ class InMemoryCloudHub:
         sender_name: str,
         mime: str = "application/octet-stream",
         reply_to: dict[str, Any] | None = None,
+        caption: str = "",
         recipient_id: str = "",
         group_id: str = "",
         e2ee_file: bool = False,
@@ -1320,6 +1328,10 @@ class InMemoryCloudHub:
             fid = uuid.uuid4().hex[:16]
             now = time.time()
             clean_name = os.path.basename(filename or "file.bin") or "file.bin"
+            clean_caption = (caption or "").strip()[:500]
+            resolved_mime = mime or "application/octet-stream"
+            if not e2ee_file and resolved_mime == "application/octet-stream":
+                resolved_mime = mimetypes.guess_type(clean_name)[0] or resolved_mime
             self._files[fid] = {
                 "id": fid,
                 "room": room["code"],
@@ -1329,7 +1341,7 @@ class InMemoryCloudHub:
                 "filename": clean_name,
                 "size_bytes": len(data),
                 "total_chunks": 1,
-                "mime": mime or "application/octet-stream",
+                "mime": resolved_mime,
                 "sender_id": sender_id,
                 "sender_name": sender_name,
                 "client_ip": client_ip,
@@ -1354,7 +1366,8 @@ class InMemoryCloudHub:
                 "file_name": "Encrypted File" if e2ee_file else clean_name,
                 "file_bytes": len(data),
                 "total_bytes": len(data),
-                "file_mime": mime or "application/octet-stream",
+                "file_mime": resolved_mime,
+                "caption": "" if e2ee_file else clean_caption,
                 "e2ee_file": bool(e2ee_file),
                 "download_url": f"/api/cloud/download/{fid}",
             }
@@ -1364,7 +1377,7 @@ class InMemoryCloudHub:
                 room_code=room["code"],
                 sender_id=sender_id,
                 sender_name=sender_name,
-                text=f"Sent {clean_name}",
+                text=clean_caption or f"Sent {clean_name}",
                 reply_to=reply_to,
                 kind="file",
                 recipient_id=rec_id,

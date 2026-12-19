@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import hashlib
 import json
+import mimetypes
 import os
 import shutil
 import socket
@@ -473,18 +474,24 @@ class LanShareReceiver:
                     "mbps": mbps,
                     "status": "OK",
                 })
+                msg_id = uuid.uuid4().hex[:12]
+                saved_target = self.save_dir / root_name
+                guessed_mime = (mimetypes.guess_type(root_name)[0] or "application/octet-stream") if saved_target.is_file() else ""
                 self.record_message({
-                    "id": uuid.uuid4().hex[:12],
+                    "id": msg_id,
                     "kind": "file",
                     "direction": "in",
                     "peer": addr[0],
                     "sender_name": str(meta.get("sender_name") or addr[0]),
                     "text": f"Sent file: {root_name}",
                     "file_name": root_name,
+                    "file_mime": guessed_mime,
                     "file_count": saved_count,
                     "total_bytes": total_bytes_received,
                     "mbps": mbps,
-                    "save_path": str(self.save_dir / root_name),
+                    "save_path": str(saved_target),
+                    "preview_url": f"/local/lanshare/media/{msg_id}" if saved_target.is_file() else "",
+                    "download_url": f"/local/lanshare/media/{msg_id}?download=1" if saved_target.is_file() else "",
                     "ts": time.strftime("%H:%M:%S"),
                     "mode": mode or "wifi",
                     "ok": True,

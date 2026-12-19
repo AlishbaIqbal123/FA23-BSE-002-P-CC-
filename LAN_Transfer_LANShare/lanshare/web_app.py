@@ -8,6 +8,7 @@ import ctypes.wintypes
 import hashlib
 import io
 import json
+import mimetypes
 import os
 import socket
 import struct
@@ -21,12 +22,13 @@ import zlib
 from functools import wraps
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from flask import Flask, Response, jsonify, make_response, request, send_from_directory
+from flask import Flask, Response, jsonify, make_response, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
 from lanshare.cloud_room import CLOUD_HUB, InMemoryCloudHub, PolicyError
@@ -299,6 +301,7 @@ def create_lanshare_ui_app(
 
     role_state = {"role": role}
     fw_state = {"ok": True}
+    picked_preview_paths: set[str] = set()
     if not in_cloud:
         threading.Thread(target=lambda: fw_state.update({"ok": firewall_rules_present()}), daemon=True).start()
 
@@ -534,6 +537,8 @@ def create_lanshare_ui_app(
             f"window.__SA_API__={json.dumps(ADMIN_API_PREFIX if allow_api else '')};"
         )
         html = html.replace("/*__LANSHARE_ADMIN_BOOT__*/", boot_js)
+        if in_cloud:
+            html = html.replace("<body>", '<body class="cloud-mode">', 1)
         resp = make_response(html)
         resp.mimetype = "text/html"
         if admin_portal:
@@ -1369,8 +1374,9 @@ def create_lanshare_ui_app(
         body = _jbody()
         reply_to = body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None
         e2ee = body.get("e2ee") if isinstance(body.get("e2ee"), dict) else None
+        caption = str(body.get("caption") or "").strip()[:500]
         try:
-            res = hub.finalize_file(file_id, reply_to=reply_to, e2ee=e2ee, admin_mgr=admin, is_admin=bool(_current_admin()))
+            res = hub.finalize_file(file_id, reply_to=reply_to, e2ee=e2ee, caption=caption, admin_mgr=admin, is_admin=bool(_current_admin()))
             return jsonify(res)
         except KeyError as exc:
             return _err(404, str(exc))
@@ -1395,6 +1401,10 @@ def create_lanshare_ui_app(
                     e2ee_obj = parsed
             except json.JSONDecodeError:
                 pass
+        is_enc_file = str(request.form.get("e2ee_file") or "") in ("1", "true", "yes")
+        guessed_mime = up.mimetype or "application/octet-stream"
+        if not is_enc_file and guessed_mime == "application/octet-stream":
+            guessed_mime = mimetypes.guess_type(up.filename or "")[0] or guessed_mime
         try:
             res = hub.add_direct_file(
                 room_code=room,
@@ -1402,10 +1412,11 @@ def create_lanshare_ui_app(
                 data=data,
                 sender_id=str(request.form.get("client_id") or ""),
                 sender_name=str(request.form.get("sender_name") or "Device"),
-                mime=up.mimetype or "application/octet-stream",
+                mime=guessed_mime,
+                caption=str(request.form.get("caption") or ""),
                 recipient_id=str(request.form.get("recipient_id") or ""),
                 group_id=str(request.form.get("group_id") or ""),
-                e2ee_file=str(request.form.get("e2ee_file") or "") in ("1", "true", "yes"),
+                e2ee_file=is_enc_file,
                 e2ee=e2ee_obj,
                 client_ip=_client_ip(),
                 admin_mgr=admin,
@@ -1430,12 +1441,18 @@ def create_lanshare_ui_app(
                     yield chunk
 
         fname = f["filename"].replace('"', "")
+        inline = request.args.get("inline") == "1"
+        mime = f.get("mime") or "application/octet-stream"
+        if not f.get("e2ee_file") and mime == "application/octet-stream":
+            mime = mimetypes.guess_type(fname)[0] or mime
+        disp = "inline" if inline else "attachment"
         return Response(
             _stream(),
-            mimetype=f.get("mime") or "application/octet-stream",
+            mimetype=mime,
             headers={
-                "Content-Disposition": f'attachment; filename="{fname}"',
+                "Content-Disposition": f'{disp}; filename="{fname}"',
                 "Content-Length": str(f["stored_bytes"]),
+                "Cache-Control": "private, max-age=300",
             },
         )
 
@@ -1599,12 +1616,14 @@ def create_lanshare_ui_app(
                 size_b = p.stat().st_size
         except OSError:
             pass
+        mime = "" if is_dir else (mimetypes.guess_type(p.name)[0] or "application/octet-stream")
         return {
             "path": p_str,
             "name": p.name,
             "is_dir": is_dir,
             "size_bytes": size_b,
             "file_count": file_cnt,
+            "mime": mime,
             "ext": "FOLDER" if is_dir else (p.suffix.lstrip(".").upper() or "FILE"),
         }
 
@@ -1613,7 +1632,33 @@ def create_lanshare_ui_app(
         guard = _require_local_host()
         if guard:
             return guard
-        return jsonify(_path_meta(_pick_dialog(folder=False)))
+        chosen = _pick_dialog(folder=False)
+        meta = _path_meta(chosen)
+        if chosen and Path(chosen).is_file():
+            resolved = str(Path(chosen).resolve())
+            picked_preview_paths.add(resolved)
+            meta["preview_url"] = f"/local/lanshare/preview-path?path={quote(resolved, safe='')}"
+        return jsonify(meta)
+
+    @app.get("/local/lanshare/preview-path")
+    def preview_picked_path():
+        guard = _require_local_host()
+        if guard:
+            return guard
+        raw = str(request.args.get("path") or "").strip()
+        if not raw:
+            return _err(400, "Missing path.")
+        try:
+            resolved = str(Path(raw).resolve())
+        except OSError:
+            return _err(400, "Invalid path.")
+        if resolved not in picked_preview_paths:
+            return _err(403, "Preview only allowed for files picked in this session.")
+        p = Path(resolved)
+        if not p.exists() or not p.is_file():
+            return _err(404, "File not found.")
+        mime = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        return send_file(str(p), mimetype=mime, as_attachment=False)
 
     @app.post("/local/lanshare/pick-folder")
     def pick_folder():
@@ -1714,22 +1759,31 @@ def create_lanshare_ui_app(
         dest = rx.save_dir / fname
         up.save(str(dest))
         size_b = dest.stat().st_size if dest.exists() else 0
+        guessed_mime = up.mimetype or "application/octet-stream"
+        if guessed_mime == "application/octet-stream":
+            guessed_mime = mimetypes.guess_type(fname)[0] or guessed_mime
+        caption = str(request.form.get("caption") or "").strip()[:500]
+        msg_id = uuid.uuid4().hex[:12]
         append_message(msg_file, {
-            "id": uuid.uuid4().hex[:12],
+            "id": msg_id,
             "kind": "file",
             "direction": "in",
             "peer": request.remote_addr or "Mobile",
             "sender_name": request.form.get("sender_name") or request.remote_addr or "Mobile",
-            "text": f"Received {fname}",
+            "text": caption or f"Received {fname}",
+            "caption": caption,
             "file_name": fname,
+            "file_mime": guessed_mime,
             "file_count": 1,
             "total_bytes": size_b,
+            "save_path": str(dest),
+            "preview_url": f"/local/lanshare/download/{fname}?inline=1",
             "download_url": f"/local/lanshare/download/{fname}",
             "ts": time.strftime("%H:%M:%S"),
             "mode": "wifi",
             "ok": True,
         })
-        return jsonify({"ok": True, "filename": fname, "size_bytes": size_b, "path": str(dest)})
+        return jsonify({"ok": True, "filename": fname, "size_bytes": size_b, "path": str(dest), "mime": guessed_mime})
 
     @app.get("/local/lanshare/download/<path:filename>")
     def download_local_file(filename: str):
@@ -1739,7 +1793,39 @@ def create_lanshare_ui_app(
         target = rx.save_dir / safe
         if not target.exists() or not target.is_file():
             return _err(404, "File not found.")
-        return send_from_directory(str(rx.save_dir), safe, as_attachment=True)
+        inline = request.args.get("inline") == "1"
+        return send_from_directory(str(rx.save_dir), safe, as_attachment=not inline)
+
+    @app.get("/local/lanshare/media/<msg_id>")
+    def local_media_by_msg(msg_id: str):
+        """Serve inline media preview or download for a local sent/received file message."""
+        if in_cloud:
+            return _err(404, "Not available in cloud mode.")
+        hit = None
+        for m in rx.get_messages():
+            if m.get("id") == msg_id and m.get("kind") == "file":
+                hit = m
+                break
+        if not hit:
+            return _err(404, "Media not found.")
+        raw_path = hit.get("save_path") or hit.get("file_path") or ""
+        if not raw_path:
+            return _err(404, "File path unavailable.")
+        try:
+            target = Path(raw_path).resolve()
+            save_root = rx.save_dir.resolve()
+        except OSError:
+            return _err(404, "Invalid file path.")
+        in_save_dir = (target == save_root) or (save_root in target.parents)
+        if not in_save_dir and not _is_loopback():
+            return _err(403, "Host file preview is restricted to localhost.")
+        if not target.exists() or not target.is_file():
+            return _err(404, "File no longer exists on disk.")
+        mime = hit.get("file_mime") or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        as_dl = request.args.get("download") == "1"
+        resp = send_file(str(target), mimetype=mime, as_attachment=as_dl, download_name=target.name)
+        resp.headers["Cache-Control"] = "private, max-age=300"
+        return resp
 
     @app.post("/local/lanshare/send")
     def start_send():
@@ -1844,18 +1930,24 @@ def create_lanshare_ui_app(
                         f"{res['total_bytes']/(1024*1024):.2f} MB) @ {res['mbps']} MB/s in {res['elapsed_s']}s"
                     ),
                 })
+                sent_msg_id = uuid.uuid4().hex[:12]
+                is_single_file = src.is_file()
+                sent_mime = (mimetypes.guess_type(src.name)[0] or "application/octet-stream") if is_single_file else ""
                 append_message(msg_file, {
-                    "id": uuid.uuid4().hex[:12],
+                    "id": sent_msg_id,
                     "kind": "file",
                     "direction": "out",
                     "peer": ", ".join(ip for ip, _ in resolved_targets),
                     "sender_name": profile_state["display_name"],
                     "text": f"Sent {res['item']}",
                     "file_name": res["item"],
+                    "file_mime": sent_mime,
                     "file_count": res["files"],
                     "total_bytes": res["total_bytes"],
                     "mbps": res["mbps"],
                     "file_path": str(src),
+                    "preview_url": f"/local/lanshare/media/{sent_msg_id}" if is_single_file else "",
+                    "download_url": f"/local/lanshare/media/{sent_msg_id}?download=1" if is_single_file else "",
                     "targets": [{"ip": ip, "port": pt} for ip, pt in resolved_targets],
                     "ts": time.strftime("%H:%M:%S"),
                     "mode": mode,

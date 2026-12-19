@@ -1,0 +1,151 @@
+import io
+from pathlib import Path
+
+from lanshare.cloud_room import InMemoryCloudHub
+from lanshare.super_admin import SuperAdminManager
+import lanshare.web_app as lanshare_web_app
+from lanshare.web_app import create_lanshare_ui_app
+
+# Minimal valid 1x1 PNG bytes
+TINY_PNG = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0bIDATx\x9cc\x00\x01"
+    b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+def test_cloud_inline_image_preview_and_caption(tmp_path: Path):
+    hub = InMemoryCloudHub()
+    admin = SuperAdminManager(state_file=tmp_path / "sa_media.json")
+    app = create_lanshare_ui_app(
+        base_dir=tmp_path / "app",
+        auto_start_rx=False,
+        cloud_mode=True,
+        cloud_hub=hub,
+        admin_mgr=admin,
+    )
+    c = app.test_client()
+
+    ja = c.post("/api/cloud/join", json={"room": "PIC1", "display_name": "Alice"}).get_json()
+    jb = c.post("/api/cloud/join", json={"room": "PIC1", "display_name": "Bob"}).get_json()
+    aid, bid = ja["client_id"], jb["client_id"]
+
+    # Direct image upload with generic octet-stream MIME should infer image/png and preserve caption
+    up = c.post("/api/cloud/upload/direct", data={
+        "file": (io.BytesIO(TINY_PNG), "sunset.png", "application/octet-stream"),
+        "room": "PIC1",
+        "client_id": aid,
+        "sender_name": "Alice",
+        "recipient_id": bid,
+        "caption": "Look at this sunset!",
+    })
+    assert up.status_code == 200
+    body = up.get_json()
+    msg = body["message"]
+    assert msg["file_name"] == "sunset.png"
+    assert msg["file_mime"] == "image/png"
+    assert msg["caption"] == "Look at this sunset!"
+    assert msg["text"] == "Look at this sunset!"
+
+    fid = body["file_id"]
+    inline_res = c.get(f"/api/cloud/download/{fid}?inline=1")
+    assert inline_res.status_code == 200
+    assert inline_res.mimetype == "image/png"
+    assert inline_res.headers["Content-Disposition"].startswith("inline;")
+    assert inline_res.data == TINY_PNG
+
+    dl_res = c.get(f"/api/cloud/download/{fid}")
+    assert dl_res.status_code == 200
+    assert dl_res.headers["Content-Disposition"].startswith("attachment;")
+
+
+def test_local_inline_media_and_picked_preview(tmp_path: Path, monkeypatch):
+    app = create_lanshare_ui_app(base_dir=tmp_path, auto_start_rx=False)
+    c = app.test_client()
+
+    # Browser upload of a PNG on local Wi-Fi exposes inline preview_url and media endpoint
+    up = c.post("/local/lanshare/upload", data={
+        "file": (io.BytesIO(TINY_PNG), "photo.png"),
+        "sender_name": "Phone",
+        "caption": "From my phone",
+    })
+    assert up.status_code == 200
+    assert up.get_json()["mime"] == "image/png"
+
+    st = c.get("/local/lanshare/status").get_json()
+    msgs = [m for m in st["messages"] if m.get("file_name") == "photo.png"]
+    assert len(msgs) == 1
+    m = msgs[0]
+    assert m["file_mime"] == "image/png"
+    assert m["caption"] == "From my phone"
+    assert m["preview_url"].endswith("?inline=1")
+
+    inline_dl = c.get(m["preview_url"])
+    assert inline_dl.status_code == 200
+    assert inline_dl.mimetype == "image/png"
+    assert inline_dl.data == TINY_PNG
+
+    media_res = c.get(f"/local/lanshare/media/{m['id']}")
+    assert media_res.status_code == 200
+    assert media_res.mimetype == "image/png"
+    assert media_res.data == TINY_PNG
+
+    # Desktop native file picker registers preview allowlist and blocks arbitrary unpicked paths
+    sample_img = tmp_path / "picked.png"
+    sample_img.write_bytes(TINY_PNG)
+    other_img = tmp_path / "unpicked.png"
+    other_img.write_bytes(TINY_PNG)
+
+    monkeypatch.setattr(lanshare_web_app, "_pick_dialog", lambda folder=False: str(sample_img))
+    picked = c.post("/local/lanshare/pick-file").get_json()
+    assert picked["mime"] == "image/png"
+    assert picked["preview_url"].startswith("/local/lanshare/preview-path?path=")
+
+    prev_ok = c.get(picked["preview_url"])
+    assert prev_ok.status_code == 200
+    assert prev_ok.mimetype == "image/png"
+    assert prev_ok.data == TINY_PNG
+
+    prev_denied = c.get(f"/local/lanshare/preview-path?path={other_img}")
+    assert prev_denied.status_code == 403
+
+
+def test_whatsapp_media_preview_and_responsive_ui_invariants():
+    web_dir = Path(__file__).resolve().parent.parent / "web"
+    html = (web_dir / "lanshare.html").read_text(encoding="utf-8")
+    css = (web_dir / "lanshare.css").read_text(encoding="utf-8")
+
+    # Strictly offline assets (zero external URLs)
+    for text in (html, css):
+        assert "http://" not in text and "https://" not in text and "cdn" not in text.lower()
+
+    # Inline media bubbles, pre-send preview, E2EE auto-decrypt, and full-screen lightbox
+    for token in (
+        "id=\"media-lightbox\"",
+        "id=\"attach-media-stage\"",
+        "id=\"attach-img-preview\"",
+        "wa-media-img",
+        "wa-media-video",
+        "media-bubble",
+        "decryptedMediaCache",
+        "_ensureDecryptedMediaUrl",
+        "openMediaLightbox",
+        "toggleChatMoreMenu",
+        "visualViewport",
+    ):
+        assert token in html
+
+    # Multi-device responsiveness: tablets, dual-screen foldables, phones, narrow cover screens, landscape
+    for css_token in (
+        "var(--app-height, 100dvh)",
+        "@media (horizontal-viewport-segments: 2)",
+        "@media (max-width: 1024px)",
+        "@media (max-width: 679px)",
+        "@media (max-width: 400px)",
+        "@media (max-width: 330px)",
+        "@media (max-height: 500px) and (orientation: landscape)",
+        ".media-lightbox",
+        ".wa-media-img",
+        ".chat-more-menu",
+    ):
+        assert css_token in css

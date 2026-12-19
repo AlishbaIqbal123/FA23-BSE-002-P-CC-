@@ -30,6 +30,44 @@
   <input id="browser-file-input" type="file" multiple style="display:none" onchange="handleBrowserFiles(this.files)" />
   <div id="toast-stack" class="toast-stack"></div>
 
+  <!-- WhatsApp-Style Full-Screen Media Lightbox -->
+  <div id="media-lightbox" class="media-lightbox" onclick="if(event.target===this) closeMediaLightbox()" role="dialog" aria-modal="true" aria-label="Media Preview">
+    <div class="lightbox-top">
+      <div class="lightbox-sender">
+        <span id="lightbox-avatar" class="avatar-circle sm">PC</span>
+        <div style="min-width:0;">
+          <div id="lightbox-who" class="lightbox-who">Photo</div>
+          <div id="lightbox-meta" class="lightbox-meta">--</div>
+        </div>
+      </div>
+      <div class="lightbox-tools">
+        <button id="lightbox-zoom-btn" class="lightbox-btn" title="Zoom In / Out" onclick="toggleLightboxZoom()">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+        </button>
+        <button id="lightbox-dl-btn" class="lightbox-btn" title="Download" onclick="downloadLightboxMedia()">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+        <button class="lightbox-btn" title="Close (Esc)" onclick="closeMediaLightbox()">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="lightbox-stage" onclick="if(event.target===this) closeMediaLightbox()">
+      <button id="lightbox-prev" class="lightbox-nav prev" title="Previous" onclick="stepLightbox(-1)">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+      <img id="lightbox-img" class="lightbox-img" alt="Preview" onclick="toggleLightboxZoom()" />
+      <video id="lightbox-video" class="lightbox-video" controls playsinline style="display:none;"></video>
+      <button id="lightbox-next" class="lightbox-nav next" title="Next" onclick="stepLightbox(1)">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
+    </div>
+    <div class="lightbox-bottom">
+      <div id="lightbox-caption" class="lightbox-caption"></div>
+      <div id="lightbox-fname" class="lightbox-fname"></div>
+    </div>
+  </div>
+
   <!-- Incoming Call Banner -->
   <div id="incoming-call-bar" class="incoming-call-bar">
     <span id="incoming-call-text">Incoming call...</span>
@@ -491,23 +529,28 @@
               <div style="width:34px;"></div>
             </div>
             <div class="attach-center">
-              <div class="attach-card">
+              <div id="attach-media-stage" class="attach-media-stage" style="display:none;">
+                <img id="attach-img-preview" class="attach-media-img" alt="Selected picture preview" style="display:none;" />
+                <video id="attach-video-preview" class="attach-media-video" controls playsinline muted style="display:none;"></video>
+                <div id="attach-media-pill" class="attach-media-pill">--</div>
+              </div>
+              <div id="attach-card" class="attach-card">
                 <div id="attach-card-ico" style="color:var(--wa-green);">
                   <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                 </div>
                 <div id="attach-status-lbl" style="font-weight:700;font-size:1rem;">Ready to send</div>
                 <div id="attach-meta" class="metric-sub">--</div>
-                <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;margin-top:6px;cursor:pointer;">
+                <label id="attach-zip-wrap" style="display:flex;align-items:center;gap:6px;font-size:0.84rem;margin-top:6px;cursor:pointer;">
                   <input id="attach-zip-chk" type="checkbox" onchange="document.getElementById('zip-chk').checked=this.checked" />
                   Compress as .zip
                 </label>
               </div>
-              <input id="attach-caption" class="attach-caption" placeholder="Add a caption (optional)..."
+              <input id="attach-caption" class="attach-caption" placeholder="Add a caption..."
                      onkeydown="if(event.key==='Enter'){ event.preventDefault(); confirmAttachSend(); }" />
             </div>
             <div class="attach-bottom">
-              <div style="width:52px;"></div>
-              <div class="attach-thumbs">
+              <div class="attach-bottom-spacer"></div>
+              <div id="attach-thumbs" class="attach-thumbs">
                 <div id="attach-thumb-ext" class="attach-thumb">FILE</div>
                 <button class="attach-add" title="Choose another file" onclick="pickFile()">&#43;</button>
               </div>
@@ -537,22 +580,39 @@
               </div>
             </div>
             <div class="chat-header-actions">
-              <button id="hdr-group-info-btn" class="btn secondary sm" style="display:none;" onclick="openGroupInfoModal()">Group Info</button>
-              <button class="btn secondary sm" title="Video Call (Camera)" onclick="startCall({ cam: true, screen: false })">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+              <button id="hdr-group-info-btn" class="btn secondary sm hdr-secondary" style="display:none;" onclick="openGroupInfoModal()">Group Info</button>
+              <button class="btn secondary sm hdr-primary" title="Video Call (Camera)" onclick="startCall({ cam: true, screen: false })">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
               </button>
-              <button class="btn secondary sm" title="Share Screen" onclick="startCall({ cam: false, screen: true })">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+              <button class="btn secondary sm hdr-secondary" title="Share Screen" onclick="startCall({ cam: false, screen: true })">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
               </button>
-              <button class="btn secondary sm" title="Share Video + Screen Together" onclick="startCall({ cam: true, screen: true })">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><polygon points="15 10 10 7 10 13 15 10"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+              <button class="btn secondary sm hdr-secondary" title="Share Video + Screen Together" onclick="startCall({ cam: true, screen: true })">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><polygon points="15 10 10 7 10 13 15 10"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
                 <span>Both</span>
               </button>
-              <button class="btn secondary sm" onclick="pickFile()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg> File</button>
-              <button id="hdr-folder-btn" class="btn secondary sm" onclick="pickFolder()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Folder</button>
-              <button id="hdr-test-btn" class="btn secondary sm" onclick="testPeerConnection()">Test</button>
-              <button id="hdr-archive-btn" class="btn secondary sm" onclick="toggleActiveArchive()">Archive</button>
-              <button id="hdr-lock-btn" class="btn secondary sm" onclick="toggleActiveLock()">Lock</button>
+              <button class="btn secondary sm hdr-primary" title="Attach Photo or File" onclick="pickFile()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="hdr-btn-lbl"> File</span></button>
+              <button id="hdr-folder-btn" class="btn secondary sm hdr-secondary" onclick="pickFolder()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Folder</button>
+              <button id="hdr-test-btn" class="btn secondary sm hdr-secondary" onclick="testPeerConnection()">Test</button>
+              <button id="hdr-archive-btn" class="btn secondary sm hdr-secondary" onclick="toggleActiveArchive()">Archive</button>
+              <button id="hdr-lock-btn" class="btn secondary sm hdr-secondary" onclick="toggleActiveLock()">Lock</button>
+              <div class="hdr-more-wrap">
+                <button id="hdr-more-btn" class="icon-btn hdr-more-btn" title="More Options" aria-label="More Options" onclick="toggleChatMoreMenu(event)">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="19" r="1.4" fill="currentColor"/></svg>
+                </button>
+                <div id="chat-more-menu" class="chat-more-menu" role="menu">
+                  <button id="menu-group-info" class="chat-more-item" style="display:none;" onclick="closeChatMoreMenu(); openGroupInfoModal()">Group Info</button>
+                  <button class="chat-more-item" onclick="closeChatMoreMenu(); startCall({ cam: false, screen: true })">Share Screen</button>
+                  <button class="chat-more-item" onclick="closeChatMoreMenu(); startCall({ cam: true, screen: true })">Video + Screen Call</button>
+                  <button id="menu-e2ee-btn" class="chat-more-item" onclick="closeChatMoreMenu(); openSecurityModal()">Verify Encryption Code</button>
+                  <button id="menu-rename-btn" class="chat-more-item" onclick="closeChatMoreMenu(); openContactModal()">Rename Contact</button>
+                  <button id="menu-folder-btn" class="chat-more-item" onclick="closeChatMoreMenu(); pickFolder()">Send Folder</button>
+                  <button id="menu-test-btn" class="chat-more-item" onclick="closeChatMoreMenu(); testPeerConnection()">Test Connection</button>
+                  <button id="menu-archive-btn" class="chat-more-item" onclick="closeChatMoreMenu(); toggleActiveArchive()">Archive Chat</button>
+                  <button id="menu-lock-btn" class="chat-more-item" onclick="closeChatMoreMenu(); toggleActiveLock()">Lock Chat</button>
+                  <button class="chat-more-item danger" onclick="closeChatMoreMenu(); clearChatHistory()">Clear Chat</button>
+                </div>
+              </div>
             </div>
           </header>
 
@@ -1382,6 +1442,7 @@
           reply_to: dec.reply_to || null,
           ...(dec.file_name ? { file_name: dec.file_name } : {}),
           ...(dec.file_mime ? { file_mime: dec.file_mime } : {}),
+          ...(dec.caption !== undefined ? { caption: dec.caption } : {}),
           ...(dec.file_iv ? { file_iv: dec.file_iv } : {}),
           ...(dec.file_key_version ? { file_key_version: dec.file_key_version } : {}),
         };
@@ -1394,37 +1455,314 @@
       }
     }
 
+    /* ---- WhatsApp Media Classification, Auto-Decrypt Cache & Lightbox ---- */
+    const IMG_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico|jfif)$/i;
+    const VID_EXT_RE = /\.(mp4|webm|mov|m4v|ogv|mkv)$/i;
+    const AUD_EXT_RE = /\.(mp3|wav|ogg|m4a|aac|flac|opus)$/i;
+    const decryptedMediaCache = new Map(); // msgId -> { url, mime, status: 'loading'|'ready'|'error' }
+    let lightboxItems = [];
+    let lightboxIdx = -1;
+    let lightboxZoomed = false;
+
+    function isImageFile(name, mime) {
+      const mt = String(mime || '').toLowerCase();
+      if (mt.startsWith('image/')) return true;
+      return IMG_EXT_RE.test(String(name || ''));
+    }
+
+    function isVideoFile(name, mime) {
+      const mt = String(mime || '').toLowerCase();
+      if (mt.startsWith('video/')) return true;
+      return VID_EXT_RE.test(String(name || ''));
+    }
+
+    function isAudioFile(name, mime) {
+      const mt = String(mime || '').toLowerCase();
+      if (mt.startsWith('audio/')) return true;
+      return AUD_EXT_RE.test(String(name || ''));
+    }
+
+    function inferFileMime(name, mime) {
+      const mt = String(mime || '').trim().toLowerCase();
+      if (mt && mt !== 'application/octet-stream') return mt;
+      const n = String(name || '').toLowerCase();
+      if (/\.png$/.test(n)) return 'image/png';
+      if (/\.jpe?g$|\.jfif$/.test(n)) return 'image/jpeg';
+      if (/\.gif$/.test(n)) return 'image/gif';
+      if (/\.webp$/.test(n)) return 'image/webp';
+      if (/\.bmp$/.test(n)) return 'image/bmp';
+      if (/\.svg$/.test(n)) return 'image/svg+xml';
+      if (/\.avif$/.test(n)) return 'image/avif';
+      if (/\.mp4$|\.m4v$/.test(n)) return 'video/mp4';
+      if (/\.webm$/.test(n)) return 'video/webm';
+      if (/\.mov$/.test(n)) return 'video/quicktime';
+      if (/\.mp3$/.test(n)) return 'audio/mpeg';
+      if (/\.wav$/.test(n)) return 'audio/wav';
+      if (/\.ogg$|\.opus$/.test(n)) return 'audio/ogg';
+      if (/\.m4a$/.test(n)) return 'audio/mp4';
+      return mt || 'application/octet-stream';
+    }
+
+    function formatFileSize(bytes) {
+      const b = Number(bytes || 0);
+      if (b < 1024) return `${b} B`;
+      if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+      if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+      return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    }
+
+    function extractFileCaption(m) {
+      if (!m) return '';
+      if (typeof m.caption === 'string' && m.caption.trim()) return m.caption.trim();
+      const txt = String(m.text || '').trim();
+      const fn = String(m.file_name || '').trim();
+      if (!txt) return '';
+      if (fn && (txt === fn || txt === `Sent ${fn}` || txt === `Sent file: ${fn}` || txt === `Received ${fn}`)) return '';
+      return txt;
+    }
+
+    function mediaSummaryLabel(m) {
+      if (!m) return '';
+      if (m.kind === 'file') {
+        const fn = m.file_name || '';
+        const mime = inferFileMime(fn, m.file_mime);
+        const cap = extractFileCaption(m);
+        if (isImageFile(fn, mime)) return cap ? `Photo: ${cap}` : 'Photo';
+        if (isVideoFile(fn, mime)) return cap ? `Video: ${cap}` : 'Video';
+        if (isAudioFile(fn, mime)) return cap ? `Audio: ${cap}` : `Audio · ${fn || 'Clip'}`;
+        return cap || fn || m.text || 'File';
+      }
+      if (m.voice_b64) return 'Voice message';
+      return m.text || '';
+    }
+
+    function _inlineMediaUrl(m) {
+      if (!m) return '';
+      const isEnc = Boolean(m.e2ee_file && m.file_iv);
+      if (isEnc) {
+        const cached = decryptedMediaCache.get(m.id);
+        return (cached && cached.status === 'ready') ? cached.url : '';
+      }
+      const mime = inferFileMime(m.file_name, m.file_mime);
+      if (m.file_b64) return `data:${mime};base64,${m.file_b64}`;
+      if (m.preview_url) return m.preview_url;
+      if (m.download_url) {
+        const sep = m.download_url.includes('?') ? '&' : '?';
+        return `${m.download_url}${sep}inline=1`;
+      }
+      return '';
+    }
+
+    async function _decryptMediaBlob(m) {
+      if (!m || !m.download_url) throw new Error('File link unavailable.');
+      const r = await fetch(m.download_url);
+      if (!r.ok) throw new Error('File expired or removed.');
+      const cipherBuf = await r.arrayBuffer();
+      let aesKey = null;
+      if (m.conv_type === 'group' || m.group_id) {
+        const g = cloudGroups.find(x => x.id === (m.group_id || m.conv_id));
+        const kv = m.file_key_version || m.e2ee?.key_version || g?.key_version || 1;
+        const gk = await E2EE.unwrapGroupKey(g?.id || m.group_id, kv, g?.my_key);
+        aesKey = gk?.key || null;
+      } else {
+        const otherId = m.sender_id === cloudClientId ? (m.recipient_id || '') : m.sender_id;
+        const peerPub = (m.sender_id !== cloudClientId && m.e2ee?.sender_pub) ? m.e2ee.sender_pub : _peerPubKey(otherId);
+        if (peerPub) aesKey = await E2EE.getDmKey(otherId, peerPub);
+      }
+      if (!aesKey || !m.file_iv) throw new Error('Missing encryption key for this file.');
+      const plainBytes = await E2EE.decryptBytes(aesKey, m.file_iv, cipherBuf);
+      const mime = inferFileMime(m.file_name, m.file_mime);
+      return new Blob([plainBytes], { type: mime });
+    }
+
+    async function _ensureDecryptedMediaUrl(m, force = false) {
+      if (!m || !m.id || !m.e2ee_file || !m.file_iv || !m.download_url) return '';
+      const existing = decryptedMediaCache.get(m.id);
+      if (existing) {
+        if (existing.status === 'ready') return existing.url;
+        if (existing.status === 'loading') return '';
+        if (existing.status === 'error' && !force) return '';
+      }
+      decryptedMediaCache.set(m.id, { url: '', mime: inferFileMime(m.file_name, m.file_mime), status: 'loading' });
+      try {
+        const blob = await _decryptMediaBlob(m);
+        const url = URL.createObjectURL(blob);
+        decryptedMediaCache.set(m.id, { url, mime: blob.type, status: 'ready' });
+        lastRenderedMsgSig = '';
+        renderMessages(allMessages);
+        return url;
+      } catch (e) {
+        decryptedMediaCache.set(m.id, { url: '', mime: '', status: 'error' });
+        lastRenderedMsgSig = '';
+        renderMessages(allMessages);
+        return '';
+      }
+    }
+
+    async function loadEncryptedMediaOnDemand(msgId) {
+      const m = findMsgById(msgId);
+      if (!m) return;
+      const url = await _ensureDecryptedMediaUrl(m, true);
+      if (url && isImageFile(m.file_name, m.file_mime)) {
+        openMediaLightbox(msgId);
+      }
+    }
+
     async function downloadEncryptedCloudFile(msgId) {
       const m = findMsgById(msgId);
       if (!m || !m.download_url) return notify('Download Error', 'File link unavailable.', 'err');
       try {
-        notify('Decrypting File', `Downloading & decrypting ${m.file_name || 'file'}...`, 'info', 2500);
-        const r = await fetch(m.download_url);
-        if (!r.ok) return notify('Download Failed', 'File expired or removed.', 'err');
-        const cipherBuf = await r.arrayBuffer();
-        let aesKey = null;
-        if (m.conv_type === 'group' || m.group_id) {
-          const g = cloudGroups.find(x => x.id === (m.group_id || m.conv_id));
-          const kv = m.file_key_version || m.e2ee?.key_version || g?.key_version || 1;
-          const gk = await E2EE.unwrapGroupKey(g?.id || m.group_id, kv, g?.my_key);
-          aesKey = gk?.key || null;
-        } else {
-          const otherId = m.sender_id === cloudClientId ? (m.recipient_id || '') : m.sender_id;
-          const peerPub = (m.sender_id !== cloudClientId && m.e2ee?.sender_pub) ? m.e2ee.sender_pub : _peerPubKey(otherId);
-          if (peerPub) aesKey = await E2EE.getDmKey(otherId, peerPub);
+        const cached = decryptedMediaCache.get(m.id);
+        let url = (cached && cached.status === 'ready') ? cached.url : '';
+        let shouldRevoke = false;
+        if (!url) {
+          notify('Decrypting File', `Downloading & decrypting ${m.file_name || 'file'}...`, 'info', 2500);
+          const blob = await _decryptMediaBlob(m);
+          url = URL.createObjectURL(blob);
+          shouldRevoke = true;
         }
-        if (!aesKey || !m.file_iv) return notify('Decryption Failed', 'Missing encryption key for this file.', 'err');
-        const plainBytes = await E2EE.decryptBytes(aesKey, m.file_iv, cipherBuf);
-        const blob = new Blob([plainBytes], { type: m.file_mime || 'application/octet-stream' });
-        const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
         a.download = m.file_name || 'decrypted_file';
         a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        if (shouldRevoke) setTimeout(() => URL.revokeObjectURL(url), 2000);
       } catch (e) {
         notify('Decryption Error', String(e), 'err', 4000);
       }
+    }
+
+    function _activeChatMediaItems() {
+      const peerSet = new Set(selectedPeers.map(p => p.ip));
+      const activeTarget = isCloudMode ? _getActiveCloudTarget() : null;
+      return (allMessages || []).filter(m => {
+        if (m.kind !== 'file' || Number(m.file_count || 1) !== 1) return false;
+        const mime = inferFileMime(m.file_name, m.file_mime);
+        if (!isImageFile(m.file_name, mime) && !isVideoFile(m.file_name, mime)) return false;
+        if (isCloudMode) {
+          if (!activeTarget) return false;
+          if (activeTarget.type === 'group') return m.group_id === activeTarget.id || m.conv_id === activeTarget.id;
+          return m.conv_type === 'dm' && (
+            (m.sender_id === cloudClientId && m.recipient_id === activeTarget.id) ||
+            (m.sender_id === activeTarget.id && m.recipient_id === cloudClientId)
+          );
+        }
+        if (!peerSet.size) return true;
+        return peerSet.has(m.peer) || (m.targets || []).some(t => peerSet.has(t.ip));
+      });
+    }
+
+    function _renderLightboxSlide() {
+      const m = lightboxItems[lightboxIdx];
+      if (!m) return;
+      const src = _inlineMediaUrl(m);
+      const mime = inferFileMime(m.file_name, m.file_mime);
+      const isVid = isVideoFile(m.file_name, mime);
+      const img = document.getElementById('lightbox-img');
+      const vid = document.getElementById('lightbox-video');
+      const zoomBtn = document.getElementById('lightbox-zoom-btn');
+      lightboxZoomed = false;
+      if (img) img.classList.remove('zoomed');
+      if (isVid) {
+        if (img) img.style.display = 'none';
+        if (vid) { vid.style.display = 'block'; vid.src = src; }
+        if (zoomBtn) zoomBtn.style.display = 'none';
+      } else {
+        if (vid) { vid.pause(); vid.removeAttribute('src'); vid.style.display = 'none'; }
+        if (img) { img.style.display = 'block'; img.src = src; img.alt = m.file_name || 'Photo'; }
+        if (zoomBtn) zoomBtn.style.display = 'inline-flex';
+      }
+      const who = m.direction === 'out' ? 'You' : (m.sender_name || m.peer || 'Peer');
+      document.getElementById('lightbox-avatar').textContent = initials(who);
+      document.getElementById('lightbox-who').textContent = who;
+      const sz = formatFileSize(m.total_bytes ?? m.file_bytes ?? 0);
+      document.getElementById('lightbox-meta').textContent = `${m.ts || ''}${sz ? ' · ' + sz : ''}${lightboxItems.length > 1 ? ` · ${lightboxIdx + 1}/${lightboxItems.length}` : ''}`;
+      const cap = extractFileCaption(m);
+      const capEl = document.getElementById('lightbox-caption');
+      if (capEl) { capEl.textContent = cap; capEl.style.display = cap ? 'block' : 'none'; }
+      const fnEl = document.getElementById('lightbox-fname');
+      if (fnEl) fnEl.textContent = m.file_name || '';
+      const prevBtn = document.getElementById('lightbox-prev');
+      const nextBtn = document.getElementById('lightbox-next');
+      if (prevBtn) prevBtn.style.display = lightboxIdx > 0 ? 'inline-flex' : 'none';
+      if (nextBtn) nextBtn.style.display = lightboxIdx < lightboxItems.length - 1 ? 'inline-flex' : 'none';
+    }
+
+    async function openMediaLightbox(msgId) {
+      const target = findMsgById(msgId);
+      if (!target) return;
+      if (target.e2ee_file && target.file_iv && !_inlineMediaUrl(target)) {
+        const url = await _ensureDecryptedMediaUrl(target, true);
+        if (!url) return notify('Decrypt Failed', 'Could not decrypt this media item.', 'err');
+      }
+      lightboxItems = _activeChatMediaItems().filter(x => Boolean(_inlineMediaUrl(x)));
+      lightboxIdx = lightboxItems.findIndex(x => x.id === msgId);
+      if (lightboxIdx < 0) {
+        if (!_inlineMediaUrl(target)) return;
+        lightboxItems = [target];
+        lightboxIdx = 0;
+      }
+      _renderLightboxSlide();
+      document.getElementById('media-lightbox')?.classList.add('open');
+    }
+
+    function closeMediaLightbox() {
+      const box = document.getElementById('media-lightbox');
+      if (!box) return;
+      box.classList.remove('open');
+      const vid = document.getElementById('lightbox-video');
+      if (vid) { vid.pause(); vid.removeAttribute('src'); }
+      lightboxZoomed = false;
+      document.getElementById('lightbox-img')?.classList.remove('zoomed');
+    }
+
+    function stepLightbox(delta) {
+      const next = lightboxIdx + delta;
+      if (next < 0 || next >= lightboxItems.length) return;
+      lightboxIdx = next;
+      _renderLightboxSlide();
+    }
+
+    function toggleLightboxZoom() {
+      const img = document.getElementById('lightbox-img');
+      if (!img || img.style.display === 'none') return;
+      lightboxZoomed = !lightboxZoomed;
+      img.classList.toggle('zoomed', lightboxZoomed);
+    }
+
+    function downloadLightboxMedia() {
+      const m = lightboxItems[lightboxIdx];
+      if (!m) return;
+      if (m.e2ee_file && m.file_iv) {
+        downloadEncryptedCloudFile(m.id);
+        return;
+      }
+      const href = m.file_b64
+        ? `data:${inferFileMime(m.file_name, m.file_mime)};base64,${m.file_b64}`
+        : (m.download_url || m.preview_url || '');
+      if (!href) return;
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = m.file_name || 'media';
+      a.click();
+    }
+
+    function toggleChatMoreMenu(ev) {
+      if (ev) ev.stopPropagation();
+      const menu = document.getElementById('chat-more-menu');
+      if (!menu) return;
+      menu.classList.toggle('open');
+    }
+
+    function closeChatMoreMenu() {
+      document.getElementById('chat-more-menu')?.classList.remove('open');
+    }
+
+    function handleMsgBubbleTap(ev, rowEl) {
+      if (!ev || !rowEl) return;
+      if (ev.target.closest('a, button, img, video, audio, .wa-media-wrap, .reply-quote')) return;
+      const wasActive = rowEl.classList.contains('touch-active');
+      document.querySelectorAll('.msg-row.touch-active').forEach(el => el.classList.remove('touch-active'));
+      if (!wasActive) rowEl.classList.add('touch-active');
     }
 
     function esc(s) {
@@ -1825,6 +2163,20 @@
           if (rb) rb.style.display = 'none';
           if (ab) { ab.style.display = 'inline-flex'; ab.textContent = p.archived ? 'Unarchive' : 'Archive'; }
           if (lb) { lb.style.display = 'inline-flex'; lb.textContent = p.locked ? 'Unlock' : 'Lock'; }
+          const mGrp = document.getElementById('menu-group-info');
+          const mRen = document.getElementById('menu-rename-btn');
+          const mArch = document.getElementById('menu-archive-btn');
+          const mLock = document.getElementById('menu-lock-btn');
+          const mE2ee = document.getElementById('menu-e2ee-btn');
+          const mFold = document.getElementById('menu-folder-btn');
+          const mTest = document.getElementById('menu-test-btn');
+          if (mGrp) mGrp.style.display = 'block';
+          if (mRen) mRen.style.display = 'none';
+          if (mArch) { mArch.style.display = 'block'; mArch.textContent = p.archived ? 'Unarchive Group' : 'Archive Group'; }
+          if (mLock) { mLock.style.display = 'block'; mLock.textContent = p.locked ? 'Unlock Group' : 'Lock Group'; }
+          if (mE2ee) mE2ee.style.display = E2EE.available ? 'block' : 'none';
+          if (mFold) mFold.style.display = isCloudMode ? 'none' : 'block';
+          if (mTest) mTest.style.display = isCloudMode ? 'none' : 'block';
           return;
         }
         if (av) { av.textContent = initials(p.hostname); av.classList.remove('grp'); }
@@ -1850,6 +2202,20 @@
         if (rb) rb.style.display = 'inline-flex';
         if (ab) { ab.style.display = 'inline-flex'; ab.textContent = p.archived ? 'Unarchive' : 'Archive'; }
         if (lb) { lb.style.display = 'inline-flex'; lb.textContent = p.locked ? 'Unlock' : 'Lock'; }
+        const mGrp = document.getElementById('menu-group-info');
+        const mRen = document.getElementById('menu-rename-btn');
+        const mArch = document.getElementById('menu-archive-btn');
+        const mLock = document.getElementById('menu-lock-btn');
+        const mE2ee = document.getElementById('menu-e2ee-btn');
+        const mFold = document.getElementById('menu-folder-btn');
+        const mTest = document.getElementById('menu-test-btn');
+        if (mGrp) mGrp.style.display = 'none';
+        if (mRen) mRen.style.display = 'block';
+        if (mArch) { mArch.style.display = 'block'; mArch.textContent = p.archived ? 'Unarchive Chat' : 'Archive Chat'; }
+        if (mLock) { mLock.style.display = 'block'; mLock.textContent = p.locked ? 'Unlock Chat' : 'Lock Chat'; }
+        if (mE2ee) mE2ee.style.display = (isCloudMode && E2EE.available) ? 'block' : 'none';
+        if (mFold) mFold.style.display = isCloudMode ? 'none' : 'block';
+        if (mTest) mTest.style.display = isCloudMode ? 'none' : 'block';
       } else {
         if (av) { av.textContent = String(selectedPeers.length); av.classList.remove('grp'); }
         if (nm) nm.textContent = `Broadcast (${selectedPeers.length} Devices)`;
@@ -1863,6 +2229,16 @@
         if (rb) rb.style.display = 'none';
         if (ab) ab.style.display = 'none';
         if (lb) lb.style.display = 'none';
+        const mGrp = document.getElementById('menu-group-info');
+        const mRen = document.getElementById('menu-rename-btn');
+        const mArch = document.getElementById('menu-archive-btn');
+        const mLock = document.getElementById('menu-lock-btn');
+        const mE2ee = document.getElementById('menu-e2ee-btn');
+        if (mGrp) mGrp.style.display = 'none';
+        if (mRen) mRen.style.display = 'none';
+        if (mArch) mArch.style.display = 'none';
+        if (mLock) mLock.style.display = 'none';
+        if (mE2ee) mE2ee.style.display = 'none';
       }
     }
 
@@ -1978,13 +2354,15 @@
         const unr = unreadByConv.get(p.ip) || 0;
         let sub = '';
         if (p.isGroup) {
+          const lmLabel = lm ? mediaSummaryLabel(lm) : '';
           sub = lm
-            ? (lm.kind === 'system' ? lm.text : (lm.direction === 'out' ? `You: ${lm.text}` : `${lm.sender_name}: ${lm.text}`))
+            ? (lm.kind === 'system' ? lm.text : (lm.direction === 'out' ? `You: ${lmLabel}` : `${lm.sender_name}: ${lmLabel}`))
             : `${p.member_count || 1} member(s) · Encrypted Group`;
         } else if (isOffline) {
           sub = `Offline · Last seen ${p.last_seen || '--'}`;
         } else if (lm) {
-          sub = lm.direction === 'out' ? `You: ${lm.text}` : lm.text;
+          const lmLabel = mediaSummaryLabel(lm);
+          sub = lm.direction === 'out' ? `You: ${lmLabel}` : lmLabel;
         } else {
           sub = isCloudMode ? 'Private E2EE Chat · Online' : `${p.ip} · ${p.transport === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'}`;
         }
@@ -2084,7 +2462,7 @@
         lastRenderedConvKey = targetSig;
         renderedMsgIds.clear();
       }
-      const sig = JSON.stringify({ t: targetSig, m: list.map(m => [m.id, m.direction, m.kind, m.ok, m.text, m.edited, m.ts, Boolean(m.voice_b64), Boolean(m._e2ee), (m.delivered || []).length]), p: progSig });
+      const sig = JSON.stringify({ t: targetSig, m: list.map(m => [m.id, m.direction, m.kind, m.ok, m.text, m.caption || '', m.file_name || '', m.file_mime || '', m.edited, m.ts, Boolean(m.voice_b64), Boolean(m._e2ee), (m.delivered || []).length, decryptedMediaCache.get(m.id)?.status || '']), p: progSig });
       if (sig === lastRenderedMsgSig) return;
       lastRenderedMsgSig = sig;
 
@@ -2138,6 +2516,7 @@
               <div class="msg-meta"><span>Official Notice</span><span>${esc(m.ts || '')}</span></div>
             </div>`;
         }
+        let isMediaBubble = false;
         if (m.kind === 'call') {
           const iconSvg = m.call_mode === 'screen'
             ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>'
@@ -2151,30 +2530,112 @@
               </div>
             </div>`;
         } else if (m.kind === 'file') {
-          const mb = ((Number(m.total_bytes ?? m.file_bytes ?? 0)) / (1024 * 1024)).toFixed(2);
+          const totalBytes = Number(m.total_bytes ?? m.file_bytes ?? 0);
+          const szLabel = formatFileSize(totalBytes);
           const fcnt = Number(m.file_count || 1);
+          const fname = m.file_name || m.text || 'File';
+          const fmime = inferFileMime(fname, m.file_mime);
           const isEncFile = Boolean(m.e2ee_file && m.file_iv);
+          const captionTxt = extractFileCaption(m);
+          const mediaSrc = _inlineMediaUrl(m);
           const dlHref = m.file_b64
-            ? `data:${esc(m.file_mime || 'application/octet-stream')};base64,${m.file_b64}`
+            ? `data:${esc(fmime)};base64,${m.file_b64}`
             : (m.download_url ? esc(m.download_url) : '');
           const dlBtnHtml = isEncFile
             ? `<button class="file-dl-btn" style="border:none;cursor:pointer;" onclick="downloadEncryptedCloudFile('${esc(m.id)}')">Decrypt &amp; Download</button>`
-            : (dlHref ? `<a class="file-dl-btn" href="${dlHref}" download="${esc(m.file_name || 'file')}">Download</a>` : '');
-          bodyHtml = `
-            <div class="file-card-msg">
-              <div class="file-card-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
-              <div style="flex:1;min-width:0;">
-                <div style="font-weight:700;font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(m.file_name || m.text)}</div>
-                <div class="metric-sub" style="font-size:0.74rem;">${fcnt} file(s) &middot; ${mb} MB &middot; ${isEncFile ? 'E2EE AES-256 &#10003;' : 'SHA-256 &#10003;'}</div>
-                ${dlBtnHtml}
+            : (dlHref ? `<a class="file-dl-btn" href="${dlHref}" download="${esc(fname)}">Download</a>` : '');
+          const imgMatch = fcnt === 1 && isImageFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(m.download_url)));
+          const vidMatch = fcnt === 1 && isVideoFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(m.download_url)));
+          const audMatch = fcnt === 1 && isAudioFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(m.download_url)));
+
+          if (imgMatch) {
+            isMediaBubble = true;
+            const cacheEntry = isEncFile ? decryptedMediaCache.get(m.id) : null;
+            if (isEncFile && !cacheEntry && totalBytes <= 15 * 1024 * 1024) {
+              setTimeout(() => _ensureDecryptedMediaUrl(m), 0);
+            }
+            const stampHtml = `<span class="wa-media-stamp">${esc(m.ts || '')}${lockTag}${check}</span>`;
+            if (mediaSrc) {
+              bodyHtml = `
+                <div class="wa-media-wrap" onclick="openMediaLightbox('${esc(m.id)}')">
+                  <img class="wa-media-img" src="${esc(mediaSrc)}" alt="${esc(fname)}" loading="lazy" />
+                  ${captionTxt ? '' : stampHtml}
+                  ${isEncFile
+                    ? `<button class="wa-media-dl-fab" title="Decrypt &amp; Download ${esc(fname)}" onclick="event.stopPropagation(); downloadEncryptedCloudFile('${esc(m.id)}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>`
+                    : (dlHref ? `<a class="wa-media-dl-fab" href="${dlHref}" download="${esc(fname)}" title="Download ${esc(fname)}" onclick="event.stopPropagation()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>` : '')}
+                </div>
+                ${captionTxt ? `<div class="wa-media-caption">${esc(captionTxt)}</div>` : ''}`;
+            } else {
+              const loadingNow = !cacheEntry || cacheEntry.status === 'loading';
+              const isErr = cacheEntry && cacheEntry.status === 'error';
+              bodyHtml = `
+                <div class="wa-media-placeholder" onclick="loadEncryptedMediaOnDemand('${esc(m.id)}')">
+                  <div class="wa-media-ph-ico">
+                    ${loadingNow ? '<span class="wa-spinner"></span>' : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>'}
+                  </div>
+                  <div class="wa-media-ph-txt">${loadingNow ? 'Decrypting photo...' : (isErr ? 'Tap to retry photo' : 'Tap to load encrypted photo')}</div>
+                  <div class="wa-media-ph-sub">${esc(fname)} &middot; ${szLabel}</div>
+                </div>
+                ${captionTxt ? `<div class="wa-media-caption">${esc(captionTxt)}</div>` : ''}`;
+            }
+          } else if (vidMatch) {
+            isMediaBubble = true;
+            if (mediaSrc) {
+              bodyHtml = `
+                <div class="wa-media-wrap video">
+                  <video class="wa-media-video" controls playsinline preload="metadata" src="${esc(mediaSrc)}"></video>
+                </div>
+                ${captionTxt ? `<div class="wa-media-caption">${esc(captionTxt)}</div>` : ''}
+                <div class="wa-media-foot">
+                  <span class="wa-media-foot-name">${esc(fname)} &middot; ${szLabel}</span>
+                  ${isEncFile
+                    ? `<button class="wa-media-foot-dl" onclick="downloadEncryptedCloudFile('${esc(m.id)}')">Save</button>`
+                    : (dlHref ? `<a class="wa-media-foot-dl" href="${dlHref}" download="${esc(fname)}">Save</a>` : '')}
+                </div>`;
+            } else {
+              const cacheEntry = decryptedMediaCache.get(m.id);
+              const loadingNow = cacheEntry && cacheEntry.status === 'loading';
+              bodyHtml = `
+                <div class="wa-media-placeholder" onclick="loadEncryptedMediaOnDemand('${esc(m.id)}')">
+                  <div class="wa-media-ph-ico">
+                    ${loadingNow ? '<span class="wa-spinner"></span>' : '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>'}
+                  </div>
+                  <div class="wa-media-ph-txt">${loadingNow ? 'Decrypting video...' : 'Tap to decrypt & play video'}</div>
+                  <div class="wa-media-ph-sub">${esc(fname)} &middot; ${szLabel}</div>
+                </div>
+                ${captionTxt ? `<div class="wa-media-caption">${esc(captionTxt)}</div>` : ''}`;
+            }
+          } else if (audMatch && mediaSrc) {
+            bodyHtml = `
+              <div class="wa-audio-file">
+                <div style="font-weight:700;font-size:0.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(fname)}</div>
+                <audio controls preload="metadata" class="voice-audio" src="${esc(mediaSrc)}"></audio>
+                <div class="metric-sub" style="font-size:0.72rem;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;">
+                  <span>${szLabel}</span>
+                  ${dlBtnHtml}
+                </div>
               </div>
-              ${(!isOut && !dlHref && !isEncFile) ? '<button class="btn secondary sm" onclick="openSaveDir()">Open</button>' : ''}
-            </div>`;
+              ${captionTxt ? `<div style="margin-top:6px;">${esc(captionTxt)}</div>` : ''}`;
+          } else {
+            const rawExt = fcnt > 1 ? 'DIR' : (fname.includes('.') ? fname.split('.').pop().toUpperCase().slice(0, 4) : 'FILE');
+            const extCls = rawExt === 'PDF' ? 'ext-pdf' : (rawExt === 'ZIP' || rawExt === 'RAR' || rawExt === '7Z' ? 'ext-zip' : (rawExt === 'DOC' || rawExt === 'DOCX' ? 'ext-doc' : ''));
+            bodyHtml = `
+              <div class="file-card-msg">
+                <div class="file-card-ico ${extCls}"><span class="file-ext-tag">${esc(rawExt)}</span></div>
+                <div style="flex:1;min-width:0;">
+                  <div style="font-weight:700;font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(fname)}</div>
+                  <div class="metric-sub" style="font-size:0.74rem;">${fcnt > 1 ? `${fcnt} files &middot; ` : ''}${szLabel} &middot; ${isEncFile ? 'E2EE AES-256 &#10003;' : 'SHA-256 &#10003;'}</div>
+                  ${dlBtnHtml}
+                </div>
+                ${(!isOut && !dlHref && !isEncFile) ? '<button class="btn secondary sm" onclick="openSaveDir()">Open</button>' : ''}
+              </div>
+              ${captionTxt ? `<div style="margin-top:6px;">${esc(captionTxt)}</div>` : ''}`;
+          }
         }
         const canEdit = isOut && m.kind !== 'file' && !m.voice_b64;
         return `
-          <div class="msg-row ${isOut ? 'out' : 'in'}${isNew ? ' msg-new' : ''}" data-msg-id="${esc(m.id)}">
-            <div class="msg-bubble">${senderTopHtml}${replyHtml}${bodyHtml}</div>
+          <div class="msg-row ${isOut ? 'out' : 'in'}${isNew ? ' msg-new' : ''}${isMediaBubble ? ' has-media' : ''}" data-msg-id="${esc(m.id)}" onclick="handleMsgBubbleTap(event, this)">
+            <div class="msg-bubble${isMediaBubble ? ' media-bubble' : ''}">${senderTopHtml}${replyHtml}${bodyHtml}</div>
             <div class="msg-meta"><span>${who}</span><span>${esc(m.ts || '')}${editedTag}${lockTag}${check}</span></div>
             <div class="msg-actions">
               <button class="msg-act-btn" onclick="startReply('${esc(m.id)}')">Reply</button>
@@ -2731,57 +3192,161 @@
       document.getElementById('sidebar-toggle-btn')?.classList.toggle('active', pane.classList.contains('collapsed'));
     }
 
+    let attachPreviewUrls = [];
+    let attachActiveIdx = 0;
+    let attachDesktopMeta = null;
+
+    function _clearAttachPreviewUrls() {
+      attachPreviewUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
+      attachPreviewUrls = [];
+    }
+
+    function _renderAttachStage() {
+      const stage = document.getElementById('attach-media-stage');
+      const imgEl = document.getElementById('attach-img-preview');
+      const vidEl = document.getElementById('attach-video-preview');
+      const pillEl = document.getElementById('attach-media-pill');
+      const cardEl = document.getElementById('attach-card');
+      const zipWrap = document.getElementById('attach-zip-wrap');
+      const thumbsBox = document.getElementById('attach-thumbs');
+
+      let name = 'File';
+      let mime = '';
+      let sizeBytes = 0;
+      let isDir = false;
+      let fileCount = 1;
+      let previewUrl = '';
+
+      if (pendingBrowserFiles.length) {
+        if (attachActiveIdx >= pendingBrowserFiles.length) attachActiveIdx = 0;
+        const f = pendingBrowserFiles[attachActiveIdx];
+        name = f.name || 'file';
+        mime = inferFileMime(name, f.type);
+        sizeBytes = f.size || 0;
+        previewUrl = attachPreviewUrls[attachActiveIdx] || '';
+        if (zipWrap) zipWrap.style.display = 'none';
+      } else if (attachDesktopMeta) {
+        name = attachDesktopMeta.name || attachDesktopMeta.path || 'File';
+        isDir = Boolean(attachDesktopMeta.is_dir);
+        fileCount = Number(attachDesktopMeta.file_count || 1);
+        mime = isDir ? '' : inferFileMime(name, attachDesktopMeta.mime);
+        sizeBytes = Number(attachDesktopMeta.size_bytes || 0);
+        previewUrl = attachDesktopMeta.preview_url || '';
+        if (zipWrap) zipWrap.style.display = 'flex';
+      }
+
+      const szLabel = formatFileSize(sizeBytes);
+      const ext = isDir ? 'FOLDER' : (name.includes('.') ? name.split('.').pop().toUpperCase().slice(0, 6) : 'FILE');
+      document.getElementById('attach-filename').textContent = pendingBrowserFiles.length > 1
+        ? `${name} (${attachActiveIdx + 1}/${pendingBrowserFiles.length})`
+        : name;
+      document.getElementById('attach-meta').textContent = isDir
+        ? `${fileCount} file(s) · ${szLabel} · Folder`
+        : `${szLabel} · ${ext}`;
+
+      const showImg = !isDir && previewUrl && isImageFile(name, mime);
+      const showVid = !isDir && previewUrl && isVideoFile(name, mime);
+
+      if (vidEl) { vidEl.pause(); vidEl.removeAttribute('src'); vidEl.style.display = 'none'; }
+      if (imgEl) { imgEl.style.display = 'none'; imgEl.removeAttribute('src'); }
+
+      if (showImg) {
+        if (stage) stage.style.display = 'flex';
+        if (cardEl) cardEl.style.display = 'none';
+        if (imgEl) { imgEl.src = previewUrl; imgEl.alt = name; imgEl.style.display = 'block'; }
+        if (pillEl) pillEl.textContent = `${name} · ${szLabel}`;
+      } else if (showVid) {
+        if (stage) stage.style.display = 'flex';
+        if (cardEl) cardEl.style.display = 'none';
+        if (vidEl) { vidEl.src = previewUrl; vidEl.style.display = 'block'; }
+        if (pillEl) pillEl.textContent = `${name} · ${szLabel}`;
+      } else {
+        if (stage) stage.style.display = 'none';
+        if (cardEl) cardEl.style.display = 'flex';
+      }
+
+      if (thumbsBox) {
+        if (pendingBrowserFiles.length) {
+          const itemsHtml = pendingBrowserFiles.map((f, idx) => {
+            const fm = inferFileMime(f.name, f.type);
+            const isImg = isImageFile(f.name, fm) && attachPreviewUrls[idx];
+            const fExt = (f.name && f.name.includes('.')) ? f.name.split('.').pop().toUpperCase().slice(0, 5) : 'FILE';
+            const inner = isImg
+              ? `<img src="${esc(attachPreviewUrls[idx])}" alt="${esc(f.name)}" />`
+              : `<span>${esc(fExt)}</span>`;
+            const rmBtn = pendingBrowserFiles.length > 1
+              ? `<button class="attach-thumb-rm" title="Remove" onclick="event.stopPropagation(); removePendingAttachFile(${idx})">&#10005;</button>`
+              : '';
+            return `<div class="attach-thumb${idx === attachActiveIdx ? ' active' : ''}" onclick="selectAttachPreviewIdx(${idx})">${inner}${rmBtn}</div>`;
+          }).join('');
+          thumbsBox.innerHTML = `${itemsHtml}<button class="attach-add" title="Add more files" onclick="pickFile()">&#43;</button>`;
+        } else {
+          const inner = showImg
+            ? `<img src="${esc(previewUrl)}" alt="${esc(name)}" />`
+            : `<span id="attach-thumb-ext">${esc(ext)}</span>`;
+          thumbsBox.innerHTML = `<div class="attach-thumb active">${inner}</div><button class="attach-add" title="Choose another file" onclick="pickFile()">&#43;</button>`;
+        }
+      }
+    }
+
+    function selectAttachPreviewIdx(idx) {
+      attachActiveIdx = idx;
+      _renderAttachStage();
+    }
+
+    function removePendingAttachFile(idx) {
+      if (idx < 0 || idx >= pendingBrowserFiles.length) return;
+      const oldUrl = attachPreviewUrls[idx];
+      if (oldUrl) { try { URL.revokeObjectURL(oldUrl); } catch (e) {} }
+      pendingBrowserFiles.splice(idx, 1);
+      attachPreviewUrls.splice(idx, 1);
+      if (!pendingBrowserFiles.length) {
+        closeAttachPreview();
+        return;
+      }
+      attachActiveIdx = Math.min(attachActiveIdx, pendingBrowserFiles.length - 1);
+      _renderAttachStage();
+    }
+
     function openAttachPreview(meta) {
       if (!meta || !meta.path) return;
       document.getElementById('src-path').value = meta.path;
-      const mb = ((Number(meta.size_bytes || 0)) / (1024 * 1024)).toFixed(2);
-      const ext = meta.ext || (meta.is_dir ? 'FOLDER' : 'FILE');
-      document.getElementById('attach-filename').textContent = meta.name || meta.path;
-      document.getElementById('attach-meta').textContent = meta.is_dir
-        ? `${meta.file_count || 0} file(s) · ${mb} MB · Folder`
-        : `${mb} MB · ${ext}`;
-      document.getElementById('attach-thumb-ext').textContent = ext.slice(0, 6);
+      attachDesktopMeta = pendingBrowserFiles.length ? null : meta;
+      attachActiveIdx = 0;
       document.getElementById('attach-zip-chk').checked = document.getElementById('zip-chk')?.checked || false;
       document.getElementById('attach-caption').value = '';
+      _renderAttachStage();
       document.getElementById('attach-preview')?.classList.add('open');
       setTimeout(() => document.getElementById('attach-caption')?.focus(), 50);
     }
 
     function closeAttachPreview() {
       document.getElementById('attach-preview')?.classList.remove('open');
+      const vidEl = document.getElementById('attach-video-preview');
+      if (vidEl) { vidEl.pause(); vidEl.removeAttribute('src'); }
+      _clearAttachPreviewUrls();
+      pendingBrowserFiles = [];
+      attachDesktopMeta = null;
     }
 
     async function confirmAttachSend() {
       const cap = (document.getElementById('attach-caption')?.value || '').trim();
       const zipOn = document.getElementById('attach-zip-chk')?.checked || false;
       if (document.getElementById('zip-chk')) document.getElementById('zip-chk').checked = zipOn;
-      closeAttachPreview();
+      const filesToSend = pendingBrowserFiles.slice();
+      document.getElementById('attach-preview')?.classList.remove('open');
+      const vidEl = document.getElementById('attach-video-preview');
+      if (vidEl) { vidEl.pause(); vidEl.removeAttribute('src'); }
+      _clearAttachPreviewUrls();
+      pendingBrowserFiles = [];
+      attachDesktopMeta = null;
+
+      if (filesToSend.length) {
+        await sendPendingBrowserFiles(filesToSend, cap);
+        return;
+      }
       if (cap && (isCloudMode || selectedPeers.length)) {
-        if (isCloudMode) {
-          const target = _getActiveCloudTarget();
-          if (target) {
-            const e2eeEnv = await _encryptPayloadForTarget(target, { text: cap });
-            fetch('/api/cloud/chat/send', {
-              method: 'POST',
-              headers: {'Content-Type':'application/json'},
-              body: JSON.stringify({
-                room: cloudRoom,
-                client_id: cloudClientId,
-                sender_name: myDisplayName,
-                ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
-                ...(e2eeEnv ? { e2ee: e2eeEnv } : { text: cap }),
-              }),
-            })
-              .then(r => r.ok ? r.json() : null)
-              .then(d => {
-                if (d?.message?.id) {
-                  if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${e2eeEnv.iv}`, { text: cap, reply_to: null });
-                  _upsertCloudLocalMessage({ ...d.message, text: cap, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
-                }
-              })
-              .catch(() => {});
-          }
-        } else {
+        if (!isCloudMode) {
           const targets = selectedPeers.map(p => ({ ip: p.ip, port: p.port }));
           const targetMode = (selectedPeers.length === 1 && !selectedPeers[0].manual && (selectedPeers[0].transport === 'lan' || selectedPeers[0].transport === 'wifi'))
             ? selectedPeers[0].transport
@@ -2828,7 +3393,19 @@
     async function handleBrowserFiles(fileList) {
       const files = Array.from(fileList || []);
       if (!files.length) return;
+      const appendMode = document.getElementById('attach-preview')?.classList.contains('open') && pendingBrowserFiles.length > 0;
+      if (appendMode) {
+        files.forEach(f => {
+          pendingBrowserFiles.push(f);
+          attachPreviewUrls.push(URL.createObjectURL(f));
+        });
+        attachActiveIdx = pendingBrowserFiles.length - 1;
+        _renderAttachStage();
+        return;
+      }
+      _clearAttachPreviewUrls();
       pendingBrowserFiles = files;
+      attachPreviewUrls = files.map(f => URL.createObjectURL(f));
       if (!selectedPeers.length && knownPeers.length) selectSingleDevice(knownPeers[0]);
       const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
       const firstName = files[0].name || 'file';
@@ -2839,23 +3416,26 @@
         is_dir: false,
         size_bytes: totalBytes,
         file_count: files.length,
+        mime: inferFileMime(firstName, files[0].type),
         ext,
       });
     }
 
-    async function sendPendingBrowserFiles() {
-      const files = pendingBrowserFiles.slice();
-      pendingBrowserFiles = [];
+    async function sendPendingBrowserFiles(explicitFiles = null, caption = '') {
+      const files = explicitFiles ? explicitFiles.slice() : pendingBrowserFiles.slice();
+      if (!explicitFiles) pendingBrowserFiles = [];
       if (!files.length) return;
-      for (const file of files) {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const fileCap = i === 0 ? caption : '';
         if (isCloudMode) {
           if (file.size <= 3 * 1024 * 1024) {
-            await uploadCloudDirect(file);
+            await uploadCloudDirect(file, fileCap);
           } else {
-            await uploadCloudChunked(file);
+            await uploadCloudChunked(file, fileCap);
           }
         } else {
-          await uploadLocalBrowserFile(file);
+          await uploadLocalBrowserFile(file, fileCap);
         }
       }
       await refresh();
@@ -2876,23 +3456,26 @@
       return null;
     }
 
-    async function uploadCloudDirect(file) {
+    async function uploadCloudDirect(file, caption = '') {
       const target = _getActiveCloudTarget();
       if (!target) return notify('Select Chat', 'Choose a person or group first.', 'warn');
       lastTxState = { active: true, file: file.name, stage: 'encrypting', percent: 20, mbps: 0, eta_s: 0 };
       renderMessages(allMessages);
       const fd = new FormData();
       const keyInfo = await _getAesKeyForTarget(target);
-      let filePatch = { text: `Sent ${file.name}`, file_name: file.name, file_mime: file.type || 'application/octet-stream' };
+      const cleanCap = String(caption || '').trim();
+      const fileMime = inferFileMime(file.name, file.type);
+      let filePatch = { text: cleanCap || `Sent ${file.name}`, caption: cleanCap, file_name: file.name, file_mime: fileMime };
       let metaEnv = null;
       if (keyInfo && keyInfo.key) {
         const plainBuf = await file.arrayBuffer();
         const encBytes = await E2EE.encryptBytes(keyInfo.key, plainBuf);
         const encBlob = new Blob([encBytes.bytes], { type: 'application/octet-stream' });
         filePatch = {
-          text: `Sent ${file.name}`,
+          text: cleanCap || `Sent ${file.name}`,
+          caption: cleanCap,
           file_name: file.name,
-          file_mime: file.type || 'application/octet-stream',
+          file_mime: fileMime,
           file_iv: encBytes.iv,
           file_key_version: keyInfo.kv,
         };
@@ -2902,6 +3485,7 @@
         if (metaEnv) fd.append('e2ee', JSON.stringify(metaEnv));
       } else {
         fd.append('file', file);
+        if (cleanCap) fd.append('caption', cleanCap);
       }
       fd.append('room', cloudRoom);
       fd.append('client_id', cloudClientId);
@@ -2916,16 +3500,20 @@
       lastTxState = { active: false };
       if (!r.ok) return notify('Upload Failed', d.detail || 'Error uploading file.', 'err');
       if (d.message?.id) {
+        if (isImageFile(file.name, fileMime) || isVideoFile(file.name, fileMime) || isAudioFile(file.name, fileMime)) {
+          decryptedMediaCache.set(d.message.id, { url: URL.createObjectURL(file), mime: fileMime, status: 'ready' });
+        }
         if (metaEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${metaEnv.iv}`, filePatch);
         _upsertCloudLocalMessage({ ...d.message, ...filePatch, _e2ee: Boolean(metaEnv), _decryptedOk: true });
       }
       notify('Sent Securely', `${file.name} delivered${keyInfo ? ' (E2EE)' : ''}.`, 'ok', 3000);
     }
 
-    async function uploadLocalBrowserFile(file) {
+    async function uploadLocalBrowserFile(file, caption = '') {
       const fd = new FormData();
       fd.append('file', file);
       fd.append('sender_name', myDisplayName);
+      if (caption) fd.append('caption', caption);
       notify('Uploading', `Sending ${file.name}...`, 'info', 2500);
       const r = await fetch('/local/lanshare/upload', { method: 'POST', body: fd });
       const d = await r.json();
@@ -2933,13 +3521,15 @@
       notify('Sent', `${file.name} uploaded to ${myLocalIp}.`, 'ok', 3000);
     }
 
-    async function uploadCloudChunked(file) {
+    async function uploadCloudChunked(file, caption = '') {
       const target = _getActiveCloudTarget();
       if (!target) return notify('Select Chat', 'Choose a person or group first.', 'warn');
       let uploadBlob = file;
       let e2eeFile = false;
       let metaEnv = null;
-      let chunkFilePatch = { text: `Sent ${file.name}`, file_name: file.name, file_mime: file.type || 'application/octet-stream' };
+      const cleanCap = String(caption || '').trim();
+      const fileMime = inferFileMime(file.name, file.type);
+      let chunkFilePatch = { text: cleanCap || `Sent ${file.name}`, caption: cleanCap, file_name: file.name, file_mime: fileMime };
       const keyInfo = await _getAesKeyForTarget(target);
       if (keyInfo && keyInfo.key && file.size <= 40 * 1024 * 1024) {
         lastTxState = { active: true, file: file.name, stage: 'encrypting', percent: 5, mbps: 0, eta_s: 0 };
@@ -2949,9 +3539,10 @@
         uploadBlob = new Blob([encBytes.bytes], { type: 'application/octet-stream' });
         e2eeFile = true;
         chunkFilePatch = {
-          text: `Sent ${file.name}`,
+          text: cleanCap || `Sent ${file.name}`,
+          caption: cleanCap,
           file_name: file.name,
-          file_mime: file.type || 'application/octet-stream',
+          file_mime: fileMime,
           file_iv: encBytes.iv,
           file_key_version: keyInfo.kv,
         };
@@ -2969,7 +3560,7 @@
           filename: e2eeFile ? 'encrypted.bin' : file.name,
           size_bytes: uploadBlob.size,
           total_chunks: totalChunks,
-          mime: e2eeFile ? 'application/octet-stream' : (file.type || 'application/octet-stream'),
+          mime: e2eeFile ? 'application/octet-stream' : fileMime,
           ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
           e2ee_file: e2eeFile,
           e2ee: metaEnv,
@@ -3006,11 +3597,14 @@
         const compRes = await fetch(`/api/cloud/upload/complete/${fid}`, {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ reply_to: replyToMsg, e2ee: metaEnv }),
+          body: JSON.stringify({ reply_to: replyToMsg, e2ee: metaEnv, caption: e2eeFile ? '' : cleanCap }),
         });
         const compData = await compRes.json().catch(() => ({}));
         lastTxState = { active: false };
         if (compData.message?.id) {
+          if (isImageFile(file.name, fileMime) || isVideoFile(file.name, fileMime) || isAudioFile(file.name, fileMime)) {
+            decryptedMediaCache.set(compData.message.id, { url: URL.createObjectURL(file), mime: fileMime, status: 'ready' });
+          }
           if (metaEnv?.iv) e2eeDecryptedCache.set(`${compData.message.id}:0:${metaEnv.iv}`, chunkFilePatch);
           _upsertCloudLocalMessage({ ...compData.message, ...chunkFilePatch, _e2ee: Boolean(metaEnv), _decryptedOk: true });
         }
@@ -3309,7 +3903,7 @@
       if (!prev) return incoming;
       // Never overwrite a cleanly decrypted message with a transient key-wait placeholder
       if (prev._decryptedOk && incoming._decryptedOk === false && Boolean(prev.edited) === Boolean(incoming.edited)) {
-        return { ...incoming, text: prev.text, voice_b64: prev.voice_b64 || incoming.voice_b64, voice_mime: prev.voice_mime || incoming.voice_mime, voice_sec: prev.voice_sec || incoming.voice_sec, reply_to: prev.reply_to || incoming.reply_to, file_name: prev.file_name || incoming.file_name, file_iv: prev.file_iv || incoming.file_iv, _decryptedOk: true };
+        return { ...incoming, text: prev.text, caption: prev.caption || incoming.caption || '', voice_b64: prev.voice_b64 || incoming.voice_b64, voice_mime: prev.voice_mime || incoming.voice_mime, voice_sec: prev.voice_sec || incoming.voice_sec, reply_to: prev.reply_to || incoming.reply_to, file_name: prev.file_name || incoming.file_name, file_mime: prev.file_mime || incoming.file_mime, file_iv: prev.file_iv || incoming.file_iv, _decryptedOk: true };
       }
       return { ...prev, ...incoming };
     }
@@ -5613,7 +6207,112 @@
       document.getElementById('security-modal')?.classList.remove('open');
     }
 
+    /* ---- Responsive Viewport, Gestures, Drag-Drop & Paste Media ---- */
+    function _setupWhatsAppUX() {
+      const syncViewportHeight = () => {
+        const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+        document.documentElement.style.setProperty('--app-height', `${Math.round(h)}px`);
+      };
+      syncViewportHeight();
+      window.addEventListener('resize', syncViewportHeight, { passive: true });
+      window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 120), { passive: true });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', syncViewportHeight, { passive: true });
+      }
+
+      document.addEventListener('click', (ev) => {
+        if (!ev.target.closest('.hdr-more-wrap')) closeChatMoreMenu();
+        if (!ev.target.closest('.msg-row')) {
+          document.querySelectorAll('.msg-row.touch-active').forEach(el => el.classList.remove('touch-active'));
+        }
+      });
+
+      document.addEventListener('keydown', (ev) => {
+        const lb = document.getElementById('media-lightbox');
+        if (lb && lb.classList.contains('open')) {
+          if (ev.key === 'Escape') closeMediaLightbox();
+          else if (ev.key === 'ArrowLeft') stepLightbox(-1);
+          else if (ev.key === 'ArrowRight') stepLightbox(1);
+          return;
+        }
+        const ap = document.getElementById('attach-preview');
+        if (ap && ap.classList.contains('open') && ev.key === 'Escape') {
+          closeAttachPreview();
+        }
+      });
+
+      // Paste image directly from clipboard (Ctrl+V) into WhatsApp photo preview
+      document.addEventListener('paste', (ev) => {
+        const items = ev.clipboardData?.items;
+        if (!items || !selectedPeers.length) return;
+        const pastedFiles = [];
+        for (const item of items) {
+          if (item.kind === 'file') {
+            const f = item.getAsFile();
+            if (f) pastedFiles.push(f);
+          }
+        }
+        if (pastedFiles.length) {
+          ev.preventDefault();
+          handleBrowserFiles(pastedFiles);
+        }
+      });
+
+      // Drag-and-drop images/files onto active chat pane
+      const chatActive = document.getElementById('chat-active');
+      if (chatActive) {
+        let dragDepth = 0;
+        chatActive.addEventListener('dragenter', (ev) => {
+          if (!ev.dataTransfer?.types?.includes('Files')) return;
+          ev.preventDefault();
+          dragDepth += 1;
+          chatActive.classList.add('drag-over');
+        });
+        chatActive.addEventListener('dragover', (ev) => {
+          if (!ev.dataTransfer?.types?.includes('Files')) return;
+          ev.preventDefault();
+        });
+        chatActive.addEventListener('dragleave', () => {
+          dragDepth = Math.max(0, dragDepth - 1);
+          if (dragDepth === 0) chatActive.classList.remove('drag-over');
+        });
+        chatActive.addEventListener('drop', (ev) => {
+          ev.preventDefault();
+          dragDepth = 0;
+          chatActive.classList.remove('drag-over');
+          const files = ev.dataTransfer?.files;
+          if (files && files.length) handleBrowserFiles(files);
+        });
+      }
+
+      // Mobile edge swipe-right to go back to chat list + lightbox swipe navigation
+      let touchStartX = 0, touchStartY = 0;
+      document.addEventListener('touchstart', (ev) => {
+        if (!ev.touches || ev.touches.length !== 1) return;
+        touchStartX = ev.touches[0].clientX;
+        touchStartY = ev.touches[0].clientY;
+      }, { passive: true });
+      document.addEventListener('touchend', (ev) => {
+        if (!ev.changedTouches || !ev.changedTouches.length) return;
+        const dx = ev.changedTouches[0].clientX - touchStartX;
+        const dy = ev.changedTouches[0].clientY - touchStartY;
+        const lb = document.getElementById('media-lightbox');
+        if (lb && lb.classList.contains('open')) {
+          if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4 && !lightboxZoomed) {
+            stepLightbox(dx < 0 ? 1 : -1);
+          } else if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.6 && !lightboxZoomed) {
+            closeMediaLightbox();
+          }
+          return;
+        }
+        if (touchStartX < 32 && dx > 70 && Math.abs(dy) < 55 && document.body.classList.contains('mobile-chat-open')) {
+          mobileBackToList();
+        }
+      }, { passive: true });
+    }
+
     (function init() {
+      _setupWhatsAppUX();
       applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
       refresh();
       discoverPeers(false);
