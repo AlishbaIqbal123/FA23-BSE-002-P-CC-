@@ -1231,7 +1231,31 @@
               </button>
             </div>
           </div>
-          <header class="chat-header">
+          <!-- WhatsApp-Style Touch-and-Hold Message Selection Action Bar -->
+          <div id="msg-select-bar" class="msg-select-bar">
+            <div class="row" style="gap:8px;min-width:0;">
+              <button type="button" class="icon-btn" title="Cancel selection" onclick="exitMsgSelectMode()">&#10005;</button>
+              <span id="msg-select-count" style="font-weight:800;font-size:0.95rem;">1</span>
+            </div>
+            <div class="row" style="gap:4px;">
+              <button type="button" id="ms-reply-btn" class="icon-btn" title="Reply" onclick="msgSelectReply()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+              </button>
+              <button type="button" id="ms-copy-btn" class="icon-btn" title="Copy" onclick="msgSelectCopy()">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              <button type="button" id="ms-edit-btn" class="icon-btn" title="Edit" onclick="msgSelectEdit()">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+              </button>
+              <button type="button" id="ms-forward-btn" class="icon-btn" title="Forward" onclick="msgSelectForward()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg>
+              </button>
+              <button type="button" id="ms-delete-btn" class="icon-btn" style="color:var(--err);" title="Delete" onclick="msgSelectDelete()">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+              </button>
+            </div>
+          </div>
+          <header id="chat-header" class="chat-header">
             <div class="chat-peer-info">
               <button id="mobile-back-btn" class="mobile-back-btn" title="Back to Devices" onclick="mobileBackToList()">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
@@ -2755,6 +2779,7 @@
       if (id !== 'chats') {
         document.body.classList.remove('mobile-chat-open');
         document.body.classList.add('mobile-subview-open');
+        _pushNavState('view_' + id);
       } else {
         document.body.classList.remove('mobile-subview-open');
       }
@@ -3548,6 +3573,8 @@
       lastDeviceListSig = '';
       showMainView('chats');
       document.body.classList.add('mobile-chat-open');
+      exitMsgSelectMode();
+      _pushNavState('chat');
       renderDeviceList();
       updateActiveHeader();
       renderMessages(allMessages);
@@ -3555,6 +3582,7 @@
     }
 
     function mobileBackToList() {
+      exitMsgSelectMode();
       document.body.classList.remove('mobile-chat-open');
     }
 
@@ -3971,6 +3999,192 @@
       });
     }
 
+    /* ---- WhatsApp-Style Touch-and-Hold Message Multi-Select ---- */
+    const bulkSelectedMsgs = new Set();
+    let _msgLongPressTimer = null;
+    let _msgLongPressFired = false;
+    let _msgLongPressSuppressUntil = 0;
+    let _msgLongPressPointerType = '';
+    let _msgTouchHolding = false;
+    let _msgLpStartX = 0;
+    let _msgLpStartY = 0;
+
+    function _updateMsgSelectBar() {
+      const bar = document.getElementById('msg-select-bar');
+      const hdr = document.getElementById('chat-header');
+      const cntEl = document.getElementById('msg-select-count');
+      const active = bulkSelectedMsgs.size > 0;
+      if (bar) bar.classList.toggle('active', active);
+      if (hdr) hdr.style.display = active ? 'none' : '';
+      if (cntEl) cntEl.textContent = `${bulkSelectedMsgs.size}`;
+      if (active) {
+        const msgs = Array.from(bulkSelectedMsgs).map(id => findMsgById(id)).filter(Boolean);
+        const single = msgs.length === 1 ? msgs[0] : null;
+        const replyBtn = document.getElementById('ms-reply-btn');
+        const editBtn = document.getElementById('ms-edit-btn');
+        const copyBtn = document.getElementById('ms-copy-btn');
+        if (replyBtn) replyBtn.style.display = single ? 'inline-flex' : 'none';
+        if (editBtn) {
+          const canEdit = Boolean(single && single.direction === 'out' && single.kind !== 'file' && !single.voice_b64);
+          editBtn.style.display = canEdit ? 'inline-flex' : 'none';
+        }
+        if (copyBtn) {
+          const hasText = msgs.some(m => (m.text || m.caption || '').trim().length > 0);
+          copyBtn.style.display = hasText ? 'inline-flex' : 'none';
+        }
+      }
+    }
+
+    function _patchMsgSelectedInPlace(msgId, isSel) {
+      const box = document.getElementById('chat-messages');
+      if (!box) return;
+      const rows = box.querySelectorAll('.msg-row[data-msg-id]');
+      for (const row of rows) {
+        if (row.getAttribute('data-msg-id') !== msgId) continue;
+        row.classList.toggle('msg-selected', isSel);
+        break;
+      }
+    }
+
+    function exitMsgSelectMode() {
+      if (!bulkSelectedMsgs.size) {
+        _updateMsgSelectBar();
+        return;
+      }
+      const prev = Array.from(bulkSelectedMsgs);
+      bulkSelectedMsgs.clear();
+      prev.forEach(id => _patchMsgSelectedInPlace(id, false));
+      _updateMsgSelectBar();
+    }
+
+    function toggleBulkSelectMsg(msgId) {
+      if (!msgId) return;
+      const wasEmpty = bulkSelectedMsgs.size === 0;
+      const next = !bulkSelectedMsgs.has(msgId);
+      if (next) bulkSelectedMsgs.add(msgId);
+      else bulkSelectedMsgs.delete(msgId);
+      if (wasEmpty && bulkSelectedMsgs.size > 0) _pushNavState('msg_select');
+      _patchMsgSelectedInPlace(msgId, next);
+      _updateMsgSelectBar();
+    }
+
+    function onMsgRowPointerDown(ev, msgId) {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      if (ev.target.closest('button, a, audio, video, input')) return;
+      _msgLongPressPointerType = ev.pointerType || '';
+      _msgTouchHolding = (_msgLongPressPointerType === 'touch' || _msgLongPressPointerType === 'pen');
+      _msgLongPressFired = false;
+      _msgLpStartX = ev.clientX || 0;
+      _msgLpStartY = ev.clientY || 0;
+      clearTimeout(_msgLongPressTimer);
+      _msgLongPressTimer = setTimeout(() => {
+        _msgLongPressTimer = null;
+        _msgLongPressFired = true;
+        _msgLongPressSuppressUntil = Date.now() + 900;
+        try { navigator.vibrate?.(18); } catch (e) {}
+        toggleBulkSelectMsg(msgId);
+      }, 420);
+    }
+
+    function onMsgRowPointerMove(ev) {
+      if (!_msgLongPressTimer) return;
+      const dx = Math.abs((ev.clientX || 0) - _msgLpStartX);
+      const dy = Math.abs((ev.clientY || 0) - _msgLpStartY);
+      if (dx > 12 || dy > 12) {
+        clearTimeout(_msgLongPressTimer);
+        _msgLongPressTimer = null;
+      }
+    }
+
+    function onMsgRowPointerUp() {
+      clearTimeout(_msgLongPressTimer);
+      _msgLongPressTimer = null;
+      if (_msgLongPressFired) {
+        _msgLongPressSuppressUntil = Math.max(_msgLongPressSuppressUntil, Date.now() + 450);
+      }
+      _msgTouchHolding = false;
+    }
+
+    function onMsgRowContextMenu(ev, msgId) {
+      if (ev.target.closest('a, input')) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (_msgLongPressFired || _msgTouchHolding || _msgLongPressPointerType === 'touch' || Date.now() < _msgLongPressSuppressUntil) {
+        clearTimeout(_msgLongPressTimer);
+        _msgLongPressTimer = null;
+        return;
+      }
+      clearTimeout(_msgLongPressTimer);
+      _msgLongPressTimer = null;
+      _msgLongPressSuppressUntil = Date.now() + 350;
+      toggleBulkSelectMsg(msgId);
+    }
+
+    function onMsgRowClick(ev, rowEl, msgId) {
+      if (_msgLongPressFired || Date.now() < _msgLongPressSuppressUntil) {
+        _msgLongPressFired = false;
+        ev?.preventDefault?.();
+        ev?.stopPropagation?.();
+        return;
+      }
+      if (bulkSelectedMsgs.size > 0) {
+        if (ev.target.closest('button, a')) return;
+        ev?.preventDefault?.();
+        ev?.stopPropagation?.();
+        toggleBulkSelectMsg(msgId);
+        return;
+      }
+      handleMsgBubbleTap(ev, rowEl);
+    }
+
+    function msgSelectReply() {
+      const ids = Array.from(bulkSelectedMsgs);
+      if (ids.length !== 1) return;
+      const id = ids[0];
+      exitMsgSelectMode();
+      startReply(id);
+    }
+
+    function msgSelectEdit() {
+      const ids = Array.from(bulkSelectedMsgs);
+      if (ids.length !== 1) return;
+      const id = ids[0];
+      exitMsgSelectMode();
+      startEdit(id);
+    }
+
+    function msgSelectCopy() {
+      const texts = Array.from(bulkSelectedMsgs)
+        .map(id => findMsgById(id))
+        .filter(Boolean)
+        .map(m => (m.text || m.caption || m.file_name || '').trim())
+        .filter(Boolean);
+      if (!texts.length) return;
+      const joined = texts.join('\n');
+      navigator.clipboard?.writeText(joined).then(
+        () => notify('Copied', `Copied ${texts.length} message(s) to clipboard.`, 'ok', 2200),
+        () => notify('Copy', joined.slice(0, 120), 'info', 2500)
+      );
+      exitMsgSelectMode();
+    }
+
+    function msgSelectForward() {
+      const ids = Array.from(bulkSelectedMsgs);
+      if (!ids.length) return;
+      openForwardModalMulti(ids);
+      exitMsgSelectMode();
+    }
+
+    async function msgSelectDelete() {
+      const ids = Array.from(bulkSelectedMsgs);
+      if (!ids.length) return;
+      if (!confirm(`Delete ${ids.length} selected message(s)?`)) return;
+      exitMsgSelectMode();
+      for (const id of ids) {
+        await deleteMsgUI(id);
+      }
+    }
+
     function _msgRenderSig(m) {
       return JSON.stringify([
         m.id, m.direction, m.kind, m.ok, m._pending ? 1 : 0, m._failed ? 1 : 0,
@@ -3980,6 +4194,7 @@
         (m.delivered || []).length,
         (m.delivered_to || []).length,
         (m.seen_by || []).length,
+        bulkSelectedMsgs.has(m.id) ? 1 : 0,
         decryptedMediaCache.get(m.id)?.status || '',
       ]);
     }
@@ -4162,15 +4377,24 @@
         }
       }
       const canEdit = isOut && m.kind !== 'file' && !m.voice_b64;
+      const isSelMsg = bulkSelectedMsgs.has(m.id);
+      const safeMid = esc(m.id);
       return `
-        <div class="msg-row ${isOut ? 'out' : 'in'}${isNew ? ' msg-new' : ''}${isMediaBubble ? ' has-media' : ''}" data-msg-id="${esc(m.id)}" onclick="handleMsgBubbleTap(event, this)">
+        <div class="msg-row ${isOut ? 'out' : 'in'}${isNew ? ' msg-new' : ''}${isMediaBubble ? ' has-media' : ''}${isSelMsg ? ' msg-selected' : ''}"
+             data-msg-id="${safeMid}"
+             onpointerdown="onMsgRowPointerDown(event, '${safeMid}')"
+             onpointermove="onMsgRowPointerMove(event)"
+             onpointerup="onMsgRowPointerUp()"
+             onpointercancel="onMsgRowPointerUp()"
+             oncontextmenu="onMsgRowContextMenu(event, '${safeMid}')"
+             onclick="onMsgRowClick(event, this, '${safeMid}')">
           <div class="msg-bubble${isMediaBubble ? ' media-bubble' : ''}">${senderTopHtml}${replyHtml}${bodyHtml}</div>
           <div class="msg-meta"><span>${who}</span><span>${esc(m.ts || '')}${editedTag}${lockTag}${check}</span></div>
           <div class="msg-actions">
-            <button class="msg-act-btn" onclick="startReply('${esc(m.id)}')">Reply</button>
-            <button class="msg-act-btn" onclick="openForwardModal('${esc(m.id)}')">Forward</button>
-            ${canEdit ? `<button class="msg-act-btn" onclick="startEdit('${esc(m.id)}')">Edit</button>` : ''}
-            <button class="msg-act-btn del" onclick="deleteMsgUI('${esc(m.id)}')">Delete</button>
+            <button class="msg-act-btn" onclick="startReply('${safeMid}')">Reply</button>
+            <button class="msg-act-btn" onclick="openForwardModal('${safeMid}')">Forward</button>
+            ${canEdit ? `<button class="msg-act-btn" onclick="startEdit('${safeMid}')">Edit</button>` : ''}
+            <button class="msg-act-btn del" onclick="deleteMsgUI('${safeMid}')">Delete</button>
           </div>
         </div>`;
     }
@@ -4576,11 +4800,20 @@
       }
     }
 
+    let forwardMsgList = [];
+
     function openForwardModal(id) {
-      const m = findMsgById(id);
-      if (!m) return;
-      forwardMsgObj = m;
-      document.getElementById('forward-preview').textContent = m.kind === 'file' ? `File: ${m.file_name || m.text}` : (m.text || 'Voice note');
+      openForwardModalMulti([id]);
+    }
+
+    function openForwardModalMulti(ids) {
+      const msgs = (ids || []).map(id => findMsgById(id)).filter(Boolean);
+      if (!msgs.length) return;
+      forwardMsgObj = msgs[0];
+      forwardMsgList = msgs;
+      document.getElementById('forward-preview').textContent = msgs.length === 1
+        ? (msgs[0].kind === 'file' ? `File: ${msgs[0].file_name || msgs[0].text}` : (msgs[0].text || 'Voice note'))
+        : `Forwarding ${msgs.length} selected messages`;
       const listEl = document.getElementById('forward-peer-list');
       if (!knownPeers.length) {
         listEl.innerHTML = '<div class="metric-sub">No chats or groups available yet.</div>';
@@ -4595,57 +4828,62 @@
             <span class="btn sm">Send</span>
           </div>`).join('');
       }
+      _pushNavState('modal');
       document.getElementById('forward-modal')?.classList.add('open');
     }
 
     function closeForwardModal() {
       forwardMsgObj = null;
+      forwardMsgList = [];
       document.getElementById('forward-modal')?.classList.remove('open');
     }
 
     async function forwardToPeer(ip, port, transport, isGroup = false) {
-      const m = forwardMsgObj;
+      const list = forwardMsgList.length ? [...forwardMsgList] : (forwardMsgObj ? [forwardMsgObj] : []);
       closeForwardModal();
-      if (!m) return;
+      if (!list.length) return;
       if (isCloudMode) {
         const target = isGroup
           ? { type: 'group', id: ip, group: cloudGroups.find(g => g.id === ip) || null }
           : { type: 'dm', id: ip, peer: cloudPeerCache.get(ip) || null };
-        const fwdText = m.kind === 'file'
-          ? `Forwarded file: ${m.file_name || m.text}${m.download_url ? ' (' + location.origin + m.download_url + ')' : ''}`
-          : (m.voice_b64 ? (m.text || 'Voice message') : (m.text || ''));
-        const e2eeEnv = await _encryptPayloadForTarget(target, {
-          text: fwdText,
-          voice_b64: m.voice_b64 || '',
-          voice_mime: m.voice_mime || 'audio/webm',
-          voice_sec: Number(m.voice_sec || 0),
-        });
-        const r = await fetch('/api/cloud/chat/send', {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({
-            room: cloudRoom,
-            client_id: cloudClientId,
-            sender_name: myDisplayName,
-            ...(isGroup ? { group_id: ip } : { recipient_id: ip }),
-            ...(e2eeEnv ? { e2ee: e2eeEnv } : {
-              text: fwdText,
-              voice_b64: m.voice_b64 || '',
-              voice_mime: m.voice_mime || 'audio/webm',
-              voice_sec: Number(m.voice_sec || 0),
+        for (const m of list) {
+          const fwdText = m.kind === 'file'
+            ? `Forwarded file: ${m.file_name || m.text}${m.download_url ? ' (' + location.origin + m.download_url + ')' : ''}`
+            : (m.voice_b64 ? (m.text || 'Voice message') : (m.text || ''));
+          const e2eeEnv = await _encryptPayloadForTarget(target, {
+            text: fwdText,
+            voice_b64: m.voice_b64 || '',
+            voice_mime: m.voice_mime || 'audio/webm',
+            voice_sec: Number(m.voice_sec || 0),
+          });
+          const r = await fetch('/api/cloud/chat/send', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({
+              room: cloudRoom,
+              client_id: cloudClientId,
+              sender_name: myDisplayName,
+              ...(isGroup ? { group_id: ip } : { recipient_id: ip }),
+              ...(e2eeEnv ? { e2ee: e2eeEnv } : {
+                text: fwdText,
+                voice_b64: m.voice_b64 || '',
+                voice_mime: m.voice_mime || 'audio/webm',
+                voice_sec: Number(m.voice_sec || 0),
+              }),
             }),
-          }),
-        });
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) return notify('Forward Blocked', d.detail || 'Could not forward message.', 'err', 4000);
-        if (d.message?.id) {
-          const patch = { text: fwdText, voice_b64: m.voice_b64 || '', voice_mime: m.voice_mime || 'audio/webm', voice_sec: Number(m.voice_sec || 0) };
-          if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${e2eeEnv.iv}`, patch);
-          _upsertCloudLocalMessage({ ...d.message, ...patch, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
+          });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) return notify('Forward Blocked', d.detail || 'Could not forward message.', 'err', 4000);
+          if (d.message?.id) {
+            const patch = { text: fwdText, voice_b64: m.voice_b64 || '', voice_mime: m.voice_mime || 'audio/webm', voice_sec: Number(m.voice_sec || 0) };
+            if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${e2eeEnv.iv}`, patch);
+            _upsertCloudLocalMessage({ ...d.message, ...patch, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
+          }
         }
-        notify('Forwarded', 'Message forwarded securely.', 'ok', 2500);
+        notify('Forwarded', `Forwarded ${list.length} message(s) securely.`, 'ok', 2500);
         return;
       }
+      const m = list[0];
       const mode = (transport === 'lan' || transport === 'wifi') ? transport : selectedMode;
       if (m.kind === 'file') {
         const fpath = m.file_path || m.save_path || '';
@@ -6752,7 +6990,8 @@
     }
 
     async function _acquireScreenStream() {
-      // Universal screen share: Desktop (Chrome/Edge/Firefox/Safari) + Android Chrome/Edge + Mobile fallback
+      // Universal screen share:
+      // 1) Desktop Chrome/Edge/Firefox/Safari + any mobile browser exposing getDisplayMedia
       if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
         try {
           return {
@@ -6766,25 +7005,51 @@
           if (err1 && (err1.name === 'NotAllowedError' || err1.name === 'AbortError')) {
             throw err1;
           }
-          // Mobile/older browsers may reject advanced constraints — retry with minimal { video: true }
           return {
             stream: await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false }),
             mode: 'screen',
           };
         }
       }
-      // Mobile browsers without getDisplayMedia (e.g. iOS Safari / WebViews): use rear camera presenter fallback
+      // 2) Android Chrome / installed Android PWA & iOS Safari do NOT expose OS getDisplayMedia() to web apps.
+      // Release any active front camera track first so Android's 1-camera hardware limit doesn't throw NotReadableError!
       if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
         try {
-          const rear = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: 'environment' } },
-            audio: false,
-          });
-          notify('Mobile Presenter Mode', 'This mobile browser restricts OS screen capture — sharing live rear camera view instead.', 'info', 5000);
-          return { stream: rear, mode: 'rear_fallback' };
-        } catch (e) {}
+          if (isMobileUA) {
+            if (rtcLocalStream) {
+              rtcLocalStream.getVideoTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+              rtcLocalStream = null;
+              rtcCamOn = false;
+            }
+            if (meetLocalCamStream) {
+              meetLocalCamStream.getVideoTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+              meetLocalCamStream = null;
+              meetCamOn = false;
+            }
+          }
+          let stream = null;
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: { ideal: 'environment' } },
+              audio: false,
+            });
+          } catch (eRear) {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          }
+          notify(
+            'Mobile Presenter Mode',
+            'Android/iOS Chrome web apps restrict OS screen capture — sharing live rear camera view instead.',
+            'info',
+            5500
+          );
+          return { stream, mode: 'rear_fallback' };
+        } catch (eCam) {
+          throw new Error(
+            'Android/iOS Chrome web apps block OS screen capture (browser limit). Allow camera permission for Mobile Presenter mode, or use a desktop browser for full screen capture.'
+          );
+        }
       }
-      throw new Error('Screen sharing is not supported by this browser. Use Chrome/Edge/Safari on desktop or Chrome on Android.');
+      throw new Error('Screen sharing requires HTTPS (or localhost) and a browser with camera/display capture support.');
     }
 
     async function startCall(opts = false) {
@@ -8259,8 +8524,85 @@
       document.getElementById('security-modal')?.classList.remove('open');
     }
 
+    /* ---- Android / PWA Hardware Back Button History Stack ---- */
+    let _lastExitBackWarnTs = 0;
+
+    function _pushNavState(tag) {
+      try {
+        if (history.state && history.state.lsNav === tag && tag !== 'modal') return;
+        history.pushState({ lsNav: tag || 'layer', ts: Date.now() }, '');
+      } catch (e) {}
+    }
+
+    function _handleHardwareBackPop() {
+      if (document.getElementById('media-lightbox')?.classList.contains('open')) {
+        closeMediaLightbox();
+        return;
+      }
+      if (document.getElementById('status-viewer-overlay')?.classList.contains('open')) {
+        closeStatusViewer();
+        return;
+      }
+      if (document.getElementById('status-create-modal')?.classList.contains('open')) {
+        if (document.getElementById('st-privacy-sheet')?.classList.contains('open')) {
+          toggleStatusPrivacySheet(false);
+          _pushNavState('status_create');
+        } else {
+          closeStatusCreateModal();
+        }
+        return;
+      }
+      if (document.getElementById('attach-preview')?.classList.contains('open')) {
+        closeAttachPreview();
+        return;
+      }
+      if (document.getElementById('settings-modal')?.classList.contains('open')) {
+        const med = document.getElementById('settings-media-pane');
+        if (med && med.style.display !== 'none') {
+          showSettingsHomePane();
+          _pushNavState('settings');
+        } else {
+          closeSettingsModal();
+        }
+        return;
+      }
+      const openModal = document.querySelector('.modal-backdrop.open');
+      if (openModal) {
+        openModal.classList.remove('open');
+        return;
+      }
+      if (bulkSelectedMsgs.size > 0) {
+        exitMsgSelectMode();
+        return;
+      }
+      if (bulkSelectedChats.size > 0) {
+        exitBulkSelectMode();
+        return;
+      }
+      if (document.body.classList.contains('mobile-chat-open')) {
+        mobileBackToList();
+        return;
+      }
+      if (currentView && currentView !== 'chats') {
+        showMainView('chats');
+        return;
+      }
+      const now = Date.now();
+      if (now - _lastExitBackWarnTs > 2200) {
+        _lastExitBackWarnTs = now;
+        _pushNavState('home');
+        notify('LANShare', 'Press Back again to exit.', 'info', 2000);
+      }
+    }
+
     /* ---- Responsive Viewport, Gestures, Drag-Drop & Paste Media ---- */
     function _setupWhatsAppUX() {
+      try {
+        history.replaceState({ lsRoot: true }, '');
+        history.pushState({ lsNav: 'home' }, '');
+      } catch (e) {}
+      window.addEventListener('popstate', _handleHardwareBackPop);
+
       const syncViewportHeight = () => {
         const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
         document.documentElement.style.setProperty('--app-height', `${Math.round(h)}px`);
@@ -8302,6 +8644,10 @@
         const ap = document.getElementById('attach-preview');
         if (ap && ap.classList.contains('open') && ev.key === 'Escape') {
           closeAttachPreview();
+          return;
+        }
+        if (ev.key === 'Escape' && bulkSelectedMsgs.size > 0) {
+          exitMsgSelectMode();
           return;
         }
         if (ev.key === 'Escape' && bulkSelectedChats.size > 0) {
@@ -9793,6 +10139,7 @@
       if (ph) ph.style.display = 'flex';
       setStatusPrivacyMode('all');
       toggleStatusPrivacySheet(false);
+      _pushNavState('status_create');
       document.getElementById('status-create-modal')?.classList.add('open');
       setTimeout(() => txtEl?.focus(), 60);
     }
@@ -9937,6 +10284,7 @@
       svActiveIdx = firstUnseen >= 0 ? firstUnseen : 0;
       svPaused = false;
       svViewersOpen = false;
+      _pushNavState('status_viewer');
       document.getElementById('status-viewer-overlay')?.classList.add('open');
       _renderStatusViewerSlide();
     }
@@ -10842,6 +11190,7 @@
       closeListMoreMenu();
       closeChatMoreMenu();
       showSettingsHomePane();
+      _pushNavState('settings');
       document.getElementById('settings-modal')?.classList.add('open');
       refreshSettingsSummary();
     }

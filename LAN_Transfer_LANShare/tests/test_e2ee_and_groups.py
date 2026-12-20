@@ -777,7 +777,23 @@ def test_real_whatsapp_read_receipts_and_strict_chronological_order(tmp_path: Pa
     html = (web_dir / "lanshare.html").read_text(encoding="utf-8")
     css = (web_dir / "lanshare.css").read_text(encoding="utf-8")
     assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()
-    for token in ("_renderMsgTickHtml", "_markActiveChatSeenIfVisible", "_cloudSendQueue", "_serverClockOffsetSec", "/api/cloud/chat/seen"):
+    for token in (
+        "_renderMsgTickHtml",
+        "_markActiveChatSeenIfVisible",
+        "_cloudSendQueue",
+        "_serverClockOffsetSec",
+        "/api/cloud/chat/seen",
+        "_pushNavState",
+        "_handleHardwareBackPop",
+        'id="msg-select-bar"',
+        "toggleBulkSelectMsg",
+        "onMsgRowPointerDown",
+        "onMsgRowContextMenu",
+        "openForwardModalMulti",
+        "msgSelectCopy",
+        "msgSelectDelete",
+    ):
         assert token in html
-    for css_tok in (".msg-ticks.sending", ".msg-ticks.sent", ".msg-ticks.delivered", ".msg-ticks.seen"):
+    assert "Use Chrome/Edge/Safari on desktop or Chrome on Android." not in html
+    for css_tok in (".msg-ticks.sending", ".msg-ticks.sent", ".msg-ticks.delivered", ".msg-ticks.seen", ".msg-select-bar", ".msg-row.msg-selected"):
         assert css_tok in css
