@@ -150,6 +150,15 @@ class NeonPostgresStore:
                         meta JSONB NOT NULL DEFAULT '{}'::jsonb,
                         updated_at DOUBLE PRECISION NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS lanshare_statuses (
+                        id TEXT PRIMARY KEY,
+                        room_code TEXT NOT NULL,
+                        owner_id TEXT NOT NULL,
+                        data JSONB NOT NULL,
+                        created_at DOUBLE PRECISION NOT NULL,
+                        expires_at DOUBLE PRECISION NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_ls_statuses_room_exp ON lanshare_statuses (room_code, expires_at);
                     """
                 )
             self._schema_ready = True
@@ -670,6 +679,73 @@ class NeonPostgresStore:
                 self._ensure_schema(conn)
                 with conn.cursor() as cur:
                     cur.execute("DELETE FROM lanshare_chat_backups WHERE email = %s", (key,))
+                    return cur.rowcount > 0
+        except Exception:  # noqa: BLE001
+            return False
+
+    # --- WhatsApp-Style 24-Hour Status Updates ---
+
+    def upsert_status(self, room_code: str, status_obj: dict[str, Any]) -> None:
+        if not self.enabled or not room_code or not status_obj.get("id"):
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_statuses (id, room_code, owner_id, data, created_at, expires_at)
+                        VALUES (%s, %s, %s, %s::jsonb, %s, %s)
+                        ON CONFLICT (id) DO UPDATE
+                        SET data = EXCLUDED.data, expires_at = EXCLUDED.expires_at
+                        """,
+                        (
+                            status_obj["id"],
+                            room_code,
+                            str(status_obj.get("owner_id") or ""),
+                            json.dumps(status_obj),
+                            float(status_obj.get("created_at", time.time())),
+                            float(status_obj.get("expires_at", time.time() + 86400.0)),
+                        ),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def load_active_statuses(self, room_code: str, now_ts: float | None = None) -> list[dict[str, Any]]:
+        if not self.enabled or not room_code:
+            return []
+        now = float(now_ts if now_ts is not None else time.time())
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM lanshare_statuses WHERE expires_at <= %s", (now,))
+                    cur.execute(
+                        """
+                        SELECT data FROM lanshare_statuses
+                        WHERE room_code = %s AND expires_at > %s
+                        ORDER BY created_at ASC
+                        LIMIT 200
+                        """,
+                        (room_code, now),
+                    )
+                    out: list[dict[str, Any]] = []
+                    for (sdata,) in cur.fetchall():
+                        obj = sdata if isinstance(sdata, dict) else json.loads(sdata)
+                        if isinstance(obj, dict) and obj.get("id"):
+                            out.append(obj)
+                    return out
+        except Exception:  # noqa: BLE001
+            return []
+
+    def delete_status(self, status_id: str) -> bool:
+        if not self.enabled or not status_id:
+            return False
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM lanshare_statuses WHERE id = %s", (status_id,))
                     return cur.rowcount > 0
         except Exception:  # noqa: BLE001
             return False

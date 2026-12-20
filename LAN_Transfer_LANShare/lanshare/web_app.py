@@ -999,6 +999,7 @@ def create_lanshare_ui_app(
                 pub_key_jwk=body.get("pub_key_jwk") if isinstance(body.get("pub_key_jwk"), dict) else None,
                 key_fingerprint=str(body.get("key_fingerprint") or ""),
                 avatar_url=body.get("avatar_url") if "avatar_url" in body else None,
+                about=body.get("about") if "about" in body else None,
                 admin_mgr=admin,
                 is_admin=bool(_current_admin()),
             )
@@ -1030,8 +1031,15 @@ def create_lanshare_ui_app(
             return _err(400, "Display name cannot be empty.")
         has_avatar = "avatar_url" in body
         avatar_val = sanitize_avatar_url(body.get("avatar_url")) if has_avatar else None
-        hub.rename_peer(room, cid, name, avatar_url=avatar_val)
-        return jsonify({"ok": True, "display_name": name, **({"avatar_url": avatar_val} if has_avatar else {})})
+        has_about = "about" in body
+        about_val = (str(body.get("about") or "").strip()[:140] or "Available on LANShare") if has_about else None
+        hub.rename_peer(room, cid, name, avatar_url=avatar_val, about=about_val)
+        return jsonify({
+            "ok": True,
+            "display_name": name,
+            **({"avatar_url": avatar_val} if has_avatar else {}),
+            **({"about": about_val} if has_about else {}),
+        })
 
     @app.get("/api/cloud/status")
     def cloud_status():
@@ -1564,6 +1572,76 @@ def create_lanshare_ui_app(
             return _err(exc.status_code, str(exc))
         except ValueError as exc:
             return _err(400, str(exc))
+
+    # ------------------------------------------------------------------
+    # WhatsApp-Style 24-Hour Status Endpoints (Strict Audience Privacy)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/cloud/statuses")
+    def cloud_statuses_list():
+        room = request.args.get("room", "").strip().upper()
+        cid = request.args.get("client_id", "").strip()
+        if not room or not cid:
+            return _err(400, "room and client_id are required.")
+        return jsonify({"ok": True, "statuses": hub.list_statuses_for_viewer(room, cid)})
+
+    @app.post("/api/cloud/statuses")
+    def cloud_statuses_create():
+        body = _jbody()
+        try:
+            st = hub.create_status(
+                room_code=str(body.get("room") or ""),
+                owner_id=str(body.get("client_id") or ""),
+                owner_name=str(body.get("display_name") or "Device"),
+                owner_avatar=str(body.get("avatar_url") or ""),
+                kind=str(body.get("kind") or "text"),
+                text=str(body.get("text") or ""),
+                media_url=str(body.get("media_url") or ""),
+                bg_color=str(body.get("bg_color") or "#008069"),
+                privacy_mode=str(body.get("privacy_mode") or "all"),
+                allowed_ids=body.get("allowed_ids") if isinstance(body.get("allowed_ids"), list) else [],
+                excluded_ids=body.get("excluded_ids") if isinstance(body.get("excluded_ids"), list) else [],
+                client_ip=_client_ip(),
+                admin_mgr=admin,
+                is_admin=bool(_current_admin()),
+            )
+            return jsonify({"ok": True, "status": st})
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/statuses/<status_id>/view")
+    def cloud_statuses_view(status_id: str):
+        body = _jbody()
+        try:
+            res = hub.mark_status_viewed(
+                room_code=str(body.get("room") or ""),
+                status_id=status_id,
+                viewer_id=str(body.get("client_id") or ""),
+                viewer_name=str(body.get("display_name") or ""),
+                viewer_avatar=str(body.get("avatar_url") or ""),
+            )
+            return jsonify(res)
+        except KeyError as exc:
+            return _err(404, str(exc))
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.delete("/api/cloud/statuses/<status_id>")
+    def cloud_statuses_delete(status_id: str):
+        body = _jbody()
+        room = str(body.get("room") or request.args.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or request.args.get("client_id") or "").strip()
+        try:
+            ok = hub.delete_status(room, status_id, actor_id=cid, is_super_admin=bool(_current_admin()))
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        if not ok:
+            return _err(404, "Status not found.")
+        return jsonify({"ok": True, "deleted": status_id})
 
     # ------------------------------------------------------------------
     # Google Meet / Zoom-Style Open-Link Group Meetings

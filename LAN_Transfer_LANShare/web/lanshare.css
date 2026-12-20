@@ -2886,3 +2886,407 @@ body.in-call-ui .toast-stack {
   color: var(--wa-green);
   word-break: break-word;
 }
+
+/* Clickable Chat Header Peer Info (WhatsApp Contact Info Trigger) */
+.chat-peer-clickable {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 10px;
+  transition: background 0.14s;
+}
+.chat-peer-clickable:hover {
+  background: var(--surface-3);
+}
+
+/* WhatsApp-Style 24-Hour Status Stories Strip */
+.status-strip {
+  border-bottom: 1px solid var(--border);
+  background: var(--list-bg);
+  padding: 8px 10px 6px;
+  flex-shrink: 0;
+}
+.status-strip-scroll {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.status-strip-scroll::-webkit-scrollbar { display: none; }
+
+.status-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 58px;
+  flex-shrink: 0;
+  cursor: pointer;
+  user-select: none;
+}
+.status-ring {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  padding: 2.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2.5px solid var(--border-strong);
+  transition: transform 0.14s;
+}
+.status-ring:hover { transform: scale(1.04); }
+.status-ring.unseen { border-color: #00a884; }
+.status-ring.mine { border-color: #00a884; border-style: solid; }
+.status-ring.seen { border-color: var(--muted); opacity: 0.82; }
+.status-ring.empty { border-color: var(--border-strong); border-style: dashed; }
+.status-ring .avatar-circle {
+  width: 39px;
+  height: 39px;
+  font-size: 0.85rem;
+}
+.status-add-plus {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--list-bg);
+  background: var(--wa-green);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.status-lbl {
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--text);
+  max-width: 58px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+/* Status Composer Modal */
+.status-mode-tabs {
+  display: flex;
+  gap: 8px;
+}
+.status-text-preview {
+  border-radius: 14px;
+  padding: 18px 16px;
+  min-height: 145px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.2s ease;
+}
+.status-text-preview textarea {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  color: #fff;
+  font-family: inherit;
+  font-size: 1.12rem;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.4;
+}
+.status-text-preview textarea::placeholder {
+  color: rgba(255, 255, 255, 0.72);
+}
+.status-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.st-color-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+.st-color-dot.active {
+  border-color: var(--text);
+  transform: scale(1.15);
+}
+.status-photo-drop {
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface-2);
+  min-height: 155px;
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.status-photo-drop:hover { border-color: var(--wa-green); }
+.status-privacy-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+/* Full-Screen WhatsApp Status Viewer Overlay */
+.status-viewer-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 15, 20, 0.96);
+  z-index: 95;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+.status-viewer-overlay.open { display: flex; }
+
+.status-viewer-shell {
+  width: min(460px, 100vw);
+  height: 100%;
+  max-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom));
+  gap: 10px;
+}
+.sv-progress-bars {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+  flex-shrink: 0;
+}
+.sv-prog-seg {
+  flex: 1;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+}
+.sv-prog-seg > span {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: #fff;
+}
+.sv-prog-seg.done > span { width: 100%; }
+.sv-prog-seg.active > span {
+  width: 100%;
+  animation: svFill 6.5s linear forwards;
+}
+@keyframes svFill {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+.sv-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.sv-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.sv-text-card {
+  width: 100%;
+  height: 100%;
+  padding: 28px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #fff;
+  font-size: 1.38rem;
+  font-weight: 800;
+  line-height: 1.42;
+  word-break: break-word;
+  border-radius: 16px;
+}
+.sv-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 12px;
+}
+.sv-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 12px 16px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.84), rgba(0, 0, 0, 0));
+  color: #fff;
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-align: center;
+  word-break: break-word;
+}
+.sv-footer {
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.sv-viewers-panel {
+  max-height: 180px;
+  overflow-y: auto;
+  background: rgba(17, 27, 33, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+
+/* WhatsApp-Style Contact Info Modal & Shared Media Grid */
+.avatar-circle.xxl {
+  width: 88px;
+  height: 88px;
+  font-size: 2rem;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+}
+.ci-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--rail-bg);
+  flex-shrink: 0;
+}
+.ci-scroll {
+  overflow-y: auto;
+  max-height: calc(88dvh - 58px);
+  display: flex;
+  flex-direction: column;
+}
+.ci-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 20px 18px 16px;
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+}
+.ci-name {
+  font-size: 1.18rem;
+  font-weight: 800;
+  margin-top: 4px;
+}
+.ci-quick-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.ci-qa-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 68px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--wa-green);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+.ci-qa-btn:hover {
+  background: var(--wa-green-soft);
+  border-color: var(--wa-green);
+}
+.ci-section {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.ci-sec-lbl {
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.ci-media-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.ci-media-body {
+  max-height: 240px;
+  overflow-y: auto;
+}
+.ci-media-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.ci-media-tile {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ci-media-tile img,
+.ci-media-tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.ci-vid-tag {
+  position: absolute;
+  bottom: 5px;
+  right: 5px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.68);
+  color: #fff;
+  font-size: 0.7rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}

@@ -35,6 +35,24 @@ MAX_FILE_BYTES = int(os.environ.get("LANSHARE_MAX_FILE_BYTES", str(100 * 1024 * 
 MAX_TOTAL_MEM_BYTES = int(os.environ.get("LANSHARE_MAX_MEM_BYTES", str(256 * 1024 * 1024)))  # 256 MB
 ROOM_TTL_SECONDS = 3600.0
 PEER_STALE_SECONDS = 25.0
+STATUS_TTL_SECONDS = 86400.0  # 24 hours (WhatsApp Status lifetime)
+
+
+def sanitize_status_media_url(raw: Any) -> str:
+    """Allow safe compressed image data URLs (up to ~650 KB) for 24-hour Status uploads."""
+    s = str(raw or "").strip()
+    if not s or len(s) > 700_000:
+        return ""
+    low = s.lower()
+    if low.startswith((
+        "data:image/png;base64,",
+        "data:image/jpeg;base64,",
+        "data:image/jpg;base64,",
+        "data:image/webp;base64,",
+        "data:image/gif;base64,",
+    )):
+        return s
+    return ""
 
 
 def _gen_room_code(length: int = 6) -> str:
@@ -83,7 +101,9 @@ class InMemoryCloudHub:
         self._pg: NeonPostgresStore | None = pg_store if pg_store is not None else (NeonPostgresStore() if use_pg else None)
         self._pg_last_sync: dict[str, float] = {}
         self._pg_all_rooms_sync = 0.0
+        self._pg_statuses_sync: dict[str, float] = {}
         self._rooms: dict[str, dict[str, Any]] = {}
+        self._statuses: dict[str, dict[str, dict[str, Any]]] = {}
         self._meetings: dict[str, dict[str, Any]] = {}
         self._backups: dict[str, dict[str, Any]] = {}
         self._backup_failures: dict[str, deque[float]] = {}
@@ -349,6 +369,7 @@ class InMemoryCloudHub:
         pub_key_jwk: dict[str, Any] | None = None,
         key_fingerprint: str = "",
         avatar_url: str | None = None,
+        about: str | None = None,
         admin_mgr=None,
         is_admin: bool = False,
     ) -> dict[str, Any]:
@@ -385,6 +406,7 @@ class InMemoryCloudHub:
             clean_name = (display_name or "Device").strip()[:40] or "Device"
             prev_peer = room["peers"].get(cid, {})
             clean_avatar = sanitize_avatar_url(avatar_url) if avatar_url is not None else prev_peer.get("avatar_url", "")
+            clean_about = (str(about).strip()[:140] if about is not None else prev_peer.get("about", "")) or "Available on LANShare"
             room["peers"][cid] = {
                 "ip": cid,
                 "client_ip": client_ip or prev_peer.get("client_ip", ""),
@@ -392,6 +414,7 @@ class InMemoryCloudHub:
                 "hostname": clean_name,
                 "remote_name": clean_name,
                 "avatar_url": clean_avatar,
+                "about": clean_about,
                 "device_type": device_type if device_type in ("mobile", "desktop") else "desktop",
                 "role": prev_peer.get("role", "user"),
                 "pub_key_jwk": pub_key_jwk if isinstance(pub_key_jwk, dict) else prev_peer.get("pub_key_jwk"),
@@ -406,7 +429,7 @@ class InMemoryCloudHub:
                 assert self._pg is not None
                 self._pg.upsert_room(room)
                 self._pg.upsert_peer(room["code"], cid, room["peers"][cid])
-            return {"room": room["code"], "client_id": cid, "display_name": clean_name, "avatar_url": clean_avatar}
+            return {"room": room["code"], "client_id": cid, "display_name": clean_name, "avatar_url": clean_avatar, "about": clean_about}
 
     def update_peer_key(
         self,
@@ -432,7 +455,14 @@ class InMemoryCloudHub:
                 self._pg.upsert_peer(room["code"], client_id, peer)
             return True
 
-    def rename_peer(self, room_code: str, client_id: str, display_name: str, avatar_url: str | None = None) -> bool:
+    def rename_peer(
+        self,
+        room_code: str,
+        client_id: str,
+        display_name: str,
+        avatar_url: str | None = None,
+        about: str | None = None,
+    ) -> bool:
         clean = (display_name or "").strip()[:40]
         if not clean or not client_id:
             return False
@@ -446,6 +476,8 @@ class InMemoryCloudHub:
             peer["remote_name"] = clean
             if avatar_url is not None:
                 peer["avatar_url"] = sanitize_avatar_url(avatar_url)
+            if about is not None:
+                peer["about"] = str(about).strip()[:140] or "Available on LANShare"
             peer["online"] = True
             peer["last_seen"] = time.strftime("%H:%M")
             peer["last_seen_ts"] = time.time()
@@ -579,6 +611,7 @@ class InMemoryCloudHub:
                     "hostname": p.get("hostname", cid),
                     "remote_name": p.get("remote_name", cid),
                     "avatar_url": p.get("avatar_url", ""),
+                    "about": p.get("about") or "Available on LANShare",
                     "device_type": p.get("device_type", "desktop"),
                     "role": p.get("role", "user"),
                     "muted": bool(admin_mgr and admin_mgr.is_muted(cid)),
@@ -639,6 +672,7 @@ class InMemoryCloudHub:
                 "deleted_ids": list(room.get("deleted_ids", [])),
                 "deleted_groups": list(room.get("deleted_groups", [])),
                 "removed_groups": removed_groups_out,
+                "statuses": self._list_statuses_for_viewer_locked(room["code"], client_id),
             }
 
     # --- WhatsApp-Style Group Management ---
@@ -2536,6 +2570,238 @@ class InMemoryCloudHub:
                 self._pg.delete_chat_backup(clean_email)
             self._backup_failures.pop(client_ip or "unknown", None)
             return {"ok": True, "email": clean_email, "deleted": True}
+
+    # --- WhatsApp-Style 24-Hour Status Updates with Strict Audience Privacy ---
+
+    def _sync_statuses_from_pg_locked(self, room_code: str, force: bool = False) -> None:
+        if not self._pg_enabled() or not room_code or not hasattr(self._pg, "load_active_statuses"):
+            return
+        code = room_code.strip().upper()
+        now_m = time.monotonic()
+        if not force and code in self._statuses and (now_m - self._pg_statuses_sync.get(code, 0.0)) < 1.2:
+            return
+        self._pg_statuses_sync[code] = now_m
+        assert self._pg is not None
+        rows = self._pg.load_active_statuses(code, time.time())
+        self._statuses[code] = {r["id"]: r for r in rows if isinstance(r, dict) and r.get("id")}
+
+    def _prune_expired_statuses_locked(self, room_code: str) -> None:
+        bucket = self._statuses.get(room_code)
+        if not bucket:
+            return
+        now = time.time()
+        expired = [sid for sid, st in bucket.items() if float(st.get("expires_at", 0.0)) <= now]
+        for sid in expired:
+            bucket.pop(sid, None)
+
+    @staticmethod
+    def _status_visible_to(st: dict[str, Any], viewer_id: str, now: float) -> bool:
+        if float(st.get("expires_at", 0.0)) <= now:
+            return False
+        owner_id = str(st.get("owner_id") or "")
+        if viewer_id and viewer_id == owner_id:
+            return True
+        if not viewer_id:
+            return False
+        mode = str(st.get("privacy_mode") or "all")
+        if mode == "only":
+            return viewer_id in set(st.get("allowed_ids") or [])
+        if mode == "except":
+            return viewer_id not in set(st.get("excluded_ids") or [])
+        return True  # "all"
+
+    def _serialize_status_for_viewer_locked(self, st: dict[str, Any], viewer_id: str, room: dict[str, Any] | None) -> dict[str, Any]:
+        owner_id = str(st.get("owner_id") or "")
+        is_mine = bool(viewer_id and viewer_id == owner_id)
+        peer_info = (room or {}).get("peers", {}).get(owner_id, {})
+        owner_name = peer_info.get("hostname") or st.get("owner_name") or owner_id
+        owner_avatar = peer_info.get("avatar_url") or st.get("owner_avatar") or ""
+        viewers_map = st.get("viewers") if isinstance(st.get("viewers"), dict) else {}
+        base = {
+            "id": st["id"],
+            "room": st["room"],
+            "owner_id": owner_id,
+            "owner_name": owner_name,
+            "owner_avatar": owner_avatar,
+            "kind": st.get("kind", "text"),
+            "text": st.get("text", ""),
+            "media_url": st.get("media_url", ""),
+            "bg_color": st.get("bg_color", "#008069"),
+            "created_at": float(st.get("created_at", 0.0)),
+            "created_ts": st.get("created_ts", ""),
+            "expires_at": float(st.get("expires_at", 0.0)),
+            "is_mine": is_mine,
+            "viewed_by_me": is_mine or (viewer_id in viewers_map),
+        }
+        # Strict privacy: ONLY the owner sees audience rules and viewer list!
+        if is_mine:
+            viewers_list = sorted(
+                viewers_map.values(),
+                key=lambda v: float(v.get("viewed_at", 0.0)),
+                reverse=True,
+            )
+            base["privacy_mode"] = str(st.get("privacy_mode") or "all")
+            base["allowed_ids"] = list(st.get("allowed_ids") or [])
+            base["excluded_ids"] = list(st.get("excluded_ids") or [])
+            base["view_count"] = len(viewers_list)
+            base["viewers"] = viewers_list
+        return base
+
+    def _list_statuses_for_viewer_locked(self, room_code: str, viewer_id: str) -> list[dict[str, Any]]:
+        code = (room_code or "").strip().upper()
+        if not code or not viewer_id:
+            return []
+        self._sync_statuses_from_pg_locked(code)
+        self._prune_expired_statuses_locked(code)
+        bucket = self._statuses.get(code) or {}
+        room = self._rooms.get(code)
+        now = time.time()
+        out = [
+            self._serialize_status_for_viewer_locked(st, viewer_id, room)
+            for st in bucket.values()
+            if self._status_visible_to(st, viewer_id, now)
+        ]
+        out.sort(key=lambda x: float(x.get("created_at", 0.0)))
+        return out
+
+    def create_status(
+        self,
+        room_code: str,
+        owner_id: str,
+        owner_name: str = "Device",
+        owner_avatar: str = "",
+        kind: str = "text",
+        text: str = "",
+        media_url: str = "",
+        bg_color: str = "#008069",
+        privacy_mode: str = "all",
+        allowed_ids: list[str] | None = None,
+        excluded_ids: list[str] | None = None,
+        ttl_seconds: float = STATUS_TTL_SECONDS,
+        client_ip: str = "",
+        admin_mgr=None,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
+        code = (room_code or "").strip().upper()[:12]
+        oid = (owner_id or "").strip()
+        if not code or not oid:
+            raise ValueError("room and client_id are required.")
+        mode = (privacy_mode or "all").strip().lower()
+        if mode not in ("all", "except", "only"):
+            mode = "all"
+        clean_text = (text or "").strip()[:500]
+        clean_media = sanitize_status_media_url(media_url) if media_url else ""
+        clean_kind = "image" if (kind == "image" or clean_media) else "text"
+        if clean_kind == "image" and not clean_media:
+            raise ValueError("Valid compressed image is required for photo status.")
+        if clean_kind == "text" and not clean_text:
+            raise ValueError("Status text cannot be empty.")
+        clean_bg = str(bg_color or "#008069").strip()[:40]
+        if not re.match(r"^[#a-zA-Z0-9(),.\s%-]+$", clean_bg):
+            clean_bg = "#008069"
+
+        with self._lock:
+            if not is_admin and admin_mgr is not None:
+                pol = admin_mgr.get_policies()
+                if pol.get("maintenance_mode"):
+                    raise PolicyError(pol.get("maintenance_message") or "Maintenance mode is active.", 503)
+                ban = admin_mgr.check_banned(oid, client_ip)
+                if ban:
+                    raise PolicyError(f"You are banned: {ban.get('reason', 'Access denied')}", 403)
+                mute = admin_mgr.is_muted(oid)
+                if mute:
+                    raise PolicyError(f"You are muted: {mute.get('reason', 'Muted by Super Admin')}", 403)
+
+            room = self._get_or_create_room_locked(code)
+            peer = room["peers"].get(oid, {})
+            now = time.time()
+            ttl = max(60.0, min(STATUS_TTL_SECONDS, float(ttl_seconds or STATUS_TTL_SECONDS)))
+            allowed_clean = sorted({str(x).strip() for x in (allowed_ids or []) if str(x).strip() and str(x).strip() != oid})
+            excluded_clean = sorted({str(x).strip() for x in (excluded_ids or []) if str(x).strip() and str(x).strip() != oid})
+
+            sid = "st_" + uuid.uuid4().hex[:12]
+            st = {
+                "id": sid,
+                "room": code,
+                "owner_id": oid,
+                "owner_name": (peer.get("hostname") or owner_name or "Device").strip()[:40],
+                "owner_avatar": peer.get("avatar_url") or sanitize_avatar_url(owner_avatar),
+                "kind": clean_kind,
+                "text": clean_text,
+                "media_url": clean_media,
+                "bg_color": clean_bg,
+                "privacy_mode": mode,
+                "allowed_ids": allowed_clean if mode == "only" else [],
+                "excluded_ids": excluded_clean if mode == "except" else [],
+                "created_at": now,
+                "created_ts": time.strftime("%H:%M"),
+                "expires_at": now + ttl,
+                "viewers": {},
+            }
+            self._statuses.setdefault(code, {})[sid] = st
+            if self._pg_enabled() and hasattr(self._pg, "upsert_status"):
+                assert self._pg is not None
+                self._pg.upsert_status(code, st)
+            return self._serialize_status_for_viewer_locked(st, oid, room)
+
+    def list_statuses_for_viewer(self, room_code: str, viewer_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return self._list_statuses_for_viewer_locked(room_code, viewer_id)
+
+    def mark_status_viewed(
+        self,
+        room_code: str,
+        status_id: str,
+        viewer_id: str,
+        viewer_name: str = "",
+        viewer_avatar: str = "",
+    ) -> dict[str, Any]:
+        code = (room_code or "").strip().upper()
+        vid = (viewer_id or "").strip()
+        if not code or not status_id or not vid:
+            raise ValueError("room, status_id, and client_id are required.")
+        with self._lock:
+            self._sync_statuses_from_pg_locked(code, force=(status_id not in (self._statuses.get(code) or {})))
+            self._prune_expired_statuses_locked(code)
+            st = (self._statuses.get(code) or {}).get(status_id)
+            if not st:
+                raise KeyError("Status not found or expired.")
+            if not self._status_visible_to(st, vid, time.time()):
+                raise PolicyError("You do not have permission to view this status.", 403)
+            if vid != st.get("owner_id"):
+                room = self._rooms.get(code) or {}
+                p = room.get("peers", {}).get(vid, {})
+                vmap = st.setdefault("viewers", {})
+                vmap[vid] = {
+                    "client_id": vid,
+                    "name": (p.get("hostname") or viewer_name or vid)[:40],
+                    "avatar_url": p.get("avatar_url") or sanitize_avatar_url(viewer_avatar),
+                    "viewed_at": time.time(),
+                    "viewed_ts": time.strftime("%H:%M"),
+                }
+                if self._pg_enabled() and hasattr(self._pg, "upsert_status"):
+                    assert self._pg is not None
+                    self._pg.upsert_status(code, st)
+            return {"ok": True, "status_id": status_id}
+
+    def delete_status(self, room_code: str, status_id: str, actor_id: str, is_super_admin: bool = False) -> bool:
+        code = (room_code or "").strip().upper()
+        aid = (actor_id or "").strip()
+        if not code or not status_id:
+            return False
+        with self._lock:
+            self._sync_statuses_from_pg_locked(code, force=True)
+            bucket = self._statuses.get(code) or {}
+            st = bucket.get(status_id)
+            if not st:
+                return False
+            if not is_super_admin and st.get("owner_id") != aid:
+                raise PolicyError("You can only delete your own status.", 403)
+            bucket.pop(status_id, None)
+            if self._pg_enabled() and hasattr(self._pg, "delete_status"):
+                assert self._pg is not None
+                self._pg.delete_status(status_id)
+            return True
 
 
 _DEFAULT_CLOUD_STATE_FILE = (

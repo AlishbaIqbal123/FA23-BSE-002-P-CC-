@@ -255,8 +255,10 @@
           <button type="button" id="profile-pic-remove-btn" class="btn secondary sm" style="display:none;color:var(--err);" onclick="removePendingProfileAvatar()">Remove</button>
         </div>
       </div>
-      <div class="metric-sub">Other devices on your network and in meetings will see your name and photo.</div>
+      <div class="metric-sub">Other devices on your network and in meetings will see your name, photo, and about info.</div>
       <input id="profile-name-input" maxlength="40" placeholder="Enter your name (e.g. Ali's Laptop)"
+             onkeydown="if(event.key==='Enter') saveProfileName()" />
+      <input id="profile-about-input" maxlength="140" placeholder="About / Bio (e.g. Available on LANShare)"
              onkeydown="if(event.key==='Enter') saveProfileName()" />
       <div class="row" style="justify-content:flex-end;">
         <button class="btn secondary" onclick="closeProfileModal()">Cancel</button>
@@ -491,6 +493,183 @@
     </div>
   </div>
 
+  <!-- WhatsApp-Style 24-Hour Status Composer Modal -->
+  <div id="status-create-modal" class="modal-backdrop" onclick="if(event.target===this) closeStatusCreateModal()">
+    <div class="modal-card" style="width:min(480px,95vw);">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Add Status Update</div>
+          <div class="metric-sub">Visible for 24 hours only to people you choose</div>
+        </div>
+        <button class="icon-btn" onclick="closeStatusCreateModal()">&#10005;</button>
+      </div>
+
+      <div class="status-mode-tabs">
+        <button id="st-tab-text" class="f-pill active" onclick="setStatusComposerKind('text')">Text Status</button>
+        <button id="st-tab-image" class="f-pill" onclick="setStatusComposerKind('image')">Photo Status</button>
+      </div>
+
+      <div id="st-pane-text" style="display:flex;flex-direction:column;gap:8px;">
+        <div id="st-text-preview-box" class="status-text-preview" style="background:#008069;">
+          <textarea id="st-text-input" maxlength="500" rows="4" placeholder="Type a status update..."></textarea>
+        </div>
+        <div class="status-color-row">
+          <button type="button" class="st-color-dot active" style="background:#008069;" onclick="pickStatusBg('#008069', this)" title="WhatsApp Teal"></button>
+          <button type="button" class="st-color-dot" style="background:#1d4ed8;" onclick="pickStatusBg('#1d4ed8', this)" title="Royal Blue"></button>
+          <button type="button" class="st-color-dot" style="background:#7c3aed;" onclick="pickStatusBg('#7c3aed', this)" title="Violet"></button>
+          <button type="button" class="st-color-dot" style="background:#be185d;" onclick="pickStatusBg('#be185d', this)" title="Rose"></button>
+          <button type="button" class="st-color-dot" style="background:#b45309;" onclick="pickStatusBg('#b45309', this)" title="Amber"></button>
+          <button type="button" class="st-color-dot" style="background:#111b21;" onclick="pickStatusBg('#111b21', this)" title="Midnight"></button>
+        </div>
+      </div>
+
+      <div id="st-pane-image" style="display:none;flex-direction:column;gap:8px;">
+        <input id="st-photo-file" type="file" accept="image/*" style="display:none;" onchange="handleStatusPhotoFile(this.files[0])" />
+        <div id="st-photo-drop" class="status-photo-drop" onclick="document.getElementById('st-photo-file').click()">
+          <img id="st-photo-preview" alt="Status photo preview" style="display:none;max-height:220px;max-width:100%;border-radius:10px;object-fit:contain;" />
+          <div id="st-photo-placeholder" class="metric-sub" style="text-align:center;">
+            <strong style="display:block;color:var(--text);margin-bottom:4px;">Tap to choose a photo</strong>
+            Compressed automatically for fast 24-hour sharing
+          </div>
+        </div>
+        <input id="st-photo-caption" maxlength="240" placeholder="Add a caption (optional)..." />
+      </div>
+
+      <div class="status-privacy-box">
+        <div style="font-size:0.8rem;font-weight:700;margin-bottom:6px;">Who can see this status?</div>
+        <div class="row" style="gap:6px;margin-bottom:6px;">
+          <button type="button" id="st-priv-all" class="f-pill active" onclick="setStatusPrivacyMode('all')">Everyone</button>
+          <button type="button" id="st-priv-except" class="f-pill" onclick="setStatusPrivacyMode('except')">Everyone Except...</button>
+          <button type="button" id="st-priv-only" class="f-pill" onclick="setStatusPrivacyMode('only')">Only Share With...</button>
+        </div>
+        <div id="st-privacy-hint" class="metric-sub" style="font-size:0.74rem;">All contacts on your network can view this status for 24 hours.</div>
+        <div id="st-audience-list" class="member-pick-list" style="display:none;max-height:150px;margin-top:8px;"></div>
+      </div>
+
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn secondary" onclick="closeStatusCreateModal()">Cancel</button>
+        <button id="st-post-btn" class="btn" onclick="submitStatusUI()">Post Status (24h)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen WhatsApp Status Viewer Overlay -->
+  <div id="status-viewer-overlay" class="status-viewer-overlay" onclick="if(event.target===this) closeStatusViewer()">
+    <div class="status-viewer-shell">
+      <div id="sv-progress-bars" class="sv-progress-bars"></div>
+      <div class="sv-top-bar">
+        <div class="row" style="gap:10px;min-width:0;flex:1;">
+          <span id="sv-owner-avatar" class="avatar-circle sm">U</span>
+          <div style="min-width:0;">
+            <div id="sv-owner-name" style="font-weight:700;font-size:0.92rem;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">User</div>
+            <div id="sv-time-sub" style="font-size:0.74rem;color:rgba(255,255,255,0.78);">Just now</div>
+          </div>
+        </div>
+        <div class="row" style="gap:6px;flex-shrink:0;">
+          <span id="sv-priv-badge" class="pill" style="display:none;background:rgba(255,255,255,0.18);color:#fff;">All</span>
+          <button id="sv-del-btn" class="icon-btn" style="display:none;color:#ff8fa3;" title="Delete Status" onclick="deleteActiveStatusUI()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+          </button>
+          <button class="icon-btn" style="color:#fff;" title="Close" onclick="closeStatusViewer()">&#10005;</button>
+        </div>
+      </div>
+
+      <div id="sv-stage" class="sv-stage" onclick="handleStatusStageTap(event)">
+        <div id="sv-text-card" class="sv-text-card" style="display:none;"></div>
+        <img id="sv-img" class="sv-img" alt="Status media" style="display:none;" />
+        <div id="sv-caption" class="sv-caption" style="display:none;"></div>
+      </div>
+
+      <div id="sv-owner-footer" class="sv-footer" style="display:none;">
+        <button id="sv-views-btn" class="btn secondary sm" style="background:rgba(255,255,255,0.16);color:#fff;margin:0 auto;" onclick="toggleStatusViewersPanel()">
+          &#128065; Viewed by <span id="sv-view-cnt">0</span>
+        </button>
+        <div id="sv-viewers-panel" class="sv-viewers-panel" style="display:none;"></div>
+      </div>
+
+      <div id="sv-reply-footer" class="sv-footer" style="display:none;">
+        <div class="row" style="gap:6px;flex-wrap:nowrap;width:100%;">
+          <input id="sv-reply-input" style="flex:1;min-width:0;background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.28);border-radius:999px;"
+                 placeholder="Reply privately to status..."
+                 onfocus="pauseStatusTimer(true)" onblur="pauseStatusTimer(false)"
+                 onkeydown="if(event.key==='Enter'){ event.preventDefault(); replyToActiveStatusUI(); }" />
+          <button class="send-circle-btn" style="width:38px;height:38px;min-width:38px;min-height:38px;" title="Send Reply" onclick="replyToActiveStatusUI()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WhatsApp-Style Contact Info & Private Shared Media Modal -->
+  <div id="contact-info-modal" class="modal-backdrop" onclick="if(event.target===this) closeContactInfoModal()">
+    <div class="modal-card wide" style="width:min(540px,95vw);padding:0;overflow:hidden;">
+      <div class="ci-header-bar">
+        <div class="card-title">Contact Info</div>
+        <button class="icon-btn" onclick="closeContactInfoModal()">&#10005;</button>
+      </div>
+      <div class="ci-scroll">
+        <div class="ci-hero">
+          <span id="ci-avatar" class="avatar-circle xxl" title="Click to view profile photo" onclick="viewContactProfilePicFull()">U</span>
+          <div id="ci-name" class="ci-name">Contact</div>
+          <div id="ci-alias-sub" class="metric-sub" style="display:none;"></div>
+          <div id="ci-status" class="pill ok" style="margin-top:4px;">Online</div>
+          <div class="ci-quick-actions">
+            <button class="ci-qa-btn" onclick="closeContactInfoModal(); startCall({ cam: true, screen: false })">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+              <span>Video</span>
+            </button>
+            <button class="ci-qa-btn" onclick="closeContactInfoModal(); startCall({ cam: false, screen: true })">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+              <span>Screen</span>
+            </button>
+            <button class="ci-qa-btn" onclick="closeContactInfoModal(); openContactModal()">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+              <span>Rename</span>
+            </button>
+            <button class="ci-qa-btn" onclick="closeContactInfoModal(); openSecurityModal()">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <span>E2EE</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="ci-section">
+          <div class="ci-sec-lbl">About &amp; Device Info</div>
+          <div id="ci-about" style="font-size:0.88rem;font-weight:600;">Available on LANShare</div>
+          <div id="ci-device-meta" class="metric-sub" style="font-family:Consolas,monospace;font-size:0.74rem;margin-top:4px;">--</div>
+        </div>
+
+        <div class="ci-section">
+          <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+            <div class="ci-sec-lbl" style="margin-bottom:0;">Media, Links &amp; Docs (Between You &amp; Contact Only)</div>
+            <span id="ci-media-total" class="pill">0</span>
+          </div>
+          <div class="ci-media-tabs">
+            <button id="ci-tab-media" class="f-pill active" onclick="switchContactMediaTab('media')">Media (<span id="ci-cnt-media">0</span>)</button>
+            <button id="ci-tab-docs" class="f-pill" onclick="switchContactMediaTab('docs')">Docs &amp; Files (<span id="ci-cnt-docs">0</span>)</button>
+            <button id="ci-tab-links" class="f-pill" onclick="switchContactMediaTab('links')">Links (<span id="ci-cnt-links">0</span>)</button>
+          </div>
+          <div id="ci-media-body" class="ci-media-body"></div>
+        </div>
+
+        <div id="ci-common-groups-sec" class="ci-section" style="display:none;">
+          <div class="ci-sec-lbl">Groups in Common</div>
+          <div id="ci-common-groups" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+
+        <div class="ci-section">
+          <div class="row" style="gap:8px;flex-wrap:wrap;">
+            <button id="ci-pin-btn" class="btn secondary sm" onclick="toggleActivePin(); openContactInfoModal()">Pin Chat</button>
+            <button id="ci-archive-btn" class="btn secondary sm" onclick="toggleActiveArchive(); closeContactInfoModal()">Archive</button>
+            <button id="ci-lock-btn" class="btn secondary sm" onclick="toggleActiveLock(); closeContactInfoModal()">Lock</button>
+            <button class="btn danger sm" style="margin-left:auto;" onclick="if(confirm('Clear chat history with this contact?')){ clearChatHistory(); closeContactInfoModal(); }">Clear Chat</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Global Super Admin Announcement / Maintenance Banners (Always Visible on Mobile & Desktop) -->
   <div id="global-maint-banner" class="global-banner err">
     <span id="global-maint-text" class="global-banner-msg">Maintenance Mode is active.</span>
@@ -617,6 +796,11 @@
           <button class="btn secondary sm" onclick="copyCloudRoomLink()">Invite</button>
           <button class="btn secondary sm" onclick="switchCloudRoomPrompt()">Switch</button>
         </div>
+      </div>
+
+      <!-- WhatsApp-Style 24-Hour Status Stories Strip -->
+      <div id="status-strip" class="status-strip" style="display:none;" aria-label="24-Hour Status Updates">
+        <div id="status-strip-scroll" class="status-strip-scroll"></div>
       </div>
 
       <div id="install-banner" class="install-banner">
@@ -768,19 +952,21 @@
               <button id="mobile-back-btn" class="mobile-back-btn" title="Back to Devices" onclick="mobileBackToList()">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
               </button>
-              <span id="active-peer-avatar" class="avatar-circle">PC</span>
-              <div style="min-width:0;">
-                <div class="row" style="gap:6px;flex-wrap:nowrap;">
-                  <div id="active-peer-name" style="font-weight:700;font-size:0.98rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Device</div>
-                  <button id="hdr-e2ee-pill" class="e2ee-pill" style="display:none;" title="Verify End-to-End Encryption" onclick="openSecurityModal()">
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                    <span>E2EE</span>
-                  </button>
-                  <button id="hdr-rename-btn" class="icon-btn" style="width:26px;height:26px;" title="Rename Contact" onclick="openContactModal()">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                  </button>
+              <div class="chat-peer-clickable" onclick="openActiveChatInfo()" title="Click for Contact / Group Info &amp; Shared Media">
+                <span id="active-peer-avatar" class="avatar-circle">PC</span>
+                <div style="min-width:0;flex:1;">
+                  <div class="row" style="gap:6px;flex-wrap:nowrap;">
+                    <div id="active-peer-name" style="font-weight:700;font-size:0.98rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Device</div>
+                    <button id="hdr-e2ee-pill" class="e2ee-pill" style="display:none;" title="Verify End-to-End Encryption" onclick="event.stopPropagation(); openSecurityModal()">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                      <span>E2EE</span>
+                    </button>
+                    <button id="hdr-rename-btn" class="icon-btn" style="width:26px;height:26px;" title="Rename Contact" onclick="event.stopPropagation(); openContactModal()">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                    </button>
+                  </div>
+                  <div id="active-peer-sub" class="metric-sub" style="font-family:Consolas,monospace;font-size:0.75rem;">--</div>
                 </div>
-                <div id="active-peer-sub" class="metric-sub" style="font-family:Consolas,monospace;font-size:0.75rem;">--</div>
               </div>
             </div>
             <div class="chat-header-actions">
@@ -805,6 +991,7 @@
                   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="19" r="1.4" fill="currentColor"/></svg>
                 </button>
                 <div id="chat-more-menu" class="chat-more-menu" role="menu">
+                  <button id="menu-contact-info" class="chat-more-item" onclick="closeChatMoreMenu(); openActiveChatInfo()">Contact Info &amp; Media</button>
                   <button id="menu-group-info" class="chat-more-item" style="display:none;" onclick="closeChatMoreMenu(); openGroupInfoModal()">Group Info</button>
                   <button class="chat-more-item" onclick="closeChatMoreMenu(); startGroupMeetingForActiveChat()">Start Meeting &amp; Link</button>
                   <button class="chat-more-item" onclick="closeChatMoreMenu(); startCall({ cam: false, screen: true })">Share Screen</button>
@@ -2253,10 +2440,14 @@
       } catch (e) {}
     }
 
-    /* ---- Profile / Display Name & Profile Picture ---- */
+    /* ---- Profile / Display Name, About Bio & Profile Picture ---- */
     let myAvatarUrl = '';
+    let myAbout = 'Available on LANShare';
     let _pendingAvatarUrl = null;
-    try { myAvatarUrl = localStorage.getItem('lanshare_avatar_v1') || ''; } catch (e) {}
+    try {
+      myAvatarUrl = localStorage.getItem('lanshare_avatar_v1') || '';
+      myAbout = localStorage.getItem('lanshare_about_v1') || 'Available on LANShare';
+    } catch (e) {}
 
     function isSafeAvatarUrl(u) {
       const s = String(u || '').trim();
@@ -2335,6 +2526,8 @@
       _pendingAvatarUrl = myAvatarUrl;
       const inp = document.getElementById('profile-name-input');
       if (inp) { inp.value = myDisplayName; setTimeout(() => inp.focus(), 50); }
+      const abInp = document.getElementById('profile-about-input');
+      if (abInp) abInp.value = myAbout || 'Available on LANShare';
       const fileInp = document.getElementById('profile-pic-input');
       if (fileInp) fileInp.value = '';
       setAvatarEl(document.getElementById('profile-avatar-preview'), myDisplayName, _pendingAvatarUrl);
@@ -2349,38 +2542,45 @@
       const inp = document.getElementById('profile-name-input');
       const name = (inp?.value || '').trim();
       if (!name) return notify('Name Required', 'Please enter a display name.', 'warn');
+      const nextAbout = (document.getElementById('profile-about-input')?.value || '').trim().slice(0, 140) || 'Available on LANShare';
       const nextAvatar = _pendingAvatarUrl !== null ? _pendingAvatarUrl : myAvatarUrl;
       if (isCloudMode) {
         if (!cloudRoom || !cloudClientId) await ensureCloudJoined();
         const cr = await fetch('/api/cloud/profile', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, display_name: name, avatar_url: nextAvatar }),
+          body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, display_name: name, avatar_url: nextAvatar, about: nextAbout }),
         });
         if (!cr.ok) return notify('Profile Update Failed', 'Could not update your profile. Try again.', 'err');
         const cd = await cr.json();
         myDisplayName = cd.display_name;
         myAvatarUrl = cd.avatar_url !== undefined ? cd.avatar_url : nextAvatar;
+        myAbout = cd.about !== undefined ? cd.about : nextAbout;
         try {
           localStorage.setItem('lanshare_cloud_name', myDisplayName);
           localStorage.setItem('lanshare_avatar_v1', myAvatarUrl);
+          localStorage.setItem('lanshare_about_v1', myAbout);
         } catch (e) {}
         updateProfileUI();
         closeProfileModal();
-        notify('Profile Updated', `Updated your name & profile picture.`, 'ok', 3000);
+        notify('Profile Updated', `Updated your name, photo & about info.`, 'ok', 3000);
         refresh();
         return;
       }
       const r = await fetch('/local/lanshare/profile', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ display_name: name, avatar_url: nextAvatar }),
+        body: JSON.stringify({ display_name: name, avatar_url: nextAvatar, about: nextAbout }),
       });
       if (r.ok) {
         const d = await r.json();
         myDisplayName = d.display_name;
         myAvatarUrl = d.avatar_url !== undefined ? d.avatar_url : nextAvatar;
-        try { localStorage.setItem('lanshare_avatar_v1', myAvatarUrl); } catch (e) {}
+        myAbout = nextAbout;
+        try {
+          localStorage.setItem('lanshare_avatar_v1', myAvatarUrl);
+          localStorage.setItem('lanshare_about_v1', myAbout);
+        } catch (e) {}
         updateProfileUI();
         closeProfileModal();
         notify('Profile Updated', `Your device profile is now updated.`, 'ok', 3000);
@@ -4836,6 +5036,7 @@
           client_id: cloudClientId,
           display_name: myDisplayName,
           avatar_url: myAvatarUrl,
+          about: myAbout,
           device_type: devType,
           pub_key_jwk: E2EE.pubJwk,
           key_fingerprint: E2EE.fingerprint,
@@ -5138,6 +5339,10 @@
 
           if (Array.isArray(cd.history) && cd.history.length) {
             allHistory = cd.history;
+          }
+          if (Array.isArray(cd.statuses)) {
+            cloudStatuses = cd.statuses;
+            renderStatusStrip();
           }
           renderHistory();
           setPollInterval((rtcPc || pendingOffer) ? 220 : (document.hidden ? 2000 : 650));
@@ -8043,7 +8248,11 @@
           }
           if (bundle.profile?.avatar_url) {
             myAvatarUrl = bundle.profile.avatar_url;
-            localStorage.setItem('lanshare_my_avatar_v1', myAvatarUrl);
+            localStorage.setItem('lanshare_avatar_v1', myAvatarUrl);
+          }
+          if (bundle.profile?.about) {
+            myAbout = bundle.profile.about;
+            localStorage.setItem('lanshare_about_v1', myAbout);
           }
           localStorage.setItem('lanshare_backup_email', email);
         } catch (e) {}
@@ -8146,6 +8355,722 @@
           saveGmailBackupUI(true, false);
         }
       }, 120000);
+    }
+
+    /* ---- WhatsApp-Style 24-Hour Status Updates (Privacy-Filtered + Viewer Receipts) ---- */
+    let cloudStatuses = [];
+    let lastStatusStripSig = '';
+    let stComposerKind = 'text';
+    let stComposerBg = '#008069';
+    let stComposerPhotoUrl = '';
+    let stComposerPrivacy = 'all'; // 'all' | 'except' | 'only'
+
+    let svActiveList = [];
+    let svActiveIdx = 0;
+    let svTimer = null;
+    let svPaused = false;
+    let svViewersOpen = false;
+
+    function _fmtStatusAge(createdAt, expiresAt) {
+      const now = Date.now() / 1000;
+      const diff = Math.max(0, Math.floor(now - Number(createdAt || now)));
+      let ago = 'Just now';
+      if (diff >= 3600) ago = `${Math.floor(diff / 3600)}h ago`;
+      else if (diff >= 60) ago = `${Math.floor(diff / 60)}m ago`;
+      const leftH = Math.max(1, Math.ceil(Math.max(0, Number(expiresAt || 0) - now) / 3600));
+      return `${ago} · ${leftH}h left`;
+    }
+
+    function _compressStatusImage(file) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          try {
+            const maxDim = 1080;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              const sc = Math.min(maxDim / w, maxDim / h);
+              w = Math.max(1, Math.round(w * sc));
+              h = Math.max(1, Math.round(h * sc));
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            let out = canvas.toDataURL('image/webp', 0.8);
+            if (!out.startsWith('data:image/webp') || out.length > 520000) {
+              out = canvas.toDataURL('image/jpeg', 0.76);
+            }
+            if (out.length > 650000) {
+              out = canvas.toDataURL('image/jpeg', 0.58);
+            }
+            URL.revokeObjectURL(url);
+            resolve(out);
+          } catch (e) {
+            URL.revokeObjectURL(url);
+            reject(e);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error('Could not read photo file.'));
+        };
+        img.src = url;
+      });
+    }
+
+    function renderStatusStrip() {
+      const strip = document.getElementById('status-strip');
+      const sc = document.getElementById('status-strip-scroll');
+      if (!strip || !sc) return;
+      if (!isCloudMode) {
+        strip.style.display = 'none';
+        return;
+      }
+      strip.style.display = 'block';
+      const byOwner = new Map();
+      for (const st of (cloudStatuses || [])) {
+        if (!st?.id || !st?.owner_id) continue;
+        if (!byOwner.has(st.owner_id)) byOwner.set(st.owner_id, []);
+        byOwner.get(st.owner_id).push(st);
+      }
+      const myList = byOwner.get(cloudClientId) || [];
+      const otherOwners = [];
+      for (const [oid, list] of byOwner.entries()) {
+        if (oid === cloudClientId) continue;
+        const hasUnseen = list.some(s => !s.viewed_by_me);
+        const latest = list[list.length - 1];
+        otherOwners.push({ owner_id: oid, name: latest.owner_name || oid, avatar: latest.owner_avatar || '', count: list.length, hasUnseen, latestAt: latest.created_at || 0 });
+      }
+      otherOwners.sort((a, b) => (Number(b.hasUnseen) - Number(a.hasUnseen)) || (b.latestAt - a.latestAt));
+
+      const sig = JSON.stringify({
+        me: [myDisplayName, myAvatarUrl ? myAvatarUrl.length : 0, myList.map(x => `${x.id}:${x.view_count || 0}`)],
+        others: otherOwners.map(o => [o.owner_id, o.name, o.count, o.hasUnseen, o.avatar ? o.avatar.length : 0]),
+      });
+      if (sig === lastStatusStripSig) return;
+      lastStatusStripSig = sig;
+
+      const myRingCls = myList.length ? 'status-ring mine' : 'status-ring empty';
+      const myClick = myList.length ? `openStatusViewerForOwner('${esc(cloudClientId)}')` : 'openStatusCreateModal()';
+      let html = `
+        <div class="status-item" title="${myList.length ? 'View your status updates' : 'Add a 24-hour status'}">
+          <div class="${myRingCls}" onclick="${myClick}">
+            <span class="avatar-circle">${avatarInnerHtml(myDisplayName, myAvatarUrl)}</span>
+            <button type="button" class="status-add-plus" title="Add New Status" onclick="event.stopPropagation(); openStatusCreateModal()">+</button>
+          </div>
+          <span class="status-lbl">${myList.length ? `My Status (${myList.length})` : 'My Status'}</span>
+        </div>`;
+
+      for (const o of otherOwners) {
+        const ringCls = o.hasUnseen ? 'status-ring unseen' : 'status-ring seen';
+        html += `
+          <div class="status-item" onclick="openStatusViewerForOwner('${esc(o.owner_id)}')" title="${esc(o.name)} (${o.count} status update${o.count > 1 ? 's' : ''})">
+            <div class="${ringCls}">
+              <span class="avatar-circle">${avatarInnerHtml(o.name, o.avatar)}</span>
+            </div>
+            <span class="status-lbl">${esc(o.name)}</span>
+          </div>`;
+      }
+      sc.innerHTML = html;
+    }
+
+    function openStatusCreateModal() {
+      if (!isCloudMode) {
+        return notify('Cloud Status', '24-hour WhatsApp Status is available in Cloud Web Mode.', 'info', 3500);
+      }
+      stComposerPhotoUrl = '';
+      setStatusComposerKind('text');
+      const txtEl = document.getElementById('st-text-input');
+      if (txtEl) txtEl.value = '';
+      const capEl = document.getElementById('st-photo-caption');
+      if (capEl) capEl.value = '';
+      const fileEl = document.getElementById('st-photo-file');
+      if (fileEl) fileEl.value = '';
+      const prevImg = document.getElementById('st-photo-preview');
+      const ph = document.getElementById('st-photo-placeholder');
+      if (prevImg) { prevImg.style.display = 'none'; prevImg.removeAttribute('src'); }
+      if (ph) ph.style.display = 'block';
+      setStatusPrivacyMode('all');
+      document.getElementById('status-create-modal')?.classList.add('open');
+      setTimeout(() => txtEl?.focus(), 60);
+    }
+
+    function closeStatusCreateModal() {
+      document.getElementById('status-create-modal')?.classList.remove('open');
+    }
+
+    function setStatusComposerKind(kind) {
+      stComposerKind = kind === 'image' ? 'image' : 'text';
+      document.getElementById('st-tab-text')?.classList.toggle('active', stComposerKind === 'text');
+      document.getElementById('st-tab-image')?.classList.toggle('active', stComposerKind === 'image');
+      const tp = document.getElementById('st-pane-text');
+      const ip = document.getElementById('st-pane-image');
+      if (tp) tp.style.display = stComposerKind === 'text' ? 'flex' : 'none';
+      if (ip) ip.style.display = stComposerKind === 'image' ? 'flex' : 'none';
+    }
+
+    function pickStatusBg(color, btnEl) {
+      stComposerBg = color || '#008069';
+      const box = document.getElementById('st-text-preview-box');
+      if (box) box.style.background = stComposerBg;
+      document.querySelectorAll('.st-color-dot').forEach(b => b.classList.remove('active'));
+      if (btnEl) btnEl.classList.add('active');
+    }
+
+    async function handleStatusPhotoFile(file) {
+      if (!file) return;
+      if (!String(file.type || '').startsWith('image/')) {
+        return notify('Invalid Image', 'Please choose an image file (JPG, PNG, WebP, GIF).', 'warn');
+      }
+      try {
+        stComposerPhotoUrl = await _compressStatusImage(file);
+        const prevImg = document.getElementById('st-photo-preview');
+        const ph = document.getElementById('st-photo-placeholder');
+        if (prevImg) { prevImg.src = stComposerPhotoUrl; prevImg.style.display = 'block'; }
+        if (ph) ph.style.display = 'none';
+      } catch (e) {
+        notify('Photo Error', String(e.message || e), 'err');
+      }
+    }
+
+    function setStatusPrivacyMode(mode) {
+      stComposerPrivacy = (mode === 'except' || mode === 'only') ? mode : 'all';
+      ['all', 'except', 'only'].forEach(m => {
+        document.getElementById('st-priv-' + m)?.classList.toggle('active', stComposerPrivacy === m);
+      });
+      const hint = document.getElementById('st-privacy-hint');
+      const listEl = document.getElementById('st-audience-list');
+      if (stComposerPrivacy === 'all') {
+        if (hint) hint.textContent = 'All contacts on your network can view this status for 24 hours.';
+        if (listEl) listEl.style.display = 'none';
+        return;
+      }
+      const people = Array.from(cloudPeerCache.values());
+      if (hint) {
+        hint.textContent = stComposerPrivacy === 'only'
+          ? 'ONLY the people you check below can see this status. Everyone else will never see it.'
+          : 'Everyone can see this status EXCEPT the people you check below (hidden from them).';
+      }
+      if (listEl) {
+        listEl.style.display = 'flex';
+        listEl.innerHTML = people.length
+          ? people.map(p => `
+              <label class="member-pick-row">
+                <div class="row" style="gap:8px;min-width:0;">
+                  <span class="avatar-circle sm">${avatarInnerHtml(p.hostname, p.avatar_url)}</span>
+                  <div style="min-width:0;">
+                    <div style="font-weight:700;font-size:0.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.hostname)}</div>
+                    <div class="metric-sub" style="font-size:0.7rem;">${p.online !== false ? 'Online' : 'Offline'}</div>
+                  </div>
+                </div>
+                <input type="checkbox" class="st-aud-chk" value="${esc(p.ip)}" />
+              </label>`).join('')
+          : '<div class="metric-sub">No other contacts detected on your network right now.</div>';
+      }
+    }
+
+    async function submitStatusUI() {
+      if (!cloudRoom || !cloudClientId) await ensureCloudJoined();
+      const text = stComposerKind === 'text'
+        ? (document.getElementById('st-text-input')?.value || '').trim()
+        : (document.getElementById('st-photo-caption')?.value || '').trim();
+      if (stComposerKind === 'text' && !text) {
+        return notify('Enter Status', 'Type something to share as your status.', 'warn');
+      }
+      if (stComposerKind === 'image' && !stComposerPhotoUrl) {
+        return notify('Choose Photo', 'Select a photo to upload as your status.', 'warn');
+      }
+      const pickedIds = Array.from(document.querySelectorAll('.st-aud-chk:checked')).map(el => el.value);
+      if (stComposerPrivacy === 'only' && !pickedIds.length) {
+        return notify('Select Audience', 'Choose at least one contact to share this status with, or switch to Everyone.', 'warn');
+      }
+      const btn = document.getElementById('st-post-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Posting...'; }
+      try {
+        const r = await fetch('/api/cloud/statuses', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            room: cloudRoom,
+            client_id: cloudClientId,
+            display_name: myDisplayName,
+            avatar_url: myAvatarUrl,
+            kind: stComposerKind,
+            text,
+            media_url: stComposerKind === 'image' ? stComposerPhotoUrl : '',
+            bg_color: stComposerBg,
+            privacy_mode: stComposerPrivacy,
+            allowed_ids: stComposerPrivacy === 'only' ? pickedIds : [],
+            excluded_ids: stComposerPrivacy === 'except' ? pickedIds : [],
+          }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) return notify('Status Failed', d.detail || 'Could not post status.', 'err');
+        if (d.status) {
+          cloudStatuses = [...cloudStatuses.filter(s => s.id !== d.status.id), d.status];
+          lastStatusStripSig = '';
+          renderStatusStrip();
+        }
+        closeStatusCreateModal();
+        notify('Status Posted', 'Your status is live for 24 hours with your selected privacy.', 'ok', 3500);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Post Status (24h)'; }
+      }
+    }
+
+    function openStatusViewerForOwner(ownerId) {
+      const list = (cloudStatuses || []).filter(s => s.owner_id === ownerId);
+      if (!list.length) return;
+      svActiveList = list;
+      const firstUnseen = list.findIndex(s => !s.viewed_by_me);
+      svActiveIdx = firstUnseen >= 0 ? firstUnseen : 0;
+      svPaused = false;
+      svViewersOpen = false;
+      document.getElementById('status-viewer-overlay')?.classList.add('open');
+      _renderStatusViewerSlide();
+    }
+
+    function closeStatusViewer() {
+      clearTimeout(svTimer);
+      svTimer = null;
+      svActiveList = [];
+      svViewersOpen = false;
+      document.getElementById('status-viewer-overlay')?.classList.remove('open');
+    }
+
+    function pauseStatusTimer(pause) {
+      svPaused = Boolean(pause);
+      if (svPaused) {
+        clearTimeout(svTimer);
+        svTimer = null;
+      } else if (svActiveList.length) {
+        _armStatusAutoAdvance();
+      }
+    }
+
+    function _armStatusAutoAdvance() {
+      clearTimeout(svTimer);
+      if (svPaused || svViewersOpen || !svActiveList.length) return;
+      svTimer = setTimeout(() => stepStatusViewer(1), 6500);
+    }
+
+    function stepStatusViewer(delta) {
+      const next = svActiveIdx + delta;
+      if (next < 0) {
+        svActiveIdx = 0;
+        _renderStatusViewerSlide();
+        return;
+      }
+      if (next >= svActiveList.length) {
+        closeStatusViewer();
+        return;
+      }
+      svActiveIdx = next;
+      svViewersOpen = false;
+      _renderStatusViewerSlide();
+    }
+
+    function handleStatusStageTap(ev) {
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const relX = (ev.clientX - rect.left) / Math.max(1, rect.width);
+      if (relX < 0.3) stepStatusViewer(-1);
+      else stepStatusViewer(1);
+    }
+
+    function _renderStatusViewerSlide() {
+      const st = svActiveList[svActiveIdx];
+      if (!st) return closeStatusViewer();
+
+      // Progress bars
+      const pb = document.getElementById('sv-progress-bars');
+      if (pb) {
+        pb.innerHTML = svActiveList.map((_, i) =>
+          `<div class="sv-prog-seg${i < svActiveIdx ? ' done' : (i === svActiveIdx ? ' active' : '')}"><span></span></div>`
+        ).join('');
+      }
+      setAvatarEl(document.getElementById('sv-owner-avatar'), st.owner_name, st.owner_avatar);
+      const onm = document.getElementById('sv-owner-name');
+      if (onm) onm.textContent = st.is_mine ? 'My Status' : (st.owner_name || 'Contact');
+      const sub = document.getElementById('sv-time-sub');
+      if (sub) sub.textContent = _fmtStatusAge(st.created_at, st.expires_at);
+
+      const privBadge = document.getElementById('sv-priv-badge');
+      const delBtn = document.getElementById('sv-del-btn');
+      if (privBadge) {
+        if (st.is_mine) {
+          const lbl = st.privacy_mode === 'only'
+            ? `Only ${(st.allowed_ids || []).length}`
+            : (st.privacy_mode === 'except' ? `Except ${(st.excluded_ids || []).length}` : 'Everyone');
+          privBadge.textContent = lbl;
+          privBadge.style.display = 'inline-flex';
+        } else {
+          privBadge.style.display = 'none';
+        }
+      }
+      if (delBtn) delBtn.style.display = st.is_mine ? 'inline-flex' : 'none';
+
+      const txtCard = document.getElementById('sv-text-card');
+      const imgEl = document.getElementById('sv-img');
+      const capEl = document.getElementById('sv-caption');
+      if (st.kind === 'image' && st.media_url) {
+        if (txtCard) txtCard.style.display = 'none';
+        if (imgEl) { imgEl.src = st.media_url; imgEl.style.display = 'block'; }
+        if (capEl) {
+          capEl.textContent = st.text || '';
+          capEl.style.display = st.text ? 'block' : 'none';
+        }
+      } else {
+        if (imgEl) { imgEl.style.display = 'none'; imgEl.removeAttribute('src'); }
+        if (capEl) capEl.style.display = 'none';
+        if (txtCard) {
+          txtCard.style.display = 'flex';
+          txtCard.style.background = st.bg_color || '#008069';
+          txtCard.textContent = st.text || '';
+        }
+      }
+
+      const ownFoot = document.getElementById('sv-owner-footer');
+      const repFoot = document.getElementById('sv-reply-footer');
+      const vPanel = document.getElementById('sv-viewers-panel');
+      if (vPanel) vPanel.style.display = 'none';
+      if (st.is_mine) {
+        if (ownFoot) ownFoot.style.display = 'flex';
+        if (repFoot) repFoot.style.display = 'none';
+        const vc = document.getElementById('sv-view-cnt');
+        if (vc) vc.textContent = String(st.view_count || (st.viewers || []).length || 0);
+      } else {
+        if (ownFoot) ownFoot.style.display = 'none';
+        if (repFoot) repFoot.style.display = 'flex';
+        const ri = document.getElementById('sv-reply-input');
+        if (ri) ri.value = '';
+        // Mark status viewed in backend (updates owner's receipt + turns our ring gray)
+        if (!st.viewed_by_me) {
+          st.viewed_by_me = true;
+          lastStatusStripSig = '';
+          renderStatusStrip();
+          fetch(`/api/cloud/statuses/${encodeURIComponent(st.id)}/view`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, display_name: myDisplayName, avatar_url: myAvatarUrl }),
+          }).catch(() => {});
+        }
+      }
+      _armStatusAutoAdvance();
+    }
+
+    function toggleStatusViewersPanel() {
+      const st = svActiveList[svActiveIdx];
+      const panel = document.getElementById('sv-viewers-panel');
+      if (!st || !st.is_mine || !panel) return;
+      svViewersOpen = !svViewersOpen;
+      if (!svViewersOpen) {
+        panel.style.display = 'none';
+        _armStatusAutoAdvance();
+        return;
+      }
+      clearTimeout(svTimer);
+      const viewers = st.viewers || [];
+      panel.innerHTML = viewers.length
+        ? viewers.map(v => `
+            <div class="row" style="justify-content:space-between;padding:6px 4px;border-bottom:1px solid rgba(255,255,255,0.1);">
+              <div class="row" style="gap:8px;min-width:0;">
+                <span class="avatar-circle sm">${avatarInnerHtml(v.name, v.avatar_url)}</span>
+                <span style="font-size:0.84rem;font-weight:600;color:#fff;">${esc(v.name)}</span>
+              </div>
+              <span style="font-size:0.74rem;color:rgba(255,255,255,0.7);">${esc(v.viewed_ts || '')}</span>
+            </div>`).join('')
+        : '<div style="font-size:0.8rem;color:rgba(255,255,255,0.75);text-align:center;padding:8px;">No views yet.</div>';
+      panel.style.display = 'block';
+    }
+
+    async function deleteActiveStatusUI() {
+      const st = svActiveList[svActiveIdx];
+      if (!st || !st.is_mine) return;
+      if (!confirm('Delete this status update?')) return;
+      const r = await fetch(`/api/cloud/statuses/${encodeURIComponent(st.id)}`, {
+        method: 'DELETE',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId }),
+      });
+      if (!r.ok) return notify('Delete Failed', 'Could not delete status.', 'err');
+      cloudStatuses = cloudStatuses.filter(s => s.id !== st.id);
+      lastStatusStripSig = '';
+      renderStatusStrip();
+      svActiveList = svActiveList.filter(s => s.id !== st.id);
+      if (!svActiveList.length) {
+        closeStatusViewer();
+      } else {
+        svActiveIdx = Math.min(svActiveIdx, svActiveList.length - 1);
+        _renderStatusViewerSlide();
+      }
+      notify('Status Deleted', 'Removed your status update.', 'info', 2500);
+    }
+
+    async function replyToActiveStatusUI() {
+      const st = svActiveList[svActiveIdx];
+      const inp = document.getElementById('sv-reply-input');
+      const text = (inp?.value || '').trim();
+      if (!st || !text || st.is_mine) return;
+      const ownerId = st.owner_id;
+      const snippet = st.kind === 'image' ? (st.text ? `Photo Status: ${st.text}` : 'Photo Status') : `Status: ${st.text}`;
+      const replyObj = { id: st.id, sender: st.owner_name || 'Status', text: snippet.slice(0, 110) };
+      const target = { type: 'dm', id: ownerId, peer: cloudPeerCache.get(ownerId) || null };
+      const e2eeEnv = await _encryptPayloadForTarget(target, { text, reply_to: replyObj });
+      const r = await fetch('/api/cloud/chat/send', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          room: cloudRoom,
+          client_id: cloudClientId,
+          sender_name: myDisplayName,
+          recipient_id: ownerId,
+          ...(e2eeEnv ? { e2ee: e2eeEnv } : { text, reply_to: replyObj }),
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return notify('Reply Failed', d.detail || 'Could not send reply.', 'err');
+      if (d.message?.id) {
+        const patch = { text, reply_to: replyObj };
+        if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${e2eeEnv.iv}`, patch);
+        _upsertCloudLocalMessage({ ...d.message, ...patch, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
+      }
+      inp.value = '';
+      closeStatusViewer();
+      notify('Reply Sent', `Replied privately to ${st.owner_name}'s status.`, 'ok', 3000);
+    }
+
+    /* ---- WhatsApp-Style Contact Info & Private Shared Media (Strictly Between You & Contact) ---- */
+    let ciActivePeer = null;
+    let ciActiveTab = 'media';
+
+    function openActiveChatInfo() {
+      if (!selectedPeers.length) return;
+      const sel = selectedPeers[0];
+      if (sel.isGroup || sel.chatType === 'group') {
+        openGroupInfoModal();
+        return;
+      }
+      openContactInfoModal();
+    }
+
+    function _privateMessagesWithPeer(peerId) {
+      return (allMessages || []).filter(m => {
+        if (!m) return false;
+        if (isCloudMode) {
+          return m.conv_type === 'dm' && (
+            (m.sender_id === cloudClientId && m.recipient_id === peerId) ||
+            (m.sender_id === peerId && m.recipient_id === cloudClientId)
+          );
+        }
+        if (m.peer === peerId) return true;
+        return (m.targets || []).some(t => t.ip === peerId);
+      });
+    }
+
+    function _extractLinksFromText(txt) {
+      const re = new RegExp('ht' + 'tps?://[^\\s<>"\']+', 'gi');
+      return String(txt || '').match(re) || [];
+    }
+
+    function openContactInfoModal() {
+      if (!selectedPeers.length || selectedPeers[0].isGroup) return;
+      const base = selectedPeers[0];
+      const fresh = knownPeers.find(k => k.ip === base.ip && !k.isGroup) || cloudPeerCache.get(base.ip) || base;
+      ciActivePeer = fresh;
+
+      const av = document.getElementById('ci-avatar');
+      if (av) setAvatarEl(av, fresh.hostname, fresh.avatar_url);
+      const nm = document.getElementById('ci-name');
+      if (nm) nm.textContent = fresh.hostname || fresh.ip;
+      const aliasEl = document.getElementById('ci-alias-sub');
+      if (aliasEl) {
+        if (fresh.custom_name && fresh.remote_name && fresh.custom_name !== fresh.remote_name) {
+          aliasEl.textContent = `~ ${fresh.remote_name}`;
+          aliasEl.style.display = 'block';
+        } else {
+          aliasEl.style.display = 'none';
+        }
+      }
+      const stEl = document.getElementById('ci-status');
+      if (stEl) {
+        const isOff = fresh.online === false;
+        stEl.className = `pill ${isOff ? 'warn' : 'ok'}`;
+        stEl.textContent = isOff ? `Offline · Last seen ${fresh.last_seen || '--'}` : 'Online';
+      }
+      const abEl = document.getElementById('ci-about');
+      if (abEl) abEl.textContent = fresh.about || 'Available on LANShare';
+      const metaEl = document.getElementById('ci-device-meta');
+      if (metaEl) {
+        const dev = fresh.device_type === 'mobile' ? 'Mobile Device' : 'Desktop / Web';
+        const fp = fresh.key_fingerprint ? ` · E2EE Key ${fresh.key_fingerprint}` : '';
+        metaEl.textContent = isCloudMode
+          ? `${dev} · ID ${fresh.ip}${fp}`
+          : `${dev} · ${fresh.ip}:${fresh.port || 9443}`;
+      }
+
+      const pinBtn = document.getElementById('ci-pin-btn');
+      const archBtn = document.getElementById('ci-archive-btn');
+      const lockBtn = document.getElementById('ci-lock-btn');
+      if (pinBtn) pinBtn.textContent = isChatPinned(fresh.ip) ? 'Unpin Chat' : 'Pin Chat';
+      if (archBtn) archBtn.textContent = fresh.archived ? 'Unarchive' : 'Archive';
+      if (lockBtn) lockBtn.textContent = fresh.locked ? 'Unlock' : 'Lock';
+
+      // Groups in common (strictly groups where BOTH you and this contact are members)
+      const commonSec = document.getElementById('ci-common-groups-sec');
+      const commonBox = document.getElementById('ci-common-groups');
+      if (commonSec && commonBox) {
+        const common = isCloudMode
+          ? (cloudGroups || []).filter(g => (g.members || []).some(m => m.client_id === fresh.ip))
+          : [];
+        if (common.length) {
+          commonSec.style.display = 'block';
+          commonBox.innerHTML = common.map(g => `
+            <div class="member-pick-row" onclick="closeContactInfoModal(); selectSingleDevice({ ip:'${esc(g.id)}', port:0, hostname:'${esc(g.name)}', isGroup:true, transport:'cloud', online:true });">
+              <div class="row" style="gap:8px;min-width:0;">
+                <span class="avatar-circle sm grp">${esc(initials(g.name))}</span>
+                <div style="min-width:0;">
+                  <div style="font-weight:700;font-size:0.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(g.name)}</div>
+                  <div class="metric-sub" style="font-size:0.72rem;">${g.member_count || 1} member(s)</div>
+                </div>
+              </div>
+              <span class="metric-sub" style="font-size:0.74rem;">Open &#8250;</span>
+            </div>`).join('');
+        } else {
+          commonSec.style.display = 'none';
+        }
+      }
+
+      ciActiveTab = 'media';
+      _renderContactSharedMedia();
+      document.getElementById('contact-info-modal')?.classList.add('open');
+    }
+
+    function closeContactInfoModal() {
+      document.getElementById('contact-info-modal')?.classList.remove('open');
+    }
+
+    function viewContactProfilePicFull() {
+      if (!ciActivePeer || !isSafeAvatarUrl(ciActivePeer.avatar_url)) return;
+      const img = document.getElementById('lightbox-img');
+      const vid = document.getElementById('lightbox-video');
+      const cap = document.getElementById('lightbox-caption');
+      const fn = document.getElementById('lightbox-fname');
+      const prevBtn = document.getElementById('lightbox-prev');
+      const nextBtn = document.getElementById('lightbox-next');
+      if (vid) { vid.pause(); vid.style.display = 'none'; vid.removeAttribute('src'); }
+      if (img) { img.src = ciActivePeer.avatar_url; img.style.display = 'block'; img.classList.remove('zoomed'); }
+      if (cap) cap.textContent = ciActivePeer.hostname || 'Profile Picture';
+      if (fn) fn.textContent = ciActivePeer.about || 'Profile Photo';
+      if (prevBtn) prevBtn.style.display = 'none';
+      if (nextBtn) nextBtn.style.display = 'none';
+      lightboxItems = [{ id: 'avatar_view', file_name: `${ciActivePeer.hostname || 'contact'}_avatar.png`, preview_url: ciActivePeer.avatar_url }];
+      lightboxIdx = 0;
+      document.getElementById('media-lightbox')?.classList.add('open');
+    }
+
+    function switchContactMediaTab(tab) {
+      ciActiveTab = (tab === 'docs' || tab === 'links') ? tab : 'media';
+      ['media', 'docs', 'links'].forEach(t => {
+        document.getElementById('ci-tab-' + t)?.classList.toggle('active', ciActiveTab === t);
+      });
+      _renderContactSharedMedia();
+    }
+
+    function _renderContactSharedMedia() {
+      if (!ciActivePeer) return;
+      const msgs = _privateMessagesWithPeer(ciActivePeer.ip);
+      const mediaItems = [];
+      const docItems = [];
+      const linkItems = [];
+
+      for (const m of msgs) {
+        const mime = inferFileMime(m.file_name, m.file_mime);
+        const isVisual = m.kind === 'file' && (mime.startsWith('image/') || mime.startsWith('video/'));
+        if (isVisual) {
+          mediaItems.push({ msg: m, mime });
+        } else if (m.kind === 'file' || m.voice_b64) {
+          docItems.push(m);
+        }
+        const links = _extractLinksFromText(m.text);
+        for (const u of links) {
+          linkItems.push({ url: u, ts: m.ts || '', dir: m.direction, sender: m.direction === 'out' ? 'You' : (m.sender_name || ciActivePeer.hostname) });
+        }
+      }
+
+      if (document.getElementById('ci-cnt-media')) document.getElementById('ci-cnt-media').textContent = String(mediaItems.length);
+      if (document.getElementById('ci-cnt-docs')) document.getElementById('ci-cnt-docs').textContent = String(docItems.length);
+      if (document.getElementById('ci-cnt-links')) document.getElementById('ci-cnt-links').textContent = String(linkItems.length);
+      if (document.getElementById('ci-media-total')) document.getElementById('ci-media-total').textContent = String(mediaItems.length + docItems.length + linkItems.length);
+
+      const box = document.getElementById('ci-media-body');
+      if (!box) return;
+
+      if (ciActiveTab === 'media') {
+        if (!mediaItems.length) {
+          box.innerHTML = '<div class="metric-sub" style="padding:14px 4px;text-align:center;">No photos or videos exchanged with this contact yet.</div>';
+          return;
+        }
+        box.innerHTML = `<div class="ci-media-grid">${mediaItems.slice().reverse().map(({ msg, mime }) => {
+          const url = _inlineMediaUrl(msg);
+          const isVid = mime.startsWith('video/');
+          if (url) {
+            return isVid
+              ? `<div class="ci-media-tile" onclick="openMediaLightbox('${esc(msg.id)}')" title="${esc(msg.file_name || 'Video')}">
+                   <video src="${esc(url)}" muted playsinline preload="metadata"></video>
+                   <span class="ci-vid-tag">&#9654;</span>
+                 </div>`
+              : `<div class="ci-media-tile" onclick="openMediaLightbox('${esc(msg.id)}')" title="${esc(msg.file_name || 'Photo')}">
+                   <img src="${esc(url)}" alt="${esc(msg.file_name || 'Photo')}" loading="lazy" />
+                 </div>`;
+          }
+          // Trigger background decrypt for encrypted media thumbnails
+          if (msg.e2ee_file && msg.file_iv && typeof _ensureDecryptedMediaUrl === 'function') {
+            _ensureDecryptedMediaUrl(msg, false).then(u => {
+              if (u && document.getElementById('contact-info-modal')?.classList.contains('open')) _renderContactSharedMedia();
+            }).catch(() => {});
+          }
+          return `<div class="ci-media-tile placeholder" onclick="openMediaLightbox('${esc(msg.id)}')" title="${esc(msg.file_name || 'Encrypted Media')}">
+                    <span style="font-size:0.72rem;font-weight:700;padding:4px;text-align:center;">${isVid ? '&#127909;' : '&#128247;'}<br/>${esc((msg.file_name || 'Media').slice(0, 14))}</span>
+                  </div>`;
+        }).join('')}</div>`;
+      } else if (ciActiveTab === 'docs') {
+        if (!docItems.length) {
+          box.innerHTML = '<div class="metric-sub" style="padding:14px 4px;text-align:center;">No files, documents, or voice notes exchanged yet.</div>';
+          return;
+        }
+        box.innerHTML = `<div style="display:flex;flex-direction:column;gap:6px;">${docItems.slice().reverse().map(m => {
+          const mb = ((Number(m.total_bytes ?? m.file_bytes ?? 0)) / 1048576).toFixed(2);
+          const isEnc = Boolean(m.e2ee_file && m.file_iv);
+          const label = m.voice_b64 ? (m.text || 'Voice Message') : (m.file_name || m.text || 'File');
+          const actBtn = isEnc
+            ? `<button class="btn secondary sm" onclick="downloadEncryptedCloudFile('${esc(m.id)}')">Decrypt</button>`
+            : (m.download_url ? `<a class="btn secondary sm" style="text-decoration:none;" href="${esc(m.download_url)}" download="${esc(m.file_name || 'file')}">Save</a>` : '');
+          return `
+            <div class="member-pick-row" style="cursor:default;">
+              <div style="min-width:0;flex:1;">
+                <div style="font-weight:700;font-size:0.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(label)}</div>
+                <div class="metric-sub" style="font-size:0.72rem;">${m.direction === 'out' ? 'Sent' : 'Received'} · ${m.voice_b64 ? 'Voice' : mb + ' MB'} · ${esc(m.ts || '')}</div>
+              </div>
+              ${actBtn}
+            </div>`;
+        }).join('')}</div>`;
+      } else {
+        if (!linkItems.length) {
+          box.innerHTML = '<div class="metric-sub" style="padding:14px 4px;text-align:center;">No links shared between you and this contact yet.</div>';
+          return;
+        }
+        box.innerHTML = `<div style="display:flex;flex-direction:column;gap:6px;">${linkItems.slice().reverse().map(it => `
+          <a class="member-pick-row" style="text-decoration:none;color:var(--text);" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:700;font-size:0.8rem;color:var(--wa-green);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(it.url)}</div>
+              <div class="metric-sub" style="font-size:0.72rem;">${esc(it.sender)} · ${esc(it.ts)}</div>
+            </div>
+          </a>`).join('')}</div>`;
+      }
     }
 
     (function init() {

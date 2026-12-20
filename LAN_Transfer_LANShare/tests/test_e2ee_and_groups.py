@@ -319,6 +319,15 @@ class _FakePgStore:
     def delete_chat_backup(self, email):
         return self.backups.pop(email.lower(), None) is not None
 
+    def upsert_status(self, room_code, status_obj):
+        pass
+
+    def load_active_statuses(self, room_code, now_ts=None):
+        return []
+
+    def delete_status(self, status_id):
+        return True
+
 
 def test_admin_announcement_and_broadcast_cross_instance_sync(tmp_path: Path):
     pg = _FakePgStore()
@@ -399,4 +408,95 @@ def test_gmail_encrypted_chat_backup_save_restore_delete(tmp_path: Path):
     # Frontend invariants for Gmail backup & banner dismissal
     html = (Path(__file__).resolve().parent.parent / "web" / "lanshare.html").read_text(encoding="utf-8")
     for token in ("openBackupModal", "saveGmailBackupUI", "restoreGmailBackupUI", "encryptBackupWithPin", "dismissGlobalAnnouncement"):
+        assert token in html
+
+
+def test_whatsapp_24h_status_privacy_viewers_expiration_and_contact_info(tmp_path: Path):
+    c, hub, admin = _make_env(tmp_path)
+    ja = c.post("/api/cloud/join", json={"room": "STAT1", "display_name": "Alice", "about": "Building LANShare"}).get_json()
+    jb = c.post("/api/cloud/join", json={"room": "STAT1", "display_name": "Bob", "about": "Online 24/7"}).get_json()
+    jc = c.post("/api/cloud/join", json={"room": "STAT1", "display_name": "Charlie"}).get_json()
+    aid, bid, cid = ja["client_id"], jb["client_id"], jc["client_id"]
+
+    # Profile about & avatar update syncs to peers
+    tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    pr = c.post("/api/cloud/profile", json={"room": "STAT1", "client_id": aid, "display_name": "Alice", "avatar_url": tiny_png, "about": "At the office"})
+    assert pr.status_code == 200 and pr.get_json()["about"] == "At the office"
+    st_bob = c.get(f"/api/cloud/status?room=STAT1&client_id={bid}").get_json()
+    alice_peer = next(p for p in st_bob["peers"] if p["ip"] == aid)
+    assert alice_peer["about"] == "At the office" and alice_peer["avatar_url"] == tiny_png
+
+    # 1. Alice posts "Only Share With Bob" text status (24h lifetime)
+    s1_res = c.post("/api/cloud/statuses", json={
+        "room": "STAT1",
+        "client_id": aid,
+        "display_name": "Alice",
+        "kind": "text",
+        "text": "Secret status for Bob only!",
+        "bg_color": "#7c3aed",
+        "privacy_mode": "only",
+        "allowed_ids": [bid],
+    })
+    assert s1_res.status_code == 200
+    s1 = s1_res.get_json()["status"]
+    assert s1["expires_at"] - s1["created_at"] >= 86399.0
+    assert s1["privacy_mode"] == "only" and s1["allowed_ids"] == [bid]
+
+    # Bob sees s1 (without leaking owner's allowed_ids/viewers); Charlie sees NOTHING and cannot view it!
+    bob_list = c.get(f"/api/cloud/statuses?room=STAT1&client_id={bid}").get_json()["statuses"]
+    ch_list = c.get(f"/api/cloud/statuses?room=STAT1&client_id={cid}").get_json()["statuses"]
+    assert len(bob_list) == 1 and bob_list[0]["id"] == s1["id"]
+    assert "allowed_ids" not in bob_list[0] and "viewers" not in bob_list[0] and bob_list[0]["viewed_by_me"] is False
+    assert ch_list == []
+    assert c.post(f"/api/cloud/statuses/{s1['id']}/view", json={"room": "STAT1", "client_id": cid}).status_code == 403
+
+    # Bob views s1 -> Alice's viewer receipt updates, Bob's viewed_by_me becomes True
+    assert c.post(f"/api/cloud/statuses/{s1['id']}/view", json={"room": "STAT1", "client_id": bid, "display_name": "Bob"}).status_code == 200
+    alice_list = c.get(f"/api/cloud/statuses?room=STAT1&client_id={aid}").get_json()["statuses"]
+    assert alice_list[0]["view_count"] == 1 and alice_list[0]["viewers"][0]["client_id"] == bid
+    bob_list2 = c.get(f"/api/cloud/statuses?room=STAT1&client_id={bid}").get_json()["statuses"]
+    assert bob_list2[0]["viewed_by_me"] is True
+
+    # 2. Alice posts "Everyone Except Bob" photo status -> Charlie sees it, Bob does NOT
+    s2_res = c.post("/api/cloud/statuses", json={
+        "room": "STAT1",
+        "client_id": aid,
+        "kind": "image",
+        "media_url": tiny_png,
+        "text": "Photo for everyone except Bob",
+        "privacy_mode": "except",
+        "excluded_ids": [bid],
+    })
+    assert s2_res.status_code == 200
+    s2 = s2_res.get_json()["status"]
+    assert [x["id"] for x in c.get(f"/api/cloud/statuses?room=STAT1&client_id={cid}").get_json()["statuses"]] == [s2["id"]]
+    assert [x["id"] for x in c.get(f"/api/cloud/statuses?room=STAT1&client_id={bid}").get_json()["statuses"]] == [s1["id"]]
+
+    # 3. 24-hour expiration automatically hides expired statuses
+    hub._statuses["STAT1"][s1["id"]]["expires_at"] = 1.0
+    assert c.get(f"/api/cloud/statuses?room=STAT1&client_id={bid}").get_json()["statuses"] == []
+
+    # 4. Non-owner cannot delete s2; owner can delete s2
+    assert c.delete(f"/api/cloud/statuses/{s2['id']}", json={"room": "STAT1", "client_id": cid}).status_code == 403
+    assert c.delete(f"/api/cloud/statuses/{s2['id']}", json={"room": "STAT1", "client_id": aid}).status_code == 200
+    assert c.get(f"/api/cloud/statuses?room=STAT1&client_id={cid}").get_json()["statuses"] == []
+
+    # 5. Frontend invariants (zero external URLs + Status & Contact Info UI present)
+    web_dir = Path(__file__).resolve().parent.parent / "web"
+    html = (web_dir / "lanshare.html").read_text(encoding="utf-8")
+    css = (web_dir / "lanshare.css").read_text(encoding="utf-8")
+    for text in (html, css):
+        assert "http://" not in text and "https://" not in text and "cdn" not in text.lower()
+    for token in (
+        "openStatusCreateModal",
+        "submitStatusUI",
+        "openStatusViewerForOwner",
+        "replyToActiveStatusUI",
+        "openActiveChatInfo",
+        "openContactInfoModal",
+        "_privateMessagesWithPeer",
+        "viewContactProfilePicFull",
+        "status-strip",
+        "contact-info-modal",
+    ):
         assert token in html
