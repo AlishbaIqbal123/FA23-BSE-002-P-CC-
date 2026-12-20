@@ -5843,6 +5843,10 @@
           if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `${cloudRoom}${E2EE.fingerprint ? ' · E2EE' : ''}`;
           const cr = await _fetchWithTimeout(`/api/cloud/status?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&display_name=${encodeURIComponent(myDisplayName)}&device_type=${isMobileUA ? 'mobile' : 'desktop'}`, {}, 10000);
           const cd = await cr.json().catch(() => ({}));
+          // Handle incoming call / meeting ring signals IMMEDIATELY before heavier DOM updates
+          if (Array.isArray(cd.rtc_signals) && cd.rtc_signals.length) {
+            handleRtcSignals(cd.rtc_signals).catch(() => {});
+          }
           if (cd.policies) applyGlobalPolicies(cd.policies);
           if (!cr.ok) {
             const reason = cd.reason || cd.detail || 'Access restricted by Super Admin.';
@@ -6017,9 +6021,6 @@
           renderDeviceList();
           updateActiveHeader();
           renderMessages(allMessages);
-          if (Array.isArray(cd.rtc_signals) && cd.rtc_signals.length) {
-            await handleRtcSignals(cd.rtc_signals);
-          }
           return;
         }
         if (!roleApplied && d.role) { roleApplied = true; applyRole(d.role); }
@@ -6472,8 +6473,8 @@
 
     function _createRtcPc(toId) {
       const cfg = isCloudMode
-        ? { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] }] }
-        : { iceServers: [] };
+        ? { iceCandidatePoolSize: 4, iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] }
+        : { iceCandidatePoolSize: 4, iceServers: [] };
       const pc = new RTCPeerConnection(cfg);
       rtcRemoteTrackEntries = new Map();
       rtcRemoteMidRoles = {};
@@ -8206,11 +8207,71 @@
     let meetScreenOn = false;
     let meetHandRaised = false;
     let meetHeartbeatTimer = null;
+    let meetHeartbeatInFlight = false;
+    let meetDisplayNameActive = '';
     let meetClockTimer = null;
     let meetStartedAt = 0;
     let pendingLobbyMeetCode = '';
     const meetPeerConns = new Map();     // peerId -> { pc, pendingIce: [], remoteStream: MediaStream, negotiating: false }
     let meetParticipants = [];
+
+    // Lightweight fast-lane RTC signal listener (~320ms) so incoming calls & meeting rings arrive instantly
+    let _fastRtcPollTimer = null;
+    let _fastRtcPollBusy = false;
+    function _startFastRtcRingPoller() {
+      if (_fastRtcPollTimer) return;
+      const tick = async () => {
+        const delay = document.hidden ? 1500 : ((rtcPc || pendingOffer || pendingMeetRing) ? 180 : 320);
+        if (!_fastRtcPollBusy && !activeMeetCode && (cloudRoom || !isCloudMode)) {
+          const cid = _rtcSelfId();
+          const rm = cloudRoom || (isCloudMode ? '' : 'LOCAL');
+          if (cid && rm) {
+            _fastRtcPollBusy = true;
+            try {
+              const r = await fetch(`/api/rtc/signal?room=${encodeURIComponent(rm)}&client_id=${encodeURIComponent(cid)}`);
+              if (r.ok) {
+                const sd = await r.json().catch(() => ({}));
+                if (Array.isArray(sd.signals) && sd.signals.length) {
+                  await handleRtcSignals(sd.signals);
+                }
+              }
+            } catch (e) {} finally {
+              _fastRtcPollBusy = false;
+            }
+          }
+        }
+        _fastRtcPollTimer = setTimeout(tick, delay);
+      };
+      _fastRtcPollTimer = setTimeout(tick, 320);
+    }
+
+    async function _acquireMeetCamAndMic(wantCam, wantMic) {
+      let camStream = null;
+      let micStream = null;
+      if (!navigator.mediaDevices || (!wantCam && !wantMic)) {
+        return { camStream, micStream, camOn: false, micOn: false };
+      }
+      // Single combined getUserMedia() call opens camera + mic ~2x faster than sequential calls
+      if (wantCam && wantMic) {
+        try {
+          const combined = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          const vt = combined.getVideoTracks()[0];
+          const at = combined.getAudioTracks()[0];
+          if (vt) camStream = new MediaStream([vt]);
+          if (at) micStream = new MediaStream([at]);
+          return { camStream, micStream, camOn: Boolean(camStream), micOn: Boolean(micStream) };
+        } catch (e) {}
+      }
+      const tasks = [];
+      if (wantCam) {
+        tasks.push(navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then(s => { camStream = s; }).catch(() => {}));
+      }
+      if (wantMic) {
+        tasks.push(navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then(s => { micStream = s; }).catch(() => {}));
+      }
+      await Promise.all(tasks);
+      return { camStream, micStream, camOn: Boolean(camStream), micOn: Boolean(micStream) };
+    }
 
     function _extractMeetCode(input) {
       const s = String(input || '').trim();
@@ -8288,23 +8349,28 @@
       if (activeMeetCode === clean) return;
       if (activeMeetCode) await leaveActiveMeeting(false);
       const cid = cloudClientId || localStorage.getItem('lanshare_cloud_cid') || ('member_' + Math.random().toString(36).slice(2, 10));
-      const r = await fetch(`/api/meet/${encodeURIComponent(clean)}/join`, {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({
-          client_id: cid,
-          display_name: myDisplayName || 'Member',
-          avatar_url: myAvatarUrl || '',
-          cam_on: wantCam,
-          mic_on: wantMic,
-          screen_on: false,
-        }),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d.meeting) {
-        return notify('Could Not Join Call', d.detail || 'This group call has ended.', 'err', 4000);
+      // Join meeting AND open camera+mic IN PARALLEL for instant connection
+      const [joinRes, preMedia] = await Promise.all([
+        fetch(`/api/meet/${encodeURIComponent(clean)}/join`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            client_id: cid,
+            display_name: myDisplayName || 'Member',
+            avatar_url: myAvatarUrl || '',
+            cam_on: wantCam,
+            mic_on: wantMic,
+            screen_on: false,
+          }),
+        }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, data: {} })),
+        _acquireMeetCamAndMic(wantCam, wantMic),
+      ]);
+      if (!joinRes.ok || !joinRes.data?.meeting) {
+        if (preMedia.camStream) preMedia.camStream.getTracks().forEach(t => t.stop());
+        if (preMedia.micStream) preMedia.micStream.getTracks().forEach(t => t.stop());
+        return notify('Could Not Join Call', joinRes.data?.detail || 'This group call has ended.', 'err', 4000);
       }
-      await _enterMeetingRoom(d.meeting, d.client_id || cid, myDisplayName || 'Member', wantCam, wantMic, null);
+      await _enterMeetingRoom(joinRes.data.meeting, joinRes.data.client_id || cid, myDisplayName || 'Member', wantCam, wantMic, null, preMedia);
     }
 
     async function startGroupMeetingForActiveChat(customTitle = '', opts = null) {
@@ -8328,28 +8394,8 @@
       const groupName = (target?.type === 'group' && target.group) ? target.group.name : '';
       const title = customTitle || (groupName ? `${groupName} Call` : `${myDisplayName}'s Meeting`);
       const cid = cloudClientId || localStorage.getItem('lanshare_cloud_cid') || ('host_' + Math.random().toString(36).slice(2, 10));
-      const r = await fetch('/api/meet/create', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({
-          client_id: cid,
-          display_name: myDisplayName || 'Host',
-          title,
-          room: cloudRoom || '',
-          group_id: target?.type === 'group' ? target.id : '',
-          avatar_url: myAvatarUrl || '',
-        }),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d.meeting) {
-        if (preScreenStream) preScreenStream.getTracks().forEach(t => t.stop());
-        return notify('Meeting Failed', d.detail || 'Could not create meeting.', 'err', 4000);
-      }
-      const m = d.meeting;
-      const joinUrl = `${location.origin}/?meet=${encodeURIComponent(m.code)}`;
-      copyMeetJoinLink(m.code);
 
-      // Ring EVERY member of the group (plus any extra target) immediately!
+      // Compute ALL ring targets upfront so /api/meet/create rings EVERY member in the exact same request (0 extra RTT!)
       const ringTargets = new Set(extraRingIds);
       if (target?.type === 'group' && target.group && Array.isArray(target.group.members)) {
         for (const mem of target.group.members) {
@@ -8360,19 +8406,41 @@
       } else if (target?.type === 'dm' && target.id) {
         ringTargets.add(target.id);
       }
-      for (const peerId of ringTargets) {
-        sendRtcSignal(peerId, 'meet_ring', {
-          meet_code: m.code,
-          meet_title: m.title,
-          group_id: target?.type === 'group' ? target.id : '',
-          group_name: groupName || m.title,
-          cam: wantCam,
-          screen: wantScreen,
-          join_url: joinUrl,
-        }).catch(() => {});
-      }
 
-      // Share clickable meeting card + external join link into active group or DM chat
+      // Create meeting (+ instant server-side ring fanout) AND acquire camera+mic IN PARALLEL
+      const [createRes, preMedia] = await Promise.all([
+        fetch('/api/meet/create', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            client_id: cid,
+            display_name: myDisplayName || 'Host',
+            title,
+            room: cloudRoom || '',
+            group_id: target?.type === 'group' ? target.id : '',
+            avatar_url: myAvatarUrl || '',
+            ring_targets: Array.from(ringTargets),
+            ring_payload: {
+              group_name: groupName || title,
+              cam: wantCam,
+              screen: wantScreen,
+            },
+          }),
+        }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, data: {} })),
+        _acquireMeetCamAndMic(wantCam, true),
+      ]);
+      const d = createRes.data || {};
+      if (!createRes.ok || !d.meeting) {
+        if (preScreenStream) preScreenStream.getTracks().forEach(t => t.stop());
+        if (preMedia.camStream) preMedia.camStream.getTracks().forEach(t => t.stop());
+        if (preMedia.micStream) preMedia.micStream.getTracks().forEach(t => t.stop());
+        return notify('Meeting Failed', d.detail || 'Could not create meeting.', 'err', 4000);
+      }
+      const m = d.meeting;
+      const joinUrl = `${location.origin}/?meet=${encodeURIComponent(m.code)}`;
+      copyMeetJoinLink(m.code);
+
+      // Share clickable meeting card + external join link into active group or DM chat (non-blocking)
       if (isCloudMode && target) {
         const inviteTxt = `Started call: ${m.title} (${m.code}) · Link: ${joinUrl}`;
         fetch('/api/cloud/chat/send', {
@@ -8392,7 +8460,7 @@
           if (resData?.message?.id) _upsertCloudLocalMessage({ ...resData.message, _decryptedOk: true });
         }).catch(() => {});
       }
-      await _enterMeetingRoom(m, cid, myDisplayName || 'Host', wantCam, true, preScreenStream);
+      await _enterMeetingRoom(m, cid, myDisplayName || 'Host', wantCam, true, preScreenStream, preMedia);
     }
 
     async function confirmJoinLobbyMeeting() {
@@ -8403,29 +8471,34 @@
       const wantMic = Boolean(document.getElementById('meet-lobby-mic')?.checked);
       closeMeetLobbyModal();
       const cid = cloudClientId || localStorage.getItem('lanshare_cloud_cid') || ('guest_' + Math.random().toString(36).slice(2, 10));
-      const r = await fetch(`/api/meet/${encodeURIComponent(code)}/join`, {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({
-          client_id: cid,
-          display_name: guestName,
-          avatar_url: myAvatarUrl || '',
-          cam_on: wantCam,
-          mic_on: wantMic,
-          screen_on: false,
-        }),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d.meeting) {
-        return notify('Could Not Join', d.detail || 'Meeting unavailable.', 'err', 4500);
+      const [joinRes, preMedia] = await Promise.all([
+        fetch(`/api/meet/${encodeURIComponent(code)}/join`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            client_id: cid,
+            display_name: guestName,
+            avatar_url: myAvatarUrl || '',
+            cam_on: wantCam,
+            mic_on: wantMic,
+            screen_on: false,
+          }),
+        }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, data: {} })),
+        _acquireMeetCamAndMic(wantCam, wantMic),
+      ]);
+      if (!joinRes.ok || !joinRes.data?.meeting) {
+        if (preMedia.camStream) preMedia.camStream.getTracks().forEach(t => t.stop());
+        if (preMedia.micStream) preMedia.micStream.getTracks().forEach(t => t.stop());
+        return notify('Could Not Join', joinRes.data?.detail || 'Meeting unavailable.', 'err', 4500);
       }
-      await _enterMeetingRoom(d.meeting, d.client_id || cid, guestName, wantCam, wantMic);
+      await _enterMeetingRoom(joinRes.data.meeting, joinRes.data.client_id || cid, guestName, wantCam, wantMic, null, preMedia);
     }
 
-    async function _enterMeetingRoom(meeting, cid, displayName, wantCam, wantMic, preScreenStream = null) {
+    async function _enterMeetingRoom(meeting, cid, displayName, wantCam, wantMic, preScreenStream = null, preMedia = null) {
       activeMeetCode = meeting.code;
       activeMeetInfo = meeting;
       meetMyClientId = cid;
+      meetDisplayNameActive = displayName || myDisplayName || 'Guest';
       meetCamOn = false;
       meetMicOn = false;
       meetScreenOn = Boolean(preScreenStream);
@@ -8439,20 +8512,11 @@
       meetParticipants = meeting.participants || [];
       meetStartedAt = Date.now();
 
-      if (navigator.mediaDevices) {
-        if (wantCam) {
-          try {
-            meetLocalCamStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-            meetCamOn = true;
-          } catch (e) { meetCamOn = false; }
-        }
-        if (wantMic) {
-          try {
-            meetLocalMicStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-            meetMicOn = true;
-          } catch (e) { meetMicOn = false; }
-        }
-      }
+      const media = preMedia || await _acquireMeetCamAndMic(wantCam, wantMic);
+      meetLocalCamStream = media.camStream;
+      meetLocalMicStream = media.micStream;
+      meetCamOn = Boolean(media.camOn);
+      meetMicOn = Boolean(media.micOn);
 
       document.getElementById('meet-title-lbl').textContent = meeting.title || 'Group Meeting';
       document.getElementById('meet-code-badge').textContent = meeting.code;
@@ -8461,6 +8525,9 @@
       document.getElementById('meet-overlay')?.classList.add('active');
       _setCallUiActive(true);
       _syncMeetControlButtons();
+
+      // Immediately start WebRTC peer connections from initial participants (zero wait for first heartbeat!)
+      _syncMeetParticipantsAndOffers(meetParticipants);
       _renderMeetGrid();
 
       clearInterval(meetClockTimer);
@@ -8472,9 +8539,55 @@
         if (el) el.textContent = `${mm}:${ss}`;
       }, 1000);
 
-      clearInterval(meetHeartbeatTimer);
-      await _pollMeetingHeartbeat(displayName);
-      meetHeartbeatTimer = setInterval(() => _pollMeetingHeartbeat(displayName), 1200);
+      clearTimeout(meetHeartbeatTimer);
+      meetHeartbeatTimer = null;
+      meetHeartbeatInFlight = false;
+      _runAdaptiveMeetHeartbeatLoop();
+    }
+
+    function _syncMeetParticipantsAndOffers(participants) {
+      meetParticipants = participants || [];
+      const activeIds = new Set(meetParticipants.map(p => p.client_id));
+      for (const [pid, entry] of Array.from(meetPeerConns.entries())) {
+        if (!activeIds.has(pid)) {
+          try { entry.pc.close(); } catch (e) {}
+          meetPeerConns.delete(pid);
+        }
+      }
+      for (const p of meetParticipants) {
+        if (p.client_id === meetMyClientId) continue;
+        if (!meetPeerConns.has(p.client_id)) {
+          _createMeetPc(p.client_id);
+          if (meetMyClientId < p.client_id) {
+            _sendMeetOfferTo(p.client_id);
+          }
+        }
+      }
+    }
+
+    function _isMeetingHandshakeActive() {
+      if ((Date.now() - meetStartedAt) < 12000) return true;
+      for (const entry of meetPeerConns.values()) {
+        const st = entry.pc?.iceConnectionState || '';
+        if (st !== 'connected' && st !== 'completed') return true;
+      }
+      return false;
+    }
+
+    function _nudgeMeetHeartbeat() {
+      if (!activeMeetCode || meetHeartbeatInFlight) return;
+      clearTimeout(meetHeartbeatTimer);
+      meetHeartbeatTimer = setTimeout(() => _runAdaptiveMeetHeartbeatLoop(), 110);
+    }
+
+    async function _runAdaptiveMeetHeartbeatLoop() {
+      if (!activeMeetCode) return;
+      await _pollMeetingHeartbeat(meetDisplayNameActive);
+      if (!activeMeetCode) return;
+      // Fast 200ms signaling during WebRTC handshake / joining; relaxes to 850ms once all peers are connected
+      const nextDelay = _isMeetingHandshakeActive() ? 200 : 850;
+      clearTimeout(meetHeartbeatTimer);
+      meetHeartbeatTimer = setTimeout(() => _runAdaptiveMeetHeartbeatLoop(), nextDelay);
     }
 
     function _syncMeetControlButtons() {
@@ -8497,8 +8610,11 @@
     }
 
     function _createMeetPc(peerId) {
-      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-      const entry = { pc, pendingIce: [], remoteStream: new MediaStream(), negotiating: false };
+      const cfg = isCloudMode
+        ? { iceCandidatePoolSize: 4, iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] }
+        : { iceCandidatePoolSize: 4, iceServers: [] };
+      const pc = new RTCPeerConnection(cfg);
+      const entry = { pc, pendingIce: [], outIceBuf: [], outIceTimer: null, remoteStream: new MediaStream(), negotiating: false };
       meetPeerConns.set(peerId, entry);
 
       const audioTrack = meetLocalMicStream?.getAudioTracks()[0];
@@ -8510,13 +8626,42 @@
         try { pc.addTransceiver('video', { direction: 'sendrecv' }); } catch (e) {}
       }
 
+      const flushOutIce = () => {
+        clearTimeout(entry.outIceTimer);
+        entry.outIceTimer = null;
+        if (!entry.outIceBuf.length || !activeMeetCode) return;
+        const batch = entry.outIceBuf.splice(0);
+        fetch(`/api/meet/${encodeURIComponent(activeMeetCode)}/signal`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            from_id: meetMyClientId,
+            from_name: myDisplayName,
+            to_id: peerId,
+            type: batch.length === 1 ? 'ice' : 'ice_batch',
+            payload: batch.length === 1 ? batch[0] : batch,
+          }),
+        }).catch(() => {});
+      };
+
       pc.onicecandidate = (ev) => {
-        if (ev.candidate && activeMeetCode) {
-          fetch(`/api/meet/${encodeURIComponent(activeMeetCode)}/signal`, {
-            method: 'POST',
-            headers: {'Content-Type':'application/json'},
-            body: JSON.stringify({ from_id: meetMyClientId, from_name: myDisplayName, to_id: peerId, type: 'ice', payload: ev.candidate }),
-          }).catch(() => {});
+        if (!ev.candidate || !activeMeetCode) {
+          flushOutIce();
+          return;
+        }
+        entry.outIceBuf.push(ev.candidate);
+        // Same Wi-Fi / LAN 'host' candidates flush IMMEDIATELY at 0ms for instant local P2P connection!
+        const candStr = String(ev.candidate.candidate || '');
+        if (candStr.includes(' typ host ') && entry.outIceBuf.length === 1) {
+          flushOutIce();
+        } else if (!entry.outIceTimer) {
+          entry.outIceTimer = setTimeout(flushOutIce, 35);
+        }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+          _renderMeetGrid();
         }
       };
 
@@ -8556,6 +8701,7 @@
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify({ from_id: meetMyClientId, from_name: myDisplayName, to_id: peerId, type: 'offer', payload: { sdp: entry.pc.localDescription } }),
         });
+        _nudgeMeetHeartbeat();
       } catch (e) {
       } finally {
         entry.negotiating = false;
@@ -8587,7 +8733,8 @@
     }
 
     async function _pollMeetingHeartbeat(displayName) {
-      if (!activeMeetCode) return;
+      if (!activeMeetCode || meetHeartbeatInFlight) return;
+      meetHeartbeatInFlight = true;
       try {
         const r = await fetch(`/api/meet/${encodeURIComponent(activeMeetCode)}/heartbeat`, {
           method: 'POST',
@@ -8609,31 +8756,15 @@
           return;
         }
         if (Array.isArray(d.participants)) {
-          meetParticipants = d.participants;
-          const activeIds = new Set(meetParticipants.map(p => p.client_id));
-          // Close connections for departed peers
-          for (const [pid, entry] of Array.from(meetPeerConns.entries())) {
-            if (!activeIds.has(pid)) {
-              try { entry.pc.close(); } catch (e) {}
-              meetPeerConns.delete(pid);
-            }
-          }
-          // Connect to new peers (smaller client_id initiates offer to avoid glare)
-          for (const p of meetParticipants) {
-            if (p.client_id === meetMyClientId) continue;
-            if (!meetPeerConns.has(p.client_id)) {
-              _createMeetPc(p.client_id);
-              if (meetMyClientId < p.client_id) {
-                _sendMeetOfferTo(p.client_id);
-              }
-            }
-          }
+          _syncMeetParticipantsAndOffers(d.participants);
           _renderMeetGrid();
         }
         for (const sig of (d.signals || [])) {
           await _handleMeetSignal(sig);
         }
-      } catch (e) {}
+      } catch (e) {} finally {
+        meetHeartbeatInFlight = false;
+      }
     }
 
     async function _handleMeetSignal(sig) {
@@ -8653,6 +8784,7 @@
             headers: {'Content-Type':'application/json'},
             body: JSON.stringify({ from_id: meetMyClientId, from_name: myDisplayName, to_id: pid, type: 'answer', payload: { sdp: entry.pc.localDescription } }),
           });
+          _nudgeMeetHeartbeat();
         } else if (sig.type === 'answer' && sig.payload?.sdp) {
           if (entry.pc.signalingState === 'have-local-offer') {
             await entry.pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
@@ -8665,6 +8797,15 @@
             await entry.pc.addIceCandidate(new RTCIceCandidate(sig.payload)).catch(() => {});
           } else {
             entry.pendingIce.push(sig.payload);
+          }
+        } else if (sig.type === 'ice_batch' && Array.isArray(sig.payload)) {
+          for (const c of sig.payload) {
+            if (!c) continue;
+            if (entry.pc.remoteDescription) {
+              await entry.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+            } else {
+              entry.pendingIce.push(c);
+            }
           }
         }
       } catch (e) {}
@@ -8829,11 +8970,13 @@
     }
 
     function _cleanupMeetingLocal() {
-      clearInterval(meetHeartbeatTimer);
+      clearTimeout(meetHeartbeatTimer);
       clearInterval(meetClockTimer);
       meetHeartbeatTimer = null;
+      meetHeartbeatInFlight = false;
       meetClockTimer = null;
       for (const entry of meetPeerConns.values()) {
+        clearTimeout(entry.outIceTimer);
         try { entry.pc.close(); } catch (e) {}
       }
       meetPeerConns.clear();
@@ -10629,6 +10772,7 @@
       refresh();
       if (!isCloudMode) discoverPeers(false);
       setPollInterval(1000);
+      _startFastRtcRingPoller();
       const urlMeet = new URLSearchParams(location.search).get('meet');
       if (urlMeet) {
         setTimeout(() => openMeetLobbyByCode(urlMeet), 350);

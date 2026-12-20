@@ -549,33 +549,22 @@ def test_dedup_groups_meet_ring_and_instant_local_invariants(tmp_path: Path):
     assert len(alice_groups) == 1
     assert alice_groups[0]["id"] == g1["id"]
 
-    # 2. Starting a group video/screen meeting rings every other member via meet_ring RTC signal
-    meet_res = c.post("/api/meet/create", json={"title": "SPM Call", "display_name": "Alice", "client_id": aid, "room": "GRP99", "group_id": g1["id"]})
+    # 2. Starting a group video/screen meeting rings EVERY member in ONE single /api/meet/create call
+    meet_res = c.post("/api/meet/create", json={
+        "title": "SPM Call",
+        "display_name": "Alice",
+        "client_id": aid,
+        "room": "GRP99",
+        "group_id": g1["id"],
+        "ring_targets": [bid, cid],
+        "ring_payload": {"group_name": "SPM", "cam": True, "screen": True},
+    })
     assert meet_res.status_code == 200
     meet_code = meet_res.get_json()["meeting"]["code"]
 
-    for target_id in (bid, cid):
-        sig_res = c.post("/api/rtc/signal", json={
-            "room": "GRP99",
-            "from_id": aid,
-            "from_name": "Alice",
-            "to_id": target_id,
-            "type": "meet_ring",
-            "payload": {
-                "meet_code": meet_code,
-                "group_id": g1["id"],
-                "group_name": "SPM",
-                "title": "SPM Call",
-                "join_url": f"/?meet={meet_code}",
-                "cam": True,
-                "screen": True,
-            },
-        })
-        assert sig_res.status_code == 200
-
     for member_id in (bid, cid):
-        st = c.get(f"/api/cloud/status?room=GRP99&client_id={member_id}").get_json()
-        rings = [s for s in st["rtc_signals"] if s.get("type") == "meet_ring"]
+        sig_poll = c.get(f"/api/rtc/signal?room=GRP99&client_id={member_id}").get_json()
+        rings = [s for s in sig_poll["signals"] if s.get("type") == "meet_ring"]
         assert len(rings) == 1
         assert rings[0]["from_id"] == aid
         assert rings[0]["payload"]["meet_code"] == meet_code
@@ -622,6 +611,11 @@ def test_dedup_groups_meet_ring_and_instant_local_invariants(tmp_path: Path):
         "Exit Group &amp; Delete",
         "top-device-chip",
         "Your device",
+        "_startFastRtcRingPoller",
+        "_acquireMeetCamAndMic",
+        "_runAdaptiveMeetHeartbeatLoop",
+        "iceCandidatePoolSize",
+        "ice_batch",
     ):
         assert token in html
     # Bottom profile footer moved to top beside logo; wallpaper & backup live in Settings

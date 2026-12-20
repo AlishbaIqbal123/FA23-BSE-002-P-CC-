@@ -1661,6 +1661,27 @@ def create_lanshare_ui_app(
                 admin_mgr=admin,
                 is_admin=bool(_current_admin()),
             )
+            # Instant ring-on-create: fan out meet_ring signals in the exact same request (0 extra RTTs)
+            ring_targets = body.get("ring_targets")
+            ring_room = str(body.get("room") or "").strip().upper()
+            if isinstance(ring_targets, list) and ring_targets and ring_room:
+                rp = body.get("ring_payload") if isinstance(body.get("ring_payload"), dict) else {}
+                hub.push_rtc_signals_batch(
+                    room_code=ring_room,
+                    from_id=str(body.get("client_id") or m.get("host_id") or ""),
+                    from_name=str(body.get("display_name") or m.get("host_name") or "Host"),
+                    to_ids=[str(x) for x in ring_targets],
+                    sig_type="meet_ring",
+                    payload={
+                        "meet_code": m["code"],
+                        "meet_title": m["title"],
+                        "group_id": str(body.get("group_id") or ""),
+                        "group_name": str(rp.get("group_name") or m["title"]),
+                        "cam": bool(rp.get("cam", True)),
+                        "screen": bool(rp.get("screen", False)),
+                        "join_url": str(rp.get("join_url") or f"/?meet={m['code']}"),
+                    },
+                )
             return jsonify({"ok": True, "meeting": m})
         except PolicyError as exc:
             return _err(exc.status_code, str(exc))

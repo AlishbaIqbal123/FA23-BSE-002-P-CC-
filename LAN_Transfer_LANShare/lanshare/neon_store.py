@@ -66,6 +66,7 @@ class NeonPostgresStore:
         self._conn_lock = threading.RLock()
         self._conn = None
         self._schema_ready = False
+        self._last_rtc_prune_ts = 0.0
         self._psycopg = None
         if self._dsn:
             try:
@@ -498,22 +499,51 @@ class NeonPostgresStore:
         except Exception:  # noqa: BLE001
             pass
 
-    def pop_rtc_signals(self, room_code: str, client_id: str) -> list[dict[str, Any]]:
-        if not self.enabled or not room_code or not client_id:
-            return []
-        cutoff = time.time() - 60.0
+    def push_rtc_signals_batch(self, room_code: str, items: list[dict[str, Any]]) -> None:
+        """Insert multiple RTC signals (e.g. group meet_ring) in one single Postgres round-trip."""
+        if not self.enabled or not room_code or not items:
+            return
+        rows = [
+            (it["id"], room_code, str(it.get("to_id") or "*"), json.dumps(it), float(it.get("ts", time.time())))
+            for it in items if it and it.get("id")
+        ]
+        if not rows:
+            return
         try:
             with self._connect() as conn:
                 self._ensure_schema(conn)
                 with conn.cursor() as cur:
-                    cur.execute("DELETE FROM lanshare_rtc_signals WHERE created_at < %s", (cutoff,))
+                    cur.executemany(
+                        """
+                        INSERT INTO lanshare_rtc_signals (id, room_code, to_id, data, created_at)
+                        VALUES (%s, %s, %s, %s::jsonb, %s)
+                        ON CONFLICT (id) DO NOTHING
+                        """,
+                        rows,
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def pop_rtc_signals(self, room_code: str, client_id: str) -> list[dict[str, Any]]:
+        if not self.enabled or not room_code or not client_id:
+            return []
+        now = time.time()
+        cutoff = now - 60.0
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    # Throttle expired-signal DELETE to once every 30s so idle polls stay a single fast SELECT
+                    if now - self._last_rtc_prune_ts >= 30.0:
+                        self._last_rtc_prune_ts = now
+                        cur.execute("DELETE FROM lanshare_rtc_signals WHERE created_at < %s", (cutoff,))
                     cur.execute(
                         """
                         SELECT id, data FROM lanshare_rtc_signals
-                        WHERE room_code = %s AND (to_id = %s OR to_id = '*')
+                        WHERE room_code = %s AND created_at >= %s AND (to_id = %s OR to_id = '*')
                         ORDER BY created_at ASC
                         """,
-                        (room_code, client_id),
+                        (room_code, cutoff, client_id),
                     )
                     rows = cur.fetchall()
                     out: list[dict[str, Any]] = []
@@ -525,8 +555,8 @@ class NeonPostgresStore:
                         out.append(item)
                         if item.get("to_id") == client_id:
                             del_ids.append(sid)
-                    for sid in del_ids:
-                        cur.execute("DELETE FROM lanshare_rtc_signals WHERE id = %s", (sid,))
+                    if del_ids:
+                        cur.execute("DELETE FROM lanshare_rtc_signals WHERE id = ANY(%s)", (del_ids,))
                     return out
         except Exception:  # noqa: BLE001
             return []

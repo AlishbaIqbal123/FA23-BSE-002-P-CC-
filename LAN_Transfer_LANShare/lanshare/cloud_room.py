@@ -1696,6 +1696,46 @@ class InMemoryCloudHub:
                 self._pg.push_rtc_signal(room["code"], item)
             return item
 
+    def push_rtc_signals_batch(
+        self,
+        room_code: str,
+        from_id: str,
+        from_name: str,
+        to_ids: list[str],
+        sig_type: str,
+        payload: Any = None,
+    ) -> list[dict[str, Any]]:
+        """Fan out an RTC signal (e.g., instant group meet_ring) to multiple recipients in one batch."""
+        clean_targets = [str(t).strip() for t in (to_ids or []) if str(t).strip() and str(t).strip() != from_id]
+        if not room_code or not clean_targets:
+            return []
+        now = time.time()
+        clean_name = (from_name or "Device").strip()[:40]
+        items: list[dict[str, Any]] = []
+        with self._lock:
+            room = self._get_or_create_room_locked(room_code)
+            signals = room.setdefault("rtc_signals", deque(maxlen=400))
+            for tid in clean_targets:
+                item = {
+                    "id": uuid.uuid4().hex[:10],
+                    "from_id": from_id,
+                    "from_name": clean_name,
+                    "to_id": tid,
+                    "type": sig_type,
+                    "payload": payload,
+                    "ts": now,
+                }
+                signals.append(item)
+                items.append(item)
+            if self._pg_enabled():
+                assert self._pg is not None
+                if hasattr(self._pg, "push_rtc_signals_batch"):
+                    self._pg.push_rtc_signals_batch(room["code"], items)
+                else:
+                    for it in items:
+                        self._pg.push_rtc_signal(room["code"], it)
+            return items
+
     def pop_rtc_signals(self, room_code: str, client_id: str) -> list[dict[str, Any]]:
         if not room_code or not client_id:
             return []
@@ -1907,7 +1947,9 @@ class InMemoryCloudHub:
                 return {"ok": False, "ended": True, "meeting": self._serialize_meeting_locked(m), "participants": [], "signals": []}
             if cid:
                 p = m.setdefault("participants", {}).get(cid)
+                state_changed = False
                 if p is None:
+                    state_changed = True
                     p = {
                         "client_id": cid,
                         "display_name": (display_name or "Guest").strip()[:40] or "Guest",
@@ -1922,21 +1964,35 @@ class InMemoryCloudHub:
                     m["participants"][cid] = p
                 else:
                     if display_name:
-                        p["display_name"] = display_name.strip()[:40] or p["display_name"]
+                        new_name = display_name.strip()[:40] or p["display_name"]
+                        if new_name != p.get("display_name"):
+                            p["display_name"] = new_name
+                            state_changed = True
                     if avatar_url is not None:
-                        p["avatar_url"] = sanitize_avatar_url(avatar_url)
-                    if cam_on is not None:
+                        new_av = sanitize_avatar_url(avatar_url)
+                        if new_av != p.get("avatar_url"):
+                            p["avatar_url"] = new_av
+                            state_changed = True
+                    if cam_on is not None and bool(cam_on) != bool(p.get("cam_on")):
                         p["cam_on"] = bool(cam_on)
-                    if mic_on is not None:
+                        state_changed = True
+                    if mic_on is not None and bool(mic_on) != bool(p.get("mic_on")):
                         p["mic_on"] = bool(mic_on)
-                    if screen_on is not None:
+                        state_changed = True
+                    if screen_on is not None and bool(screen_on) != bool(p.get("screen_on")):
                         p["screen_on"] = bool(screen_on)
-                    if hand_raised is not None:
+                        state_changed = True
+                    if hand_raised is not None and bool(hand_raised) != bool(p.get("hand_raised")):
                         p["hand_raised"] = bool(hand_raised)
+                        state_changed = True
                     p["last_seen_ts"] = now
                 m["updated_at"] = now
-                if self._pg_enabled():
+                # Only write meeting JSON to Postgres when state changed OR >5s since last persist
+                # (keeps 200ms WebRTC handshake heartbeats fast & lock-free!)
+                last_pg_ts = float(m.get("_last_pg_write_ts", 0.0))
+                if self._pg_enabled() and (state_changed or (now - last_pg_ts) >= 5.0):
                     assert self._pg is not None
+                    m["_last_pg_write_ts"] = now
                     self._pg.upsert_meeting(m)
             ser = self._serialize_meeting_locked(m)
         signals = self.pop_rtc_signals(c, cid) if cid else []
