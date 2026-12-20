@@ -737,6 +737,178 @@
     </div>
   </div>
 
+  <!-- WhatsApp-Style Categorized Settings Hub Modal -->
+  <div id="settings-modal" class="modal-backdrop" onclick="if(event.target===this) closeSettingsModal()">
+    <div class="modal-card wide settings-modal-card" style="width:min(540px,96vw);padding:0;overflow:hidden;">
+      <div class="settings-hdr">
+        <div class="row" style="gap:8px;min-width:0;">
+          <button id="settings-back-btn" class="icon-btn" style="display:none;width:32px;height:32px;" title="Back to Settings" onclick="showSettingsHomePane()">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+          </button>
+          <div style="min-width:0;">
+            <div id="settings-modal-title" class="card-title">Settings</div>
+            <div id="settings-modal-sub" class="metric-sub" style="font-size:0.74rem;">Appearance, backup, wallpaper, media &amp; downloads</div>
+          </div>
+        </div>
+        <button class="icon-btn" onclick="closeSettingsModal()">&#10005;</button>
+      </div>
+
+      <!-- Settings Main Categorized Home -->
+      <div id="settings-home-pane" class="settings-scroll">
+        <!-- Profile Hero Card -->
+        <button type="button" class="settings-profile-card" onclick="closeSettingsModal(); openProfileModal()">
+          <span id="settings-prof-avatar" class="avatar-circle lg">ME</span>
+          <div style="flex:1;min-width:0;text-align:left;">
+            <div id="settings-prof-name" style="font-weight:700;font-size:0.98rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">My Device</div>
+            <div id="settings-prof-about" class="metric-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Available on LANShare</div>
+          </div>
+          <span class="settings-chevron">&#8250;</span>
+        </button>
+
+        <!-- Category 1: Appearance & Chats -->
+        <div class="settings-cat-label">Appearance &amp; Chats</div>
+        <div class="settings-group">
+          <div class="settings-item" role="button" tabindex="0" onclick="toggleTheme(); refreshSettingsSummary()">
+            <span id="theme-btn" class="settings-ico teal">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            </span>
+            <div class="settings-item-body">
+              <div class="settings-item-title">Theme</div>
+              <div id="settings-theme-sub" class="settings-item-sub">Light mode</div>
+            </div>
+            <span id="settings-theme-pill" class="pill">Light</span>
+          </div>
+
+          <button type="button" class="settings-item" onclick="closeSettingsModal(); openWallpaperModal()">
+            <span class="settings-ico purple">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            </span>
+            <div class="settings-item-body">
+              <div class="settings-item-title">Background Wallpaper</div>
+              <div id="settings-wallpaper-sub" class="settings-item-sub">Local only &middot; Custom photo or WhatsApp presets</div>
+            </div>
+            <span class="settings-chevron">&#8250;</span>
+          </button>
+        </div>
+
+        <!-- Category 2: Chat Backup & Privacy -->
+        <div class="settings-cat-label">Chat Backup &amp; Privacy</div>
+        <div class="settings-group">
+          <button type="button" class="settings-item" onclick="closeSettingsModal(); openBackupModal()">
+            <span class="settings-ico blue">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><polyline points="12 13 12 17"/><polyline points="9 15 12 12 15 15"/></svg>
+            </span>
+            <div class="settings-item-body">
+              <div class="settings-item-title">Chat Backup</div>
+              <div id="settings-backup-sub" class="settings-item-sub">Link Gmail to save &amp; restore encrypted chats</div>
+            </div>
+            <span class="settings-chevron">&#8250;</span>
+          </button>
+
+          <button type="button" class="settings-item" onclick="closeSettingsModal(); openSecurityModal()">
+            <span class="settings-ico green">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </span>
+            <div class="settings-item-body">
+              <div class="settings-item-title">End-to-End Encryption</div>
+              <div id="settings-e2ee-sub" class="settings-item-sub">Verify your device E2EE security code</div>
+            </div>
+            <span class="settings-chevron">&#8250;</span>
+          </button>
+        </div>
+
+        <!-- Category 3: Media Files & Downloads -->
+        <div class="settings-cat-label">Media Files &amp; Downloads</div>
+        <div class="settings-group">
+          <button type="button" class="settings-item" onclick="openSettingsMediaPane()">
+            <span class="settings-ico orange">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            </span>
+            <div class="settings-item-body">
+              <div class="settings-item-title">Media Files</div>
+              <div id="settings-media-sub" class="settings-item-sub">Photos, videos, voice notes &amp; documents from all chats</div>
+            </div>
+            <span id="settings-media-pill" class="pill">0</span>
+            <span class="settings-chevron">&#8250;</span>
+          </button>
+
+          <button type="button" class="settings-item" onclick="closeSettingsModal(); showMainView('recv')">
+            <span class="settings-ico teal">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </span>
+            <div class="settings-item-body">
+              <div class="settings-item-title">Downloads &amp; Save Folder</div>
+              <div id="settings-downloads-sub" class="settings-item-sub">Manage incoming files and download location</div>
+            </div>
+            <span class="settings-chevron">&#8250;</span>
+          </button>
+
+          <button type="button" class="settings-item" onclick="closeSettingsModal(); showMainView('history')">
+            <span class="settings-ico slate">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </span>
+            <div class="settings-item-body">
+              <div class="settings-item-title">Transfer History</div>
+              <div id="settings-history-sub" class="settings-item-sub">Recent sent and received files</div>
+            </div>
+            <span class="settings-chevron">&#8250;</span>
+          </button>
+        </div>
+
+        <!-- Category 4: Network & Tools -->
+        <div class="settings-cat-label">Network &amp; Devices</div>
+        <div class="settings-group">
+          <button type="button" class="settings-item" onclick="closeSettingsModal(); showMainView('net')">
+            <span class="settings-ico blue">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            </span>
+            <div class="settings-item-body">
+              <div class="settings-item-title">LAN &amp; Firewall Setup</div>
+              <div id="settings-net-sub" class="settings-item-sub">Wi-Fi, Direct Ethernet &amp; network adapters</div>
+            </div>
+            <span class="settings-chevron">&#8250;</span>
+          </button>
+
+          <button type="button" class="settings-item" onclick="closeSettingsModal(); openMeetLauncherModal()">
+            <span class="settings-ico green">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+            </span>
+            <div class="settings-item-body">
+              <div class="settings-item-title">Meetings &amp; Join Links</div>
+              <div class="settings-item-sub">Start a meeting or join with a link/code</div>
+            </div>
+            <span class="settings-chevron">&#8250;</span>
+          </button>
+
+          <button type="button" id="settings-admin-row" class="settings-item" style="display:none;" onclick="closeSettingsModal(); showMainView('admin')">
+            <span class="settings-ico purple">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </span>
+            <div class="settings-item-body">
+              <div class="settings-item-title">Super Admin Control Center</div>
+              <div class="settings-item-sub">Rooms, policies, announcements &amp; audit logs</div>
+            </div>
+            <span class="settings-chevron">&#8250;</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Settings Sub-Panel: All Media Files & Downloads Browser -->
+      <div id="settings-media-pane" class="settings-scroll" style="display:none;">
+        <div class="row" style="justify-content:space-between;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
+          <div class="row" style="gap:6px;">
+            <button type="button" id="sm-tab-all" class="f-pill active" onclick="setSettingsMediaFilter('all')">All</button>
+            <button type="button" id="sm-tab-media" class="f-pill" onclick="setSettingsMediaFilter('media')">Photos &amp; Videos</button>
+            <button type="button" id="sm-tab-docs" class="f-pill" onclick="setSettingsMediaFilter('docs')">Docs &amp; Files</button>
+            <button type="button" id="sm-tab-voice" class="f-pill" onclick="setSettingsMediaFilter('voice')">Voice</button>
+          </div>
+          <button type="button" class="btn secondary sm" onclick="openSaveDir()">Open Downloads</button>
+        </div>
+        <div id="settings-media-list" class="settings-media-list"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Global Super Admin Announcement / Maintenance Banners (Always Visible on Mobile & Desktop) -->
   <div id="global-maint-banner" class="global-banner err">
     <span id="global-maint-text" class="global-banner-msg">Maintenance Mode is active.</span>
@@ -751,24 +923,15 @@
   </div>
 
   <div class="wa-app">
-    <!-- 1. Far-Left Slim Icon Rail -->
+    <!-- 1. Far-Left Slim Icon Rail (Clean WhatsApp Desktop Rail) -->
     <aside class="wa-rail">
       <div class="rail-group">
         <button id="sidebar-toggle-btn" class="rail-btn" title="Collapse / Expand Sidebar" onclick="toggleSidebar()">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
         </button>
-        <button class="rail-btn active" data-nav="chats" title="Chats &amp; File Transfer" onclick="showMainView('chats')">
+        <button class="rail-btn active" data-nav="chats" title="Chats" onclick="showMainView('chats')">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span id="chat-unread-badge" class="rail-badge">0</span>
-        </button>
-        <button class="rail-btn" data-nav="recv" title="Receive &amp; Save Folder" onclick="showMainView('recv')">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        </button>
-        <button class="rail-btn" data-nav="history" title="Transfer History" onclick="showMainView('history')">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        </button>
-        <button class="rail-btn" data-nav="net" title="LAN &amp; Firewall Setup" onclick="showMainView('net')">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
         </button>
         <button id="sa-rail-btn" class="rail-btn" style="display:none;" data-nav="admin" title="Control Center" onclick="showMainView('admin')">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
@@ -777,16 +940,10 @@
       </div>
 
       <div class="rail-group">
-        <button id="wallpaper-rail-btn" class="rail-btn" title="Chat Wallpaper (Local Only)" onclick="openWallpaperModal()">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        <button id="settings-rail-btn" class="rail-btn" title="Settings" onclick="openSettingsModal()">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
-        <button id="backup-rail-btn" class="rail-btn" title="Gmail Chat Backup &amp; Restore" onclick="openBackupModal()">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><polyline points="12 13 12 17"/><polyline points="9 15 12 12 15 15"/></svg>
-        </button>
-        <button id="theme-btn" class="rail-btn" title="Toggle Light / Dark Theme" onclick="toggleTheme()">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-        </button>
-        <button class="rail-btn" title="Edit Your Name" onclick="openProfileModal()">
+        <button class="rail-btn" title="Your Profile" onclick="openProfileModal()">
           <span id="my-rail-avatar" class="avatar-circle sm">ME</span>
         </button>
       </div>
@@ -840,29 +997,32 @@
           <span id="rx-pill" class="pill warn" style="font-size:0.68rem;">Starting...</span>
         </div>
         <div class="row" style="gap:2px;">
-          <button id="backup-hdr-btn" class="icon-btn" title="Gmail Chat Backup &amp; Restore" onclick="openBackupModal()">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
-          </button>
           <button id="new-group-btn" class="icon-btn" title="New Encrypted Group" onclick="openCreateGroupModal()">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
           </button>
-          <button class="icon-btn" title="Refresh Devices" onclick="discoverPeers(true)">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          <button id="top-settings-btn" class="icon-btn" title="Settings (Theme, Wallpaper, Backup, Media, Downloads)" aria-label="Settings" onclick="openSettingsModal()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
-          <button id="add-ip-btn" class="icon-btn" title="Add Device by IP" onclick="openAddIpModal()">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
-          <button id="select-all-btn" class="icon-btn" title="Select All (Broadcast)" onclick="selectAllDevices()">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          </button>
+          <div class="list-more-wrap">
+            <button id="list-more-btn" class="icon-btn" title="Menu" aria-label="Menu" onclick="toggleListMoreMenu(event)">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="19" r="1.4" fill="currentColor"/></svg>
+            </button>
+            <div id="list-more-menu" class="chat-more-menu" role="menu">
+              <button class="chat-more-item" onclick="closeListMoreMenu(); openCreateGroupModal()">New Group</button>
+              <button class="chat-more-item" onclick="closeListMoreMenu(); openMeetLauncherModal()">New / Join Meeting</button>
+              <button class="chat-more-item" onclick="closeListMoreMenu(); discoverPeers(true)">Refresh Devices</button>
+              <button id="add-ip-btn" class="chat-more-item" onclick="closeListMoreMenu(); openAddIpModal()">Add Device by IP</button>
+              <button id="select-all-btn" class="chat-more-item" onclick="closeListMoreMenu(); selectAllDevices()">Select All (Broadcast)</button>
+              <button class="chat-more-item" onclick="closeListMoreMenu(); openSettingsModal()">Settings</button>
+            </div>
+          </div>
         </div>
       </div>
 
       <div id="cloud-room-bar" class="cloud-room-bar">
         <span style="font-weight:700;">Network: <code id="cloud-room-code">--</code></span>
         <div class="row" style="gap:4px;">
-          <button class="btn secondary sm" onclick="openMeetLauncherModal()" title="Start or Join a Meeting (Zoom / Google Meet style)">Meet</button>
-          <button class="btn secondary sm" onclick="openCreateGroupModal()">+ Group</button>
+          <button class="btn secondary sm" onclick="openMeetLauncherModal()" title="Start or Join a Meeting">Meet</button>
           <button class="btn secondary sm" onclick="copyCloudRoomLink()">Invite</button>
           <button class="btn secondary sm" onclick="switchCloudRoomPrompt()">Switch</button>
         </div>
@@ -902,7 +1062,7 @@
       </div>
 
       <div class="list-footer">
-        <div class="profile-chip" onclick="openProfileModal()" title="Click to change your name">
+        <div class="profile-chip" onclick="openProfileModal()" title="Edit your profile">
           <span id="my-foot-avatar" class="avatar-circle sm">ME</span>
           <div style="min-width:0;">
             <div id="my-display-name" style="font-size:0.84rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">My Device</div>
@@ -910,7 +1070,6 @@
           </div>
           <span style="color:var(--wa-green);display:inline-flex;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></span>
         </div>
-        <button class="btn secondary sm" onclick="openSaveDir()">Save Folder</button>
       </div>
     </section>
 
@@ -1040,7 +1199,6 @@
               </div>
             </div>
             <div class="chat-header-actions">
-              <button id="hdr-group-info-btn" class="btn secondary sm hdr-secondary" style="display:none;" onclick="openGroupInfoModal()">Group Info</button>
               <button class="btn secondary sm hdr-primary" title="Video Call (Camera)" onclick="startCall({ cam: true, screen: false })">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
               </button>
@@ -1052,14 +1210,7 @@
                 <span>Both</span>
               </button>
               <button class="btn secondary sm hdr-primary" title="Attach Photo or File" onclick="pickFile()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="hdr-btn-lbl"> File</span></button>
-              <button id="hdr-folder-btn" class="btn secondary sm hdr-secondary" onclick="pickFolder()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Folder</button>
-              <button id="hdr-test-btn" class="btn secondary sm hdr-secondary" onclick="testPeerConnection()">Test</button>
-              <button id="hdr-archive-btn" class="btn secondary sm hdr-secondary" onclick="toggleActiveArchive()">Archive</button>
-              <button id="hdr-lock-btn" class="btn secondary sm hdr-secondary" onclick="toggleActiveLock()">Lock</button>
-              <button id="hdr-wallpaper-btn" class="btn secondary sm hdr-secondary" title="Chat Wallpaper (Local Only)" onclick="openWallpaperModal()">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-              </button>
-              <div class="hdr-more-wrap">
+              <div class="hdr-more-wrap always-show">
                 <button id="hdr-more-btn" class="icon-btn hdr-more-btn" title="More Options" aria-label="More Options" onclick="toggleChatMoreMenu(event)">
                   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="19" r="1.4" fill="currentColor"/></svg>
                 </button>
@@ -1165,6 +1316,11 @@
 
       <!-- MAIN VIEW 2: Receive & Save Folder -->
       <section id="view-recv" class="view-panel">
+        <div class="subview-topbar">
+          <button type="button" class="btn secondary sm" onclick="showMainView('chats')">&#8592; Chats</button>
+          <span style="font-weight:700;font-size:0.95rem;">Downloads &amp; Save Folder</span>
+          <button type="button" class="btn secondary sm" style="margin-left:auto;" onclick="openSettingsModal()">Settings</button>
+        </div>
         <div class="subview-scroll">
           <div class="card">
             <div class="card-head">
@@ -1205,6 +1361,11 @@
 
       <!-- MAIN VIEW 3: History -->
       <section id="view-history" class="view-panel">
+        <div class="subview-topbar">
+          <button type="button" class="btn secondary sm" onclick="showMainView('chats')">&#8592; Chats</button>
+          <span style="font-weight:700;font-size:0.95rem;">Transfer History</span>
+          <button type="button" class="btn secondary sm" style="margin-left:auto;" onclick="openSettingsModal()">Settings</button>
+        </div>
         <div class="subview-scroll">
           <div class="card">
             <div class="card-head">
@@ -1228,6 +1389,11 @@
 
       <!-- MAIN VIEW 4: LAN & Firewall Setup -->
       <section id="view-net" class="view-panel">
+        <div class="subview-topbar">
+          <button type="button" class="btn secondary sm" onclick="showMainView('chats')">&#8592; Chats</button>
+          <span style="font-weight:700;font-size:0.95rem;">LAN &amp; Firewall Setup</span>
+          <button type="button" class="btn secondary sm" style="margin-left:auto;" onclick="openSettingsModal()">Settings</button>
+        </div>
         <div class="subview-scroll">
           <div class="card">
             <div class="card-head">
@@ -1306,6 +1472,11 @@
 
       <!-- MAIN VIEW 5: Super Admin Console -->
       <section id="view-admin" class="view-panel">
+        <div class="subview-topbar">
+          <button type="button" class="btn secondary sm" onclick="showMainView('chats')">&#8592; Chats</button>
+          <span style="font-weight:700;font-size:0.95rem;">Super Admin Console</span>
+          <button type="button" class="btn secondary sm" style="margin-left:auto;" onclick="openSettingsModal()">Settings</button>
+        </div>
         <!-- Sign-In Gate -->
         <div id="sa-login-box" class="sa-login-wrap">
           <div class="sa-login-card">
@@ -2389,6 +2560,7 @@
 
     function toggleChatMoreMenu(ev) {
       if (ev) ev.stopPropagation();
+      closeListMoreMenu();
       const menu = document.getElementById('chat-more-menu');
       if (!menu) return;
       menu.classList.toggle('open');
@@ -2396,6 +2568,18 @@
 
     function closeChatMoreMenu() {
       document.getElementById('chat-more-menu')?.classList.remove('open');
+    }
+
+    function toggleListMoreMenu(ev) {
+      if (ev) ev.stopPropagation();
+      closeChatMoreMenu();
+      const menu = document.getElementById('list-more-menu');
+      if (!menu) return;
+      menu.classList.toggle('open');
+    }
+
+    function closeListMoreMenu() {
+      document.getElementById('list-more-menu')?.classList.remove('open');
     }
 
     function handleMsgBubbleTap(ev, rowEl) {
@@ -2427,6 +2611,10 @@
           ? '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
           : '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
       }
+      const tSub = document.getElementById('settings-theme-sub');
+      const tPill = document.getElementById('settings-theme-pill');
+      if (tSub) tSub.textContent = t === 'dark' ? 'Dark mode active' : 'Light mode active';
+      if (tPill) tPill.textContent = t === 'dark' ? 'Dark' : 'Light';
     }
 
     function toggleTheme() {
@@ -2730,6 +2918,9 @@
     const bulkSelectedChats = new Set();
     let _longPressTimer = null;
     let _longPressFired = false;
+    let _longPressSuppressUntil = 0;
+    let _longPressPointerType = '';
+    let _touchHoldingRow = false;
     let _longPressStartX = 0;
     let _longPressStartY = 0;
 
@@ -2793,6 +2984,40 @@
       }
     }
 
+    function _patchBulkRowVisualInPlace(chatId, isBulk) {
+      const box = document.getElementById('device-list');
+      if (!box) return false;
+      const rows = box.querySelectorAll('.chat-row[data-chat-id]');
+      for (const row of rows) {
+        if (row.getAttribute('data-chat-id') !== chatId) continue;
+        row.classList.toggle('bulk-selected', isBulk);
+        const avWrap = row.querySelector('.chat-row-avatar');
+        if (avWrap) {
+          const oldChk = avWrap.querySelector('.chat-sel-check');
+          const oldDot = avWrap.querySelector('.online-dot');
+          if (isBulk) {
+            if (oldDot) oldDot.remove();
+            if (!oldChk) {
+              const sp = document.createElement('span');
+              sp.className = 'chat-sel-check';
+              sp.innerHTML = '&#10003;';
+              avWrap.appendChild(sp);
+            }
+          } else {
+            if (oldChk) oldChk.remove();
+            const peer = knownPeers.find(p => p.ip === chatId);
+            if (peer && !peer.manual && peer.online !== false && !peer.isGroup && !avWrap.querySelector('.online-dot')) {
+              const dot = document.createElement('span');
+              dot.className = 'online-dot';
+              avWrap.appendChild(dot);
+            }
+          }
+        }
+        return true;
+      }
+      return false;
+    }
+
     function exitBulkSelectMode() {
       if (!bulkSelectedChats.size) return;
       bulkSelectedChats.clear();
@@ -2803,24 +3028,36 @@
 
     function toggleBulkSelectChat(chatId) {
       if (!chatId) return;
-      if (bulkSelectedChats.has(chatId)) bulkSelectedChats.delete(chatId);
-      else bulkSelectedChats.add(chatId);
+      const nextSelected = !bulkSelectedChats.has(chatId);
+      if (nextSelected) bulkSelectedChats.add(chatId);
+      else bulkSelectedChats.delete(chatId);
       _updateBulkSelectBar();
-      lastDeviceListSig = '';
-      renderDeviceList();
+      // Patch DOM in-place so mobile touch-hold never destroys the pressed row mid-gesture
+      if (!_patchBulkRowVisualInPlace(chatId, nextSelected)) {
+        lastDeviceListSig = '';
+        renderDeviceList();
+      } else {
+        // Keep signature dirty only after touch lifts so background polls don't re-render mid-hold
+        if (!_touchHoldingRow) lastDeviceListSig = '';
+      }
     }
 
     function onChatRowPointerDown(ev, chatId) {
       if (ev.button !== undefined && ev.button !== 0) return;
+      _longPressPointerType = ev.pointerType || '';
+      _touchHoldingRow = (_longPressPointerType === 'touch' || _longPressPointerType === 'pen');
       _longPressFired = false;
       _longPressStartX = ev.clientX || 0;
       _longPressStartY = ev.clientY || 0;
       clearTimeout(_longPressTimer);
       _longPressTimer = setTimeout(() => {
+        _longPressTimer = null;
         _longPressFired = true;
+        // Suppress native mobile contextmenu + synthetic click after finger lift
+        _longPressSuppressUntil = Date.now() + 900;
         try { navigator.vibrate?.(18); } catch (e) {}
         toggleBulkSelectChat(chatId);
-      }, 420);
+      }, 450);
     }
 
     function onChatRowPointerMove(ev) {
@@ -2836,18 +3073,34 @@
     function onChatRowPointerUp() {
       clearTimeout(_longPressTimer);
       _longPressTimer = null;
+      if (_longPressFired) {
+        // Keep click suppression alive briefly after finger lifts so synthetic click doesn't deselect
+        _longPressSuppressUntil = Math.max(_longPressSuppressUntil, Date.now() + 450);
+      }
+      _touchHoldingRow = false;
     }
 
     function onChatRowContextMenu(ev, chatId) {
       ev.preventDefault();
+      ev.stopPropagation();
+      // On mobile touch, long-press fires BOTH our pointer timer AND native contextmenu (~50-120ms later).
+      // Ignoring touch contextmenu prevents the instant select -> deselect flicker.
+      if (_longPressFired || _touchHoldingRow || _longPressPointerType === 'touch' || Date.now() < _longPressSuppressUntil) {
+        clearTimeout(_longPressTimer);
+        _longPressTimer = null;
+        return;
+      }
       clearTimeout(_longPressTimer);
       _longPressTimer = null;
+      _longPressSuppressUntil = Date.now() + 350;
       toggleBulkSelectChat(chatId);
     }
 
     function onChatRowClick(ev, chatId) {
-      if (_longPressFired) {
+      if (_longPressFired || Date.now() < _longPressSuppressUntil) {
         _longPressFired = false;
+        ev?.preventDefault?.();
+        ev?.stopPropagation?.();
         return;
       }
       if (bulkSelectedChats.size > 0) {
@@ -3329,6 +3582,7 @@
         const unr = unreadByConv.get(p.ip) || 0;
         return [p.ip, p.port, p.hostname, p.avatar_url ? p.avatar_url.length : 0, p.isGroup, p.member_count, p.online, p.last_seen, p.archived, p.locked, isChatPinned(p.ip), bulkSelectedChats.has(p.ip), selectedPeers.some(s => s.ip === p.ip), lm?.id, lm?.text, lm?.ts, unr];
       }));
+      if (_touchHoldingRow) return;
       if (listSig === lastDeviceListSig) return;
       lastDeviceListSig = listSig;
       box.innerHTML = filtered.map(p => {
@@ -7632,6 +7886,7 @@
 
       document.addEventListener('click', (ev) => {
         if (!ev.target.closest('.hdr-more-wrap')) closeChatMoreMenu();
+        if (!ev.target.closest('.list-more-wrap')) closeListMoreMenu();
         if (!ev.target.closest('.msg-row')) {
           document.querySelectorAll('.msg-row.touch-active').forEach(el => el.classList.remove('touch-active'));
         }
@@ -7643,6 +7898,11 @@
           if (ev.key === 'Escape') closeMediaLightbox();
           else if (ev.key === 'ArrowLeft') stepLightbox(-1);
           else if (ev.key === 'ArrowRight') stepLightbox(1);
+          return;
+        }
+        const sm = document.getElementById('settings-modal');
+        if (sm && sm.classList.contains('open') && ev.key === 'Escape') {
+          closeSettingsModal();
           return;
         }
         const ap = document.getElementById('attach-preview');
@@ -9781,6 +10041,237 @@
       _renderWallpaperPreview();
       await applyChatWallpaper();
       notify('Wallpaper Reset', 'Restored default chat background on this device.', 'info', 2500);
+    }
+
+    // ------------------------------------------------------------------
+    // WhatsApp-Style Categorized Settings Hub & All-Chats Media Browser
+    // ------------------------------------------------------------------
+    let settingsMediaFilter = 'all';
+    let settingsMediaCache = [];
+
+    function _collectAllLocalMediaItems() {
+      const seen = new Set();
+      const out = [];
+      const pushMsg = (m, chatLabel) => {
+        if (!m || !m.id || seen.has(m.id)) return;
+        const isVoice = Boolean(m.voice_b64 || m.kind === 'voice');
+        const isFile = m.kind === 'file' || Boolean(m.file_name);
+        if (!isVoice && !isFile) return;
+        seen.add(m.id);
+        const mime = inferFileMime(m.file_name, m.file_mime);
+        let cat = 'docs';
+        if (isVoice) cat = 'voice';
+        else if (mime.startsWith('image/') || mime.startsWith('video/')) cat = 'media';
+        out.push({
+          id: m.id,
+          msg: m,
+          cat,
+          mime,
+          name: m.file_name || (isVoice ? `Voice note (${m.voice_dur || 0}s)` : 'File'),
+          size: Number(m.file_size || 0),
+          ts: m.ts || '',
+          chatLabel: chatLabel || (m.direction === 'out' ? 'Sent' : (m.sender_name || 'Chat')),
+        });
+      };
+      (allMessages || []).forEach(m => {
+        let lbl = m.sender_name || 'Chat';
+        if (m.conv_type === 'group' && m.group_id) {
+          const g = (cloudGroups || []).find(x => x.id === m.group_id);
+          lbl = g ? g.name : 'Group';
+        } else if (m.direction === 'out') {
+          const peerId = m.recipient_id || m.peer || '';
+          const p = knownPeers.find(x => x.ip === peerId);
+          lbl = p ? `To ${p.hostname}` : 'Sent';
+        }
+        pushMsg(m, lbl);
+      });
+      return out.reverse();
+    }
+
+    function refreshSettingsSummary() {
+      const av = document.getElementById('settings-prof-avatar');
+      if (av) setAvatarEl(av, myDisplayName, myAvatarUrl);
+      const nm = document.getElementById('settings-prof-name');
+      if (nm) nm.textContent = myDisplayName || 'My Device';
+      const ab = document.getElementById('settings-prof-about');
+      if (ab) ab.textContent = myAboutText || 'Available on LANShare';
+
+      const curTheme = document.documentElement.getAttribute('data-theme') || 'light';
+      const tSub = document.getElementById('settings-theme-sub');
+      const tPill = document.getElementById('settings-theme-pill');
+      if (tSub) tSub.textContent = curTheme === 'dark' ? 'Dark mode active' : 'Light mode active';
+      if (tPill) tPill.textContent = curTheme === 'dark' ? 'Dark' : 'Light';
+
+      const wpMap = _readWallpaperMap();
+      const wpCnt = Object.keys(wpMap || {}).length;
+      const wpSub = document.getElementById('settings-wallpaper-sub');
+      if (wpSub) {
+        wpSub.textContent = wpCnt > 0
+          ? `Local only · ${wpCnt} custom background(s) saved on this device`
+          : 'Local only · Custom photo or WhatsApp presets';
+      }
+
+      const bkSub = document.getElementById('settings-backup-sub');
+      if (bkSub) {
+        const savedEmail = localStorage.getItem('lanshare_backup_email') || '';
+        const autoOn = localStorage.getItem('lanshare_backup_auto') === '1';
+        bkSub.textContent = savedEmail
+          ? `${savedEmail}${autoOn ? ' · Auto-backup ON' : ' · Linked'}`
+          : 'Link Gmail to save & restore encrypted chats';
+      }
+
+      const e2Sub = document.getElementById('settings-e2ee-sub');
+      if (e2Sub) {
+        e2Sub.textContent = myE2eeFingerprint
+          ? `Active · Key ${myE2eeFingerprint}`
+          : 'ECDH P-256 + AES-256-GCM end-to-end encryption';
+      }
+
+      settingsMediaCache = _collectAllLocalMediaItems();
+      const mPill = document.getElementById('settings-media-pill');
+      const mSub = document.getElementById('settings-media-sub');
+      if (mPill) mPill.textContent = String(settingsMediaCache.length);
+      if (mSub) {
+        const imgCnt = settingsMediaCache.filter(x => x.cat === 'media').length;
+        const docCnt = settingsMediaCache.filter(x => x.cat === 'docs').length;
+        const vCnt = settingsMediaCache.filter(x => x.cat === 'voice').length;
+        mSub.textContent = settingsMediaCache.length
+          ? `${imgCnt} media · ${docCnt} file(s) · ${vCnt} voice`
+          : 'Photos, videos, voice notes & documents from all chats';
+      }
+
+      const dlSub = document.getElementById('settings-downloads-sub');
+      if (dlSub) {
+        const saveDirVal = document.getElementById('save-dir')?.value || '';
+        dlSub.textContent = saveDirVal ? saveDirVal : (isCloudMode ? 'Browser Downloads folder & incoming transfers' : 'Manage incoming files and download location');
+      }
+
+      const hSub = document.getElementById('settings-history-sub');
+      if (hSub) {
+        hSub.textContent = (historyData && historyData.length)
+          ? `${historyData.length} transfer record(s)`
+          : 'Recent sent and received files';
+      }
+
+      const nSub = document.getElementById('settings-net-sub');
+      if (nSub) {
+        nSub.textContent = isCloudMode
+          ? `Cloud Room: ${cloudRoomCode || '--'}`
+          : `${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'} · ${document.getElementById('side-ip')?.textContent || '--'}`;
+      }
+
+      const admRow = document.getElementById('settings-admin-row');
+      if (admRow) admRow.style.display = window.__SA_API__ ? 'flex' : 'none';
+    }
+
+    function openSettingsModal() {
+      closeListMoreMenu();
+      closeChatMoreMenu();
+      showSettingsHomePane();
+      refreshSettingsSummary();
+      document.getElementById('settings-modal')?.classList.add('open');
+    }
+
+    function closeSettingsModal() {
+      document.getElementById('settings-modal')?.classList.remove('open');
+    }
+
+    function showSettingsHomePane() {
+      const home = document.getElementById('settings-home-pane');
+      const med = document.getElementById('settings-media-pane');
+      const back = document.getElementById('settings-back-btn');
+      const title = document.getElementById('settings-modal-title');
+      const sub = document.getElementById('settings-modal-sub');
+      if (home) home.style.display = 'block';
+      if (med) med.style.display = 'none';
+      if (back) back.style.display = 'none';
+      if (title) title.textContent = 'Settings';
+      if (sub) sub.textContent = 'Appearance, backup, wallpaper, media & downloads';
+    }
+
+    function openSettingsMediaPane() {
+      settingsMediaCache = _collectAllLocalMediaItems();
+      const home = document.getElementById('settings-home-pane');
+      const med = document.getElementById('settings-media-pane');
+      const back = document.getElementById('settings-back-btn');
+      const title = document.getElementById('settings-modal-title');
+      const sub = document.getElementById('settings-modal-sub');
+      if (home) home.style.display = 'none';
+      if (med) med.style.display = 'block';
+      if (back) back.style.display = 'inline-flex';
+      if (title) title.textContent = 'Media Files & Downloads';
+      if (sub) sub.textContent = `${settingsMediaCache.length} shared file(s) & media items across your chats`;
+      setSettingsMediaFilter('all');
+    }
+
+    function setSettingsMediaFilter(filter) {
+      settingsMediaFilter = ['all', 'media', 'docs', 'voice'].includes(filter) ? filter : 'all';
+      ['all', 'media', 'docs', 'voice'].forEach(k => {
+        document.getElementById('sm-tab-' + k)?.classList.toggle('active', settingsMediaFilter === k);
+      });
+      _renderSettingsMediaList();
+    }
+
+    function _renderSettingsMediaList() {
+      const box = document.getElementById('settings-media-list');
+      if (!box) return;
+      const items = settingsMediaFilter === 'all'
+        ? settingsMediaCache
+        : settingsMediaCache.filter(x => x.cat === settingsMediaFilter);
+      if (!items.length) {
+        box.innerHTML = `<div class="metric-sub" style="padding:20px;text-align:center;">No ${settingsMediaFilter === 'all' ? 'media or files' : settingsMediaFilter} found in your local chats yet.</div>`;
+        return;
+      }
+      box.innerHTML = items.map((it) => {
+        const idx = settingsMediaCache.indexOf(it);
+        const m = it.msg;
+        const sizeLbl = it.size > 0 ? `${(it.size / (1024 * 1024) >= 1 ? (it.size / (1024 * 1024)).toFixed(1) + ' MB' : Math.max(1, Math.round(it.size / 1024)) + ' KB')}` : '';
+        const previewSrc = m.file_b64
+          ? `data:${it.mime};base64,${m.file_b64}`
+          : (decryptedMediaUrls.get(m.id) || m.preview_url || '');
+        const thumb = (it.cat === 'media' && it.mime.startsWith('image/') && previewSrc)
+          ? `<img src="${esc(previewSrc)}" alt="" class="sm-thumb-img" />`
+          : `<span class="sm-thumb-ico">${it.cat === 'voice' ? '&#127908;' : (it.cat === 'media' ? '&#127916;' : '&#128196;')}</span>`;
+        return `
+          <div class="sm-file-row">
+            <div class="sm-file-main" onclick="${it.cat === 'media' ? `openSettingsMediaPreview(${idx})` : `downloadSettingsMediaItem(${idx})`}">
+              ${thumb}
+              <div style="min-width:0;flex:1;">
+                <div class="sm-file-name">${esc(it.name)}</div>
+                <div class="metric-sub" style="font-size:0.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(it.chatLabel)}${sizeLbl ? ' · ' + sizeLbl : ''}${it.ts ? ' · ' + esc(it.ts) : ''}</div>
+              </div>
+            </div>
+            <button type="button" class="btn secondary sm" onclick="downloadSettingsMediaItem(${idx})">Save</button>
+          </div>`;
+      }).join('');
+    }
+
+    async function openSettingsMediaPreview(idx) {
+      const it = settingsMediaCache[idx];
+      if (!it || !it.msg) return;
+      closeSettingsModal();
+      await openMediaLightbox(it.msg.id);
+    }
+
+    async function downloadSettingsMediaItem(idx) {
+      const it = settingsMediaCache[idx];
+      if (!it || !it.msg) return;
+      const m = it.msg;
+      if (m.encrypted && m.file_id && typeof downloadDecryptedCloudFile === 'function') {
+        await downloadDecryptedCloudFile(m.id);
+        return;
+      }
+      const href = m.file_b64
+        ? `data:${it.mime};base64,${m.file_b64}`
+        : (m.voice_b64 ? `data:${m.voice_mime || 'audio/webm'};base64,${m.voice_b64}` : (decryptedMediaUrls.get(m.id) || m.download_url || m.preview_url || ''));
+      if (!href) {
+        notify('Download Unavailable', 'This file is no longer cached on this device.', 'warn', 2800);
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = it.name || 'download';
+      a.click();
     }
 
     (function init() {

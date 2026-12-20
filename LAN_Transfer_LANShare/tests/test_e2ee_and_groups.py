@@ -598,5 +598,19 @@ def test_dedup_groups_meet_ring_and_instant_local_invariants(tmp_path: Path):
         "upgradeCallToMeetingLink",
         "meet_ring",
         "remoteStreamVersion",
+        "_longPressSuppressUntil",
+        "_patchBulkRowVisualInPlace",
+        "_touchHoldingRow",
+        'id="settings-modal"',
+        'id="top-settings-btn"',
+        "openSettingsModal",
+        "openSettingsMediaPane",
+        "Background Wallpaper",
+        "Chat Backup",
+        "Media Files",
+        "Downloads &amp; Save Folder",
     ):
         assert token in html
+    # Navbar declutter invariant: wallpaper & backup controls live in Settings, not scattered in the navbar
+    for removed_clutter in ('id="wallpaper-rail-btn"', 'id="backup-rail-btn"', 'id="backup-hdr-btn"'):
+        assert removed_clutter not in html
