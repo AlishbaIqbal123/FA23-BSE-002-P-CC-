@@ -709,8 +709,37 @@ body.cloud-mode .transfer-strip:not(:has(.tx-mini.show)) {
   transition: width 0.2s ease;
 }
 
-/* Chat Messages Stream */
+/* Chat Messages Stream + Local-Only Wallpaper Stage */
+.chat-stream-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--chat-bg);
+}
+.chat-wallpaper-layer,
+.chat-wallpaper-dim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: none;
+}
+.chat-stream-stage.has-wallpaper .chat-wallpaper-layer {
+  display: block;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  z-index: 0;
+}
+.chat-stream-stage.has-wallpaper .chat-wallpaper-dim {
+  display: block;
+  z-index: 1;
+}
 .chat-stream {
+  position: relative;
+  z-index: 2;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -723,6 +752,10 @@ body.cloud-mode .transfer-strip:not(:has(.tx-mini.show)) {
   gap: 8px;
   background-image: radial-gradient(rgba(134, 150, 160, 0.14) 1px, transparent 1px);
   background-size: 22px 22px;
+}
+.chat-stream-stage.has-wallpaper .chat-stream {
+  background-image: none;
+  background-color: transparent;
 }
 
 .msg-row {
@@ -3289,4 +3322,97 @@ body.in-call-ui .toast-stack {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+/* WhatsApp Local-Only Chat Wallpaper Modal */
+.wp-preview-box {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  min-height: 126px;
+  display: flex;
+  align-items: center;
+  padding: 14px;
+}
+.wp-preview-bg,
+.wp-preview-dim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.wp-preview-bg {
+  background: var(--chat-bg);
+  background-size: cover;
+  background-position: center;
+  z-index: 0;
+}
+.wp-preview-dim {
+  z-index: 1;
+}
+.wp-preview-bubbles {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wp-sample-bubble {
+  max-width: 82%;
+  padding: 7px 12px;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+.wp-sample-bubble.in {
+  align-self: flex-start;
+  background: var(--bubble-in);
+  color: var(--bubble-in-text);
+  border-top-left-radius: 3px;
+}
+.wp-sample-bubble.out {
+  align-self: flex-end;
+  background: var(--bubble-out);
+  color: var(--bubble-out-text);
+  border-top-right-radius: 3px;
+}
+.wp-presets-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+}
+.wp-preset-tile {
+  position: relative;
+  height: 54px;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  cursor: pointer;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 4px;
+  transition: transform 0.12s, border-color 0.12s;
+}
+.wp-preset-tile:hover {
+  transform: translateY(-1px);
+  border-color: var(--wa-green);
+}
+.wp-preset-tile.active {
+  border-color: var(--wa-green);
+  box-shadow: 0 0 0 2px var(--wa-green-soft);
+}
+.wp-preset-lbl {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(11, 20, 26, 0.62);
+  padding: 2px 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }

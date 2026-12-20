@@ -498,5 +498,18 @@ def test_whatsapp_24h_status_privacy_viewers_expiration_and_contact_info(tmp_pat
         "viewContactProfilePicFull",
         "status-strip",
         "contact-info-modal",
+        "wallpaper-modal",
+        "LocalWallpaperDB",
+        "WALLPAPER_PRESETS",
+        "openWallpaperModal",
+        "applyChatWallpaper",
+        "saveWallpaperSelectionUI",
+        "resetWallpaperSelectionUI",
+        "chat-wallpaper-layer",
     ):
         assert token in html
+    assert ".chat-wallpaper-layer" in css and ".wp-presets-grid" in css
+    # Strict local-only privacy invariant: server backend never stores or relays chat wallpapers
+    backend_dir = Path(__file__).resolve().parent.parent / "lanshare"
+    for py_name in ("cloud_room.py", "web_app.py", "neon_store.py"):
+        assert "wallpaper" not in (backend_dir / py_name).read_text(encoding="utf-8").lower()

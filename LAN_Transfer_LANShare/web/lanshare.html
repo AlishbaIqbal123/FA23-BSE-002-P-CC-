@@ -415,6 +415,7 @@
       <div class="row" style="justify-content:space-between;border-top:1px solid var(--border);padding-top:10px;">
         <div class="row">
           <button id="gi-rotate-btn" class="btn secondary sm" style="display:none;" onclick="rotateGroupKeyUI()">Rotate E2EE Key</button>
+          <button class="btn secondary sm" onclick="closeGroupInfoModal(); openWallpaperModal()">Wallpaper</button>
           <button class="btn secondary sm" onclick="openSecurityModal()">E2EE Security</button>
         </div>
         <div class="row">
@@ -631,6 +632,10 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
               <span>E2EE</span>
             </button>
+            <button class="ci-qa-btn" onclick="closeContactInfoModal(); openWallpaperModal()">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              <span>Wallpaper</span>
+            </button>
           </div>
         </div>
 
@@ -665,6 +670,67 @@
             <button id="ci-lock-btn" class="btn secondary sm" onclick="toggleActiveLock(); closeContactInfoModal()">Lock</button>
             <button class="btn danger sm" style="margin-left:auto;" onclick="if(confirm('Clear chat history with this contact?')){ clearChatHistory(); closeContactInfoModal(); }">Clear Chat</button>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WhatsApp-Style Local-Only Chat Background Wallpaper Modal -->
+  <div id="wallpaper-modal" class="modal-backdrop" onclick="if(event.target===this) closeWallpaperModal()">
+    <div class="modal-card wide" style="width:min(520px,95vw);">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Chat Wallpaper</div>
+          <div class="metric-sub">Saved locally on this device only &mdash; never visible to the other person</div>
+        </div>
+        <button class="icon-btn" onclick="closeWallpaperModal()">&#10005;</button>
+      </div>
+
+      <div id="wp-scope-row" class="row" style="gap:6px;">
+        <button type="button" id="wp-scope-chat" class="f-pill active" onclick="setWallpaperScope('chat')">This Chat Only</button>
+        <button type="button" id="wp-scope-all" class="f-pill" onclick="setWallpaperScope('default')">All Chats (Default)</button>
+      </div>
+
+      <!-- Live WhatsApp Wallpaper Preview -->
+      <div id="wp-preview-box" class="wp-preview-box">
+        <div id="wp-preview-bg" class="wp-preview-bg"></div>
+        <div id="wp-preview-dim" class="wp-preview-dim"></div>
+        <div class="wp-preview-bubbles">
+          <div class="wp-sample-bubble in">Hey! Only you can see this wallpaper on your device.</div>
+          <div class="wp-sample-bubble out">Looks clean &amp; saved locally! &#10003;&#10003;</div>
+        </div>
+      </div>
+
+      <!-- Custom Local Photo Picker -->
+      <input id="wp-photo-input" type="file" accept="image/*" style="display:none;" onchange="handleWallpaperPhotoFile(this.files[0])" />
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn secondary sm" onclick="document.getElementById('wp-photo-input').click()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          Choose Photo from Device
+        </button>
+        <span class="metric-sub" style="font-size:0.74rem;">Stored privately in local browser storage</span>
+      </div>
+
+      <!-- Wallpaper Dimming Slider -->
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        <div class="row" style="justify-content:space-between;">
+          <span style="font-size:0.8rem;font-weight:700;">Wallpaper Dimming</span>
+          <span id="wp-dim-val" class="metric-sub" style="font-family:Consolas,monospace;">18%</span>
+        </div>
+        <input id="wp-dim-slider" type="range" min="0" max="75" value="18" style="width:100%;padding:0;accent-color:var(--wa-green);" oninput="onWallpaperDimChange(this.value)" />
+      </div>
+
+      <!-- Built-In WhatsApp Presets Grid -->
+      <div>
+        <div style="font-size:0.78rem;font-weight:700;color:var(--muted);margin-bottom:6px;">WhatsApp Solid &amp; Gradient Presets</div>
+        <div id="wp-presets-grid" class="wp-presets-grid"></div>
+      </div>
+
+      <div class="row" style="justify-content:space-between;border-top:1px solid var(--border);padding-top:10px;">
+        <button type="button" class="btn secondary sm" onclick="resetWallpaperSelectionUI()">Reset to Default</button>
+        <div class="row" style="gap:8px;">
+          <button type="button" class="btn secondary sm" onclick="closeWallpaperModal()">Cancel</button>
+          <button type="button" class="btn sm" onclick="saveWallpaperSelectionUI()">Set Wallpaper</button>
         </div>
       </div>
     </div>
@@ -710,6 +776,9 @@
       </div>
 
       <div class="rail-group">
+        <button id="wallpaper-rail-btn" class="rail-btn" title="Chat Wallpaper (Local Only)" onclick="openWallpaperModal()">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        </button>
         <button id="backup-rail-btn" class="rail-btn" title="Gmail Chat Backup &amp; Restore" onclick="openBackupModal()">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><polyline points="12 13 12 17"/><polyline points="9 15 12 12 15 15"/></svg>
         </button>
@@ -986,6 +1055,9 @@
               <button id="hdr-test-btn" class="btn secondary sm hdr-secondary" onclick="testPeerConnection()">Test</button>
               <button id="hdr-archive-btn" class="btn secondary sm hdr-secondary" onclick="toggleActiveArchive()">Archive</button>
               <button id="hdr-lock-btn" class="btn secondary sm hdr-secondary" onclick="toggleActiveLock()">Lock</button>
+              <button id="hdr-wallpaper-btn" class="btn secondary sm hdr-secondary" title="Chat Wallpaper (Local Only)" onclick="openWallpaperModal()">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              </button>
               <div class="hdr-more-wrap">
                 <button id="hdr-more-btn" class="icon-btn hdr-more-btn" title="More Options" aria-label="More Options" onclick="toggleChatMoreMenu(event)">
                   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="19" r="1.4" fill="currentColor"/></svg>
@@ -993,6 +1065,7 @@
                 <div id="chat-more-menu" class="chat-more-menu" role="menu">
                   <button id="menu-contact-info" class="chat-more-item" onclick="closeChatMoreMenu(); openActiveChatInfo()">Contact Info &amp; Media</button>
                   <button id="menu-group-info" class="chat-more-item" style="display:none;" onclick="closeChatMoreMenu(); openGroupInfoModal()">Group Info</button>
+                  <button class="chat-more-item" onclick="closeChatMoreMenu(); openWallpaperModal()">Chat Wallpaper</button>
                   <button class="chat-more-item" onclick="closeChatMoreMenu(); startGroupMeetingForActiveChat()">Start Meeting &amp; Link</button>
                   <button class="chat-more-item" onclick="closeChatMoreMenu(); startCall({ cam: false, screen: true })">Share Screen</button>
                   <button class="chat-more-item" onclick="closeChatMoreMenu(); startCall({ cam: true, screen: true })">Video + Screen Call</button>
@@ -1035,9 +1108,13 @@
             <span id="chat-frozen-text">This room is currently frozen (read-only) by Super Admin.</span>
           </div>
 
-          <!-- Messages Stream -->
-          <div id="chat-messages" class="chat-stream">
-            <div class="metric-sub" style="margin:auto;">No messages yet. Say hello or send a file!</div>
+          <!-- Messages Stream with Strictly Local-Only Wallpaper Layer -->
+          <div id="chat-stream-stage" class="chat-stream-stage">
+            <div id="chat-wallpaper-layer" class="chat-wallpaper-layer"></div>
+            <div id="chat-wallpaper-dim" class="chat-wallpaper-dim"></div>
+            <div id="chat-messages" class="chat-stream">
+              <div class="metric-sub" style="margin:auto;">No messages yet. Say hello or send a file!</div>
+            </div>
           </div>
 
           <!-- WhatsApp-Style Composer -->
@@ -3029,6 +3106,7 @@
       }
       if (wel) wel.style.display = 'none';
       if (act) act.style.display = 'flex';
+      if (typeof applyChatWallpaper === 'function') applyChatWallpaper();
 
       const av = document.getElementById('active-peer-avatar');
       const nm = document.getElementById('active-peer-name');
@@ -9071,6 +9149,336 @@
             </div>
           </a>`).join('')}</div>`;
       }
+    }
+
+    /* ---- Strictly Local-Only WhatsApp Chat Background Wallpaper (Never Synced to Server/Peers) ---- */
+    const WP_META_KEY = 'lanshare_chat_wallpapers_v1';
+    const WALLPAPER_PRESETS = [
+      { id: 'default', label: 'Default', css: '' },
+      { id: 'wa-sand', label: 'Classic Sand', css: 'linear-gradient(135deg, #efeae2 0%, #e5ddd5 100%)' },
+      { id: 'wa-mint', label: 'Soft Mint', css: 'linear-gradient(135deg, #d8f3dc 0%, #b7e4c7 100%)' },
+      { id: 'wa-teal', label: 'Deep Forest', css: 'linear-gradient(145deg, #0b2e26 0%, #005c4b 55%, #008069 100%)' },
+      { id: 'wa-ocean', label: 'Midnight Ocean', css: 'linear-gradient(145deg, #0b141a 0%, #0f2942 55%, #164e63 100%)' },
+      { id: 'wa-dusk', label: 'Lavender Dusk', css: 'linear-gradient(145deg, #1e1b4b 0%, #4c1d95 55%, #7e22ce 100%)' },
+      { id: 'wa-rose', label: 'Rose Twilight', css: 'linear-gradient(145deg, #3b0764 0%, #831843 55%, #be185d 100%)' },
+      { id: 'wa-sunset', label: 'Warm Sunset', css: 'linear-gradient(145deg, #7c2d12 0%, #c2410c 55%, #d97706 100%)' },
+      { id: 'wa-slate', label: 'Slate Minimal', css: 'linear-gradient(145deg, #111b21 0%, #1f2c34 60%, #2a3942 100%)' },
+      { id: 'wa-sky', label: 'Soft Sky', css: 'linear-gradient(135deg, #e0f2fe 0%, #bae6fd 55%, #dbeafe 100%)' },
+    ];
+
+    const LocalWallpaperDB = {
+      _dbPromise: null,
+      _open() {
+        if (!window.indexedDB) return Promise.resolve(null);
+        if (this._dbPromise) return this._dbPromise;
+        this._dbPromise = new Promise((resolve) => {
+          try {
+            const req = indexedDB.open('LANShareLocalWallpapers', 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains('wallpapers')) db.createObjectStore('wallpapers');
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
+          } catch (e) { resolve(null); }
+        });
+        return this._dbPromise;
+      },
+      async putImage(key, dataUrl) {
+        const db = await this._open();
+        if (db) {
+          const ok = await new Promise((resolve) => {
+            try {
+              const tx = db.transaction('wallpapers', 'readwrite');
+              tx.objectStore('wallpapers').put(dataUrl, key);
+              tx.oncomplete = () => resolve(true);
+              tx.onerror = () => resolve(false);
+            } catch (e) { resolve(false); }
+          });
+          if (ok) return true;
+        }
+        try { localStorage.setItem(`lanshare_wp_img_${key}`, dataUrl); return true; } catch (e) { return false; }
+      },
+      async getImage(key) {
+        const db = await this._open();
+        if (db) {
+          const val = await new Promise((resolve) => {
+            try {
+              const tx = db.transaction('wallpapers', 'readonly');
+              const req = tx.objectStore('wallpapers').get(key);
+              req.onsuccess = () => resolve(req.result || '');
+              req.onerror = () => resolve('');
+            } catch (e) { resolve(''); }
+          });
+          if (val) return val;
+        }
+        try { return localStorage.getItem(`lanshare_wp_img_${key}`) || ''; } catch (e) { return ''; }
+      },
+      async deleteImage(key) {
+        const db = await this._open();
+        if (db) {
+          await new Promise((resolve) => {
+            try {
+              const tx = db.transaction('wallpapers', 'readwrite');
+              tx.objectStore('wallpapers').delete(key);
+              tx.oncomplete = () => resolve(true);
+              tx.onerror = () => resolve(false);
+            } catch (e) { resolve(false); }
+          });
+        }
+        try { localStorage.removeItem(`lanshare_wp_img_${key}`); } catch (e) {}
+      },
+    };
+
+    const _wpImgMemCache = new Map();
+    let wpEditScope = 'chat'; // 'chat' | 'default'
+    let wpDraft = { type: 'default', presetId: 'default', dim: 18, customDataUrl: '' };
+
+    function _readWallpaperMap() {
+      try {
+        const obj = JSON.parse(localStorage.getItem(WP_META_KEY) || '{}');
+        return (obj && typeof obj === 'object') ? obj : {};
+      } catch (e) { return {}; }
+    }
+    function _saveWallpaperMap(map) {
+      try { localStorage.setItem(WP_META_KEY, JSON.stringify(map)); } catch (e) {}
+    }
+    function _activeWallpaperConvKey() {
+      if (!selectedPeers.length) return '';
+      const s = selectedPeers[0];
+      return (s.isGroup || s.chatType === 'group') ? `group:${s.ip}` : `chat:${s.ip}`;
+    }
+
+    function _compressWallpaperPhoto(file) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          try {
+            const maxDim = 1440;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              const sc = Math.min(maxDim / w, maxDim / h);
+              w = Math.max(1, Math.round(w * sc));
+              h = Math.max(1, Math.round(h * sc));
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            let out = canvas.toDataURL('image/webp', 0.84);
+            if (!out.startsWith('data:image/webp')) {
+              out = canvas.toDataURL('image/jpeg', 0.82);
+            }
+            URL.revokeObjectURL(url);
+            resolve(out);
+          } catch (e) {
+            URL.revokeObjectURL(url);
+            reject(e);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error('Could not read wallpaper image.'));
+        };
+        img.src = url;
+      });
+    }
+
+    async function _resolveWallpaperEntry(scopeKey) {
+      const map = _readWallpaperMap();
+      const rec = (scopeKey && map[scopeKey]) ? map[scopeKey] : map['default'];
+      if (!rec || rec.type === 'default') return null;
+      if (rec.type === 'image') {
+        const imgKey = rec.imgKey || scopeKey || 'default';
+        let dataUrl = _wpImgMemCache.get(imgKey) || '';
+        if (!dataUrl) {
+          dataUrl = await LocalWallpaperDB.getImage(imgKey);
+          if (dataUrl) _wpImgMemCache.set(imgKey, dataUrl);
+        }
+        if (!dataUrl) return null;
+        return { ...rec, dataUrl };
+      }
+      return rec;
+    }
+
+    async function applyChatWallpaper() {
+      const stage = document.getElementById('chat-stream-stage');
+      const layer = document.getElementById('chat-wallpaper-layer');
+      const dimEl = document.getElementById('chat-wallpaper-dim');
+      if (!stage || !layer || !dimEl) return;
+      const convKey = _activeWallpaperConvKey();
+      const entry = await _resolveWallpaperEntry(convKey);
+      if (!entry) {
+        stage.classList.remove('has-wallpaper');
+        layer.style.backgroundImage = '';
+        layer.style.background = '';
+        dimEl.style.background = 'transparent';
+        return;
+      }
+      stage.classList.add('has-wallpaper');
+      if (entry.type === 'image' && entry.dataUrl) {
+        layer.style.background = '';
+        layer.style.backgroundImage = `url("${entry.dataUrl}")`;
+      } else {
+        const preset = WALLPAPER_PRESETS.find(p => p.id === entry.presetId);
+        layer.style.backgroundImage = '';
+        layer.style.background = preset?.css || '';
+      }
+      const dim = Math.max(0, Math.min(75, Number(entry.dim ?? 18)));
+      dimEl.style.background = dim > 0 ? `rgba(0, 0, 0, ${(dim / 100).toFixed(2)})` : 'transparent';
+    }
+
+    async function openWallpaperModal() {
+      const hasChat = Boolean(_activeWallpaperConvKey());
+      const chatBtn = document.getElementById('wp-scope-chat');
+      if (chatBtn) {
+        chatBtn.style.display = hasChat ? 'inline-flex' : 'none';
+        const nm = selectedPeers[0]?.hostname || 'This Chat';
+        chatBtn.textContent = `This Chat (${nm.slice(0, 16)})`;
+      }
+      wpEditScope = hasChat ? 'chat' : 'default';
+      await _loadWallpaperDraftForScope();
+      document.getElementById('wallpaper-modal')?.classList.add('open');
+    }
+
+    function closeWallpaperModal() {
+      document.getElementById('wallpaper-modal')?.classList.remove('open');
+    }
+
+    async function setWallpaperScope(scope) {
+      wpEditScope = (scope === 'chat' && _activeWallpaperConvKey()) ? 'chat' : 'default';
+      await _loadWallpaperDraftForScope();
+    }
+
+    async function _loadWallpaperDraftForScope() {
+      document.getElementById('wp-scope-chat')?.classList.toggle('active', wpEditScope === 'chat');
+      document.getElementById('wp-scope-all')?.classList.toggle('active', wpEditScope === 'default');
+      const key = wpEditScope === 'chat' ? _activeWallpaperConvKey() : 'default';
+      const map = _readWallpaperMap();
+      const rec = map[key] || (wpEditScope === 'chat' ? map['default'] : null);
+      if (!rec || rec.type === 'default') {
+        wpDraft = { type: 'default', presetId: 'default', dim: 18, customDataUrl: '' };
+      } else if (rec.type === 'image') {
+        const imgKey = rec.imgKey || key;
+        const dataUrl = _wpImgMemCache.get(imgKey) || await LocalWallpaperDB.getImage(imgKey);
+        wpDraft = { type: dataUrl ? 'image' : 'default', presetId: 'default', dim: Number(rec.dim ?? 18), customDataUrl: dataUrl || '' };
+      } else {
+        wpDraft = { type: 'preset', presetId: rec.presetId || 'wa-sand', dim: Number(rec.dim ?? 18), customDataUrl: '' };
+      }
+      const sl = document.getElementById('wp-dim-slider');
+      if (sl) sl.value = String(wpDraft.dim);
+      if (document.getElementById('wp-dim-val')) document.getElementById('wp-dim-val').textContent = `${wpDraft.dim}%`;
+      const fInp = document.getElementById('wp-photo-input');
+      if (fInp) fInp.value = '';
+      _renderWallpaperPresetsGrid();
+      _renderWallpaperPreview();
+    }
+
+    function _renderWallpaperPresetsGrid() {
+      const grid = document.getElementById('wp-presets-grid');
+      if (!grid) return;
+      grid.innerHTML = WALLPAPER_PRESETS.map(p => {
+        const active = (wpDraft.type === 'default' && p.id === 'default') || (wpDraft.type === 'preset' && wpDraft.presetId === p.id);
+        const bgStyle = p.css ? `background:${p.css};` : 'background:var(--chat-bg);';
+        return `
+          <button type="button" class="wp-preset-tile${active ? ' active' : ''}" style="${bgStyle}" onclick="selectWallpaperPreset('${p.id}')">
+            <span class="wp-preset-lbl">${esc(p.label)}</span>
+          </button>`;
+      }).join('');
+    }
+
+    function _renderWallpaperPreview() {
+      const bg = document.getElementById('wp-preview-bg');
+      const dm = document.getElementById('wp-preview-dim');
+      if (!bg || !dm) return;
+      if (wpDraft.type === 'image' && wpDraft.customDataUrl) {
+        bg.style.background = '';
+        bg.style.backgroundImage = `url("${wpDraft.customDataUrl}")`;
+      } else if (wpDraft.type === 'preset') {
+        const preset = WALLPAPER_PRESETS.find(p => p.id === wpDraft.presetId);
+        bg.style.backgroundImage = '';
+        bg.style.background = preset?.css || 'var(--chat-bg)';
+      } else {
+        bg.style.backgroundImage = '';
+        bg.style.background = 'var(--chat-bg)';
+      }
+      dm.style.background = wpDraft.dim > 0 && wpDraft.type !== 'default'
+        ? `rgba(0, 0, 0, ${(wpDraft.dim / 100).toFixed(2)})`
+        : 'transparent';
+    }
+
+    function selectWallpaperPreset(presetId) {
+      if (presetId === 'default') {
+        wpDraft = { type: 'default', presetId: 'default', dim: wpDraft.dim, customDataUrl: '' };
+      } else {
+        wpDraft = { type: 'preset', presetId, dim: wpDraft.dim, customDataUrl: '' };
+      }
+      _renderWallpaperPresetsGrid();
+      _renderWallpaperPreview();
+    }
+
+    function onWallpaperDimChange(val) {
+      wpDraft.dim = Math.max(0, Math.min(75, Number(val || 0)));
+      if (document.getElementById('wp-dim-val')) document.getElementById('wp-dim-val').textContent = `${wpDraft.dim}%`;
+      _renderWallpaperPreview();
+    }
+
+    async function handleWallpaperPhotoFile(file) {
+      if (!file) return;
+      if (!String(file.type || '').startsWith('image/')) {
+        return notify('Invalid Image', 'Please select a photo (JPG, PNG, WebP, or GIF).', 'warn');
+      }
+      try {
+        const dataUrl = await _compressWallpaperPhoto(file);
+        wpDraft = { type: 'image', presetId: 'custom', dim: wpDraft.dim, customDataUrl: dataUrl };
+        _renderWallpaperPresetsGrid();
+        _renderWallpaperPreview();
+      } catch (e) {
+        notify('Wallpaper Error', String(e.message || e), 'err');
+      }
+    }
+
+    async function saveWallpaperSelectionUI() {
+      const targetKey = wpEditScope === 'chat' ? _activeWallpaperConvKey() : 'default';
+      if (!targetKey) return;
+      const map = _readWallpaperMap();
+      if (wpDraft.type === 'default') {
+        delete map[targetKey];
+        _wpImgMemCache.delete(targetKey);
+        await LocalWallpaperDB.deleteImage(targetKey);
+      } else if (wpDraft.type === 'image' && wpDraft.customDataUrl) {
+        const ok = await LocalWallpaperDB.putImage(targetKey, wpDraft.customDataUrl);
+        if (!ok) return notify('Storage Full', 'Could not save photo locally on this device.', 'err');
+        _wpImgMemCache.set(targetKey, wpDraft.customDataUrl);
+        map[targetKey] = { type: 'image', imgKey: targetKey, dim: wpDraft.dim };
+      } else {
+        await LocalWallpaperDB.deleteImage(targetKey);
+        _wpImgMemCache.delete(targetKey);
+        map[targetKey] = { type: 'preset', presetId: wpDraft.presetId, dim: wpDraft.dim };
+      }
+      _saveWallpaperMap(map);
+      await applyChatWallpaper();
+      closeWallpaperModal();
+      const scopeLbl = targetKey === 'default' ? 'all chats on this device' : 'this chat on your device only';
+      notify('Wallpaper Saved Locally', `Updated chat wallpaper for ${scopeLbl}.`, 'ok', 3200);
+    }
+
+    async function resetWallpaperSelectionUI() {
+      const targetKey = wpEditScope === 'chat' ? _activeWallpaperConvKey() : 'default';
+      if (!targetKey) return;
+      const map = _readWallpaperMap();
+      delete map[targetKey];
+      _saveWallpaperMap(map);
+      _wpImgMemCache.delete(targetKey);
+      await LocalWallpaperDB.deleteImage(targetKey);
+      wpDraft = { type: 'default', presetId: 'default', dim: 18, customDataUrl: '' };
+      _renderWallpaperPresetsGrid();
+      _renderWallpaperPreview();
+      await applyChatWallpaper();
+      notify('Wallpaper Reset', 'Restored default chat background on this device.', 'info', 2500);
     }
 
     (function init() {
