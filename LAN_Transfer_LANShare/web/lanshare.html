@@ -3551,6 +3551,7 @@
       renderDeviceList();
       updateActiveHeader();
       renderMessages(allMessages);
+      _markActiveChatSeenIfVisible();
     }
 
     function mobileBackToList() {
@@ -3565,6 +3566,7 @@
       renderDeviceList();
       updateActiveHeader();
       renderMessages(allMessages);
+      _markActiveChatSeenIfVisible();
     }
 
     function updateActiveHeader() {
@@ -3896,12 +3898,89 @@
       return SENDER_COLORS[Math.abs(h) % SENDER_COLORS.length];
     }
 
+    let _serverClockOffsetSec = 0;
+    let _cloudSendQueue = Promise.resolve();
+    const _seenAckedIds = new Set();
+
+    function _fmtLocalTimeNow() {
+      const d = new Date();
+      return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+    }
+
+    function _renderMsgTickHtml(m) {
+      if (m.direction !== 'out') return '';
+      if (m._failed || m.ok === false) {
+        return ' <span class="msg-ticks failed" title="Not sent">!</span>';
+      }
+      if (m._pending) {
+        return ' <span class="msg-ticks sending" title="Sending...">&#9719;</span>';
+      }
+      if (!isCloudMode) {
+        return ' <span class="msg-ticks delivered" title="Delivered">&#10003;&#10003;</span>';
+      }
+      const seenBy = (m.seen_by || []).filter(id => id && id !== m.sender_id);
+      const delivTo = (m.delivered_to || []).filter(id => id && id !== m.sender_id);
+      if (seenBy.length > 0) {
+        const tip = (m.conv_type === 'group' || m.group_id) ? `Seen by ${seenBy.length}` : 'Seen';
+        return ` <span class="msg-ticks seen" title="${tip}">&#10003;&#10003;</span>`;
+      }
+      if (delivTo.length > 0) {
+        return ' <span class="msg-ticks delivered" title="Delivered">&#10003;&#10003;</span>';
+      }
+      return ' <span class="msg-ticks sent" title="Sent">&#10003;</span>';
+    }
+
+    function _isChatPaneVisibleToUser() {
+      if (currentView !== 'chats') return false;
+      if (document.visibilityState !== 'visible') return false;
+      if (window.innerWidth <= 679 && !document.body.classList.contains('mobile-chat-open')) return false;
+      return true;
+    }
+
+    function _markActiveChatSeenIfVisible() {
+      if (!isCloudMode || !cloudRoom || !cloudClientId) return;
+      if (!_isChatPaneVisibleToUser()) return;
+      const target = _getActiveCloudTarget();
+      if (!target) return;
+      const toAck = [];
+      for (const m of (allMessages || [])) {
+        if (!m || !m.id || String(m.id).startsWith('tmp_')) continue;
+        if (m.sender_id === cloudClientId || m.sender_id === 'SYSTEM') continue;
+        const matches = target.type === 'group'
+          ? (m.group_id === target.id || m.conv_id === target.id)
+          : (m.conv_type === 'dm' && ((m.sender_id === target.id && m.recipient_id === cloudClientId) || (m.sender_id === cloudClientId && m.recipient_id === target.id)));
+        if (!matches) continue;
+        const alreadySeen = Array.isArray(m.seen_by) && m.seen_by.includes(cloudClientId);
+        if (!alreadySeen && !_seenAckedIds.has(m.id)) {
+          _seenAckedIds.add(m.id);
+          toAck.push(m.id);
+        }
+      }
+      if (!toAck.length) return;
+      fetch('/api/cloud/chat/seen', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          room: cloudRoom,
+          client_id: cloudClientId,
+          ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
+          message_ids: toAck,
+        }),
+      }).catch(() => {
+        toAck.forEach(id => _seenAckedIds.delete(id));
+      });
+    }
+
     function _msgRenderSig(m) {
       return JSON.stringify([
-        m.id, m.direction, m.kind, m.ok, m.text, m.caption || '',
+        m.id, m.direction, m.kind, m.ok, m._pending ? 1 : 0, m._failed ? 1 : 0,
+        m.text, m.caption || '',
         m.file_name || '', m.file_mime || '', m.edited ? 1 : 0, m.ts || '',
         Boolean(m.voice_b64), Boolean(m._e2ee || m.e2ee),
-        (m.delivered || []).length, decryptedMediaCache.get(m.id)?.status || '',
+        (m.delivered || []).length,
+        (m.delivered_to || []).length,
+        (m.seen_by || []).length,
+        decryptedMediaCache.get(m.id)?.status || '',
       ]);
     }
 
@@ -3920,7 +3999,7 @@
           </div>`;
       }
       const who = isOut ? 'You' : esc(m.sender_name || m.peer);
-      const check = isOut ? (m.ok ? ' <span class="msg-ticks">&#10003;&#10003;</span>' : ' !') : '';
+      const check = _renderMsgTickHtml(m);
       const editedTag = m.edited ? ' (edited)' : '';
       const lockTag = (m._e2ee || m.e2ee) ? ' &#128274;' : '';
       const senderTopHtml = (isGroupChat && !isOut)
@@ -4117,6 +4196,12 @@
         if (peerSet.has(m.peer)) return true;
         return (m.targets || []).some(t => peerSet.has(t.ip));
       });
+      // Always guarantee strict chronological order (oldest -> newest) so both sides match exact send pattern
+      list.sort((a, b) =>
+        (Number(a.created_at || 0) - Number(b.created_at || 0)) ||
+        String(a.ts || '').localeCompare(String(b.ts || '')) ||
+        String(a.id || '').localeCompare(String(b.id || ''))
+      );
       const activeProg = lastTxState.active
         ? { dir: 'out', file: lastTxState.file, stage: lastTxState.stage, pct: Number(lastTxState.percent || 0), mbps: lastTxState.mbps || 0, eta: lastTxState.eta_s || 0 }
         : (lastRxState.active && (!peerSet.size || peerSet.has(lastRxState.peer))
@@ -4230,6 +4315,7 @@
         curProgEl.remove();
       }
       if (nearBottom) box.scrollTop = box.scrollHeight;
+      _markActiveChatSeenIfVisible();
     }
 
     function useQuickMsg(text) {
@@ -4593,8 +4679,32 @@
       }
     }
 
+    function _maxConvCreatedAt(target) {
+      let maxTs = 0;
+      for (const m of (allMessages || [])) {
+        if (!m) continue;
+        const match = target?.type === 'group'
+          ? (m.group_id === target.id || m.conv_id === target.id)
+          : (m.conv_type === 'dm' && ((m.sender_id === cloudClientId && m.recipient_id === target?.id) || (m.sender_id === target?.id && m.recipient_id === cloudClientId)));
+        if (match) {
+          const ts = Number(m.created_at || 0);
+          if (ts > maxTs) maxTs = ts;
+        }
+      }
+      return maxTs;
+    }
+
+    function _removeTempCloudMessage(target, tmpId) {
+      if (!tmpId) return;
+      if (target?.type === 'group') {
+        const g = cloudGroupStore.get(target.id);
+        if (g && g._msgMap) g._msgMap.delete(tmpId);
+      } else {
+        cloudDmStore.delete(tmpId);
+      }
+    }
+
     async function sendChatMessageUI() {
-      if (chatSending) return;
       if (vttListening && speechRec) speechRec.stop();
       const inp = document.getElementById('chat-input');
       const text = (inp?.value || '').trim();
@@ -4603,10 +4713,11 @@
       if (isCloudMode) {
         const target = _getActiveCloudTarget();
         if (!target) return notify('Select Chat', 'Choose a person or group on the left first.', 'warn');
-        chatSending = true;
-        if (btn) btn.disabled = true;
-        try {
-          if (editingMsgId) {
+        if (editingMsgId) {
+          if (chatSending) return;
+          chatSending = true;
+          if (btn) btn.disabled = true;
+          try {
             const editId = editingMsgId;
             const orig = findMsgById(editId);
             const e2eeEnv = await _encryptPayloadForTarget(target, { text, reply_to: orig?.reply_to || null });
@@ -4633,39 +4744,77 @@
             }
             inp.value = '';
             cancelReplyOrEdit();
-            return;
+          } catch (e) {
+            notify('Edit Error', 'Connection issue while editing. Please try again.', 'err', 4000);
+          } finally {
+            chatSending = false;
+            if (btn) btn.disabled = false;
           }
-          const curReply = replyToMsg ? { ...replyToMsg } : null;
-          const e2eeEnv = await _encryptPayloadForTarget(target, { text, reply_to: curReply });
-          const r = await fetch('/api/cloud/chat/send', {
-            method: 'POST',
-            headers: {'Content-Type':'application/json'},
-            body: JSON.stringify({
-              room: cloudRoom,
-              client_id: cloudClientId,
-              sender_name: myDisplayName,
-              ...(target.type === 'group' ? { group_id: target.id } : { recipient_id: target.id }),
-              ...(e2eeEnv ? { e2ee: e2eeEnv } : { text, reply_to: curReply }),
-            }),
-          });
-          const d = await r.json().catch(() => ({}));
-          if (!r.ok) {
-            notify('Message Blocked', d.detail || 'Could not send message.', 'err', 4500);
-            return;
-          }
-          inp.value = '';
-          cancelReplyOrEdit();
-          if (d.message?.id) {
-            const patch = { text, reply_to: curReply };
-            if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${e2eeEnv.iv}`, patch);
-            _upsertCloudLocalMessage({ ...d.message, ...patch, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
-          }
-        } catch (e) {
-          notify('Send Error', 'Connection issue while sending. Please try again.', 'err', 4000);
-        } finally {
-          chatSending = false;
-          if (btn) btn.disabled = false;
+          return;
         }
+
+        // 0ms Optimistic Instant Send: clear input & show bubble immediately, serialize network sends in exact order
+        const curReply = replyToMsg ? { ...replyToMsg } : null;
+        const targetSnap = { ...target };
+        const tmpId = `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const optCreatedAt = Math.max(_maxConvCreatedAt(targetSnap) + 0.0005, (Date.now() / 1000) + _serverClockOffsetSec);
+        const optMsg = {
+          id: tmpId,
+          kind: 'text',
+          conv_type: targetSnap.type === 'group' ? 'group' : 'dm',
+          conv_id: targetSnap.type === 'group' ? targetSnap.id : '',
+          ...(targetSnap.type === 'group' ? { group_id: targetSnap.id } : { recipient_id: targetSnap.id }),
+          sender_id: cloudClientId,
+          sender_name: myDisplayName,
+          direction: 'out',
+          peer: cloudClientId,
+          text,
+          reply_to: curReply,
+          ts: _fmtLocalTimeNow(),
+          created_at: optCreatedAt,
+          ok: true,
+          _pending: true,
+          delivered_to: [],
+          seen_by: [],
+          _e2ee: Boolean(E2EE.available),
+          _decryptedOk: true,
+        };
+        inp.value = '';
+        cancelReplyOrEdit();
+        _upsertCloudLocalMessage(optMsg);
+
+        // Queue actual encrypt + POST serially so rapid messages arrive on server in exact 1 -> 2 -> 3 order
+        _cloudSendQueue = _cloudSendQueue.then(async () => {
+          try {
+            const e2eeEnv = await _encryptPayloadForTarget(targetSnap, { text, reply_to: curReply });
+            const r = await fetch('/api/cloud/chat/send', {
+              method: 'POST',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({
+                room: cloudRoom,
+                client_id: cloudClientId,
+                sender_name: myDisplayName,
+                ...(targetSnap.type === 'group' ? { group_id: targetSnap.id } : { recipient_id: targetSnap.id }),
+                ...(e2eeEnv ? { e2ee: e2eeEnv } : { text, reply_to: curReply }),
+              }),
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) {
+              _upsertCloudLocalMessage({ ...optMsg, ok: false, _pending: false, _failed: true });
+              notify('Message Blocked', d.detail || 'Could not send message.', 'err', 4500);
+              return;
+            }
+            _removeTempCloudMessage(targetSnap, tmpId);
+            if (d.message?.id) {
+              const patch = { text, reply_to: curReply };
+              if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${e2eeEnv.iv}`, patch);
+              _upsertCloudLocalMessage({ ...d.message, ...patch, _pending: false, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
+            }
+          } catch (e) {
+            _upsertCloudLocalMessage({ ...optMsg, ok: false, _pending: false, _failed: true });
+            notify('Send Error', 'Connection issue while sending. Please try again.', 'err', 4000);
+          }
+        });
         return;
       }
       if (editingMsgId) {
@@ -5598,8 +5747,17 @@
       } catch (e) {}
     }
 
+    function _unionStrArr(a, b) {
+      const s = new Set();
+      if (Array.isArray(a)) a.forEach(x => { if (x) s.add(String(x)); });
+      if (Array.isArray(b)) b.forEach(x => { if (x) s.add(String(x)); });
+      return Array.from(s);
+    }
+
     function _mergeMsgEntry(prev, incoming) {
       if (!prev) return incoming;
+      const mergedDelivered = _unionStrArr(prev.delivered_to, incoming.delivered_to);
+      const mergedSeen = _unionStrArr(prev.seen_by, incoming.seen_by);
       // Never overwrite a cleanly decrypted message with a transient placeholder or empty ciphertext text
       const prevClean = Boolean(prev._decryptedOk || (prev.text && !String(prev.text).startsWith('[Encrypted')));
       const incFallback = incoming._decryptedOk === false || (Boolean(incoming.e2ee) && (!incoming.text || String(incoming.text).startsWith('[Encrypted')));
@@ -5615,16 +5773,22 @@
           file_name: prev.file_name || incoming.file_name,
           file_mime: prev.file_mime || incoming.file_mime,
           file_iv: prev.file_iv || incoming.file_iv,
+          delivered_to: mergedDelivered,
+          seen_by: mergedSeen,
           _e2ee: Boolean(prev._e2ee || incoming._e2ee || incoming.e2ee),
           _decryptedOk: true,
         };
       }
-      return { ...prev, ...incoming };
+      return { ...prev, ...incoming, delivered_to: mergedDelivered, seen_by: mergedSeen };
     }
 
     function _rebuildAllMessagesFromStores() {
       const del = _readCloudDelSet();
-      const sortMsgs = (arr) => arr.sort((a, b) => (Number(a.created_at || 0) - Number(b.created_at || 0)) || String(a.ts || '').localeCompare(String(b.ts || '')));
+      const sortMsgs = (arr) => arr.sort((a, b) =>
+        (Number(a.created_at || 0) - Number(b.created_at || 0)) ||
+        String(a.ts || '').localeCompare(String(b.ts || '')) ||
+        String(a.id || '').localeCompare(String(b.id || ''))
+      );
       const dmList = [];
       for (const [id, m] of cloudDmStore.entries()) {
         if (!del.has(id)) dmList.push(m);
@@ -5854,6 +6018,9 @@
           if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `${cloudRoom}${E2EE.fingerprint ? ' · E2EE' : ''}`;
           const cr = await _fetchWithTimeout(`/api/cloud/status?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&display_name=${encodeURIComponent(myDisplayName)}&device_type=${isMobileUA ? 'mobile' : 'desktop'}`, {}, 10000);
           const cd = await cr.json().catch(() => ({}));
+          if (typeof cd.server_time === 'number' && cd.server_time > 0) {
+            _serverClockOffsetSec = cd.server_time - (Date.now() / 1000);
+          }
           // Handle incoming call / meeting ring signals IMMEDIATELY before heavier DOM updates
           if (Array.isArray(cd.rtc_signals) && cd.rtc_signals.length) {
             handleRtcSignals(cd.rtc_signals).catch(() => {});
@@ -6028,7 +6195,7 @@
             renderStatusStrip();
           }
           renderHistory();
-          setPollInterval((rtcPc || pendingOffer) ? 220 : (document.hidden ? 2000 : 650));
+          setPollInterval((rtcPc || pendingOffer) ? 220 : (document.hidden ? 1800 : 450));
           renderDeviceList();
           updateActiveHeader();
           renderMessages(allMessages);
@@ -8104,6 +8271,12 @@
       if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', syncViewportHeight, { passive: true });
       }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          _markActiveChatSeenIfVisible();
+        }
+      });
 
       document.addEventListener('click', (ev) => {
         if (!ev.target.closest('.hdr-more-wrap')) closeChatMoreMenu();

@@ -570,8 +570,24 @@ body {
 }
 
 .msg-ticks {
-  color: var(--wa-read);
+  color: var(--muted);
   font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.msg-ticks.sending {
+  color: var(--muted);
+  opacity: 0.72;
+  font-weight: 600;
+}
+.msg-ticks.sent,
+.msg-ticks.delivered {
+  color: var(--muted);
+}
+.msg-ticks.seen {
+  color: var(--wa-read);
+}
+.msg-ticks.failed {
+  color: var(--err);
 }
 
 .welcome-card {

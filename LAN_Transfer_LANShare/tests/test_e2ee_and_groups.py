@@ -723,3 +723,61 @@ def test_cross_instance_serverless_encrypted_file_and_chunked_download():
     dl2 = hub_c.get_file(fid2)
     assert dl2 is not None and dl2["complete"] is True
     assert dl2["chunks"][0] + dl2["chunks"][1] == part0 + part1
+
+
+def test_real_whatsapp_read_receipts_and_strict_chronological_order(tmp_path: Path):
+    """Verify messages start as Sent (not seen), advance to Delivered on poll (still not seen),
+    only become Seen when the receiver explicitly opens the chat (/api/cloud/chat/seen),
+    and always preserve exact chronological order between both participants."""
+    c, _hub, _admin = _make_env(tmp_path)
+
+    aid = c.post("/api/cloud/join", json={"room": "SEEN1", "display_name": "Alice"}).get_json()["client_id"]
+    bid = c.post("/api/cloud/join", json={"room": "SEEN1", "display_name": "Bob"}).get_json()["client_id"]
+
+    # Bob sends first, then Alice replies, then Bob sends again
+    m1 = c.post("/api/cloud/chat/send", json={"room": "SEEN1", "client_id": bid, "sender_name": "Bob", "recipient_id": aid, "text": "First from Bob"}).get_json()["message"]
+    assert m1["delivered_to"] == [] and m1["seen_by"] == []
+
+    m2 = c.post("/api/cloud/chat/send", json={"room": "SEEN1", "client_id": aid, "sender_name": "Alice", "recipient_id": bid, "text": "Second from Alice"}).get_json()["message"]
+    assert m2["delivered_to"] == [] and m2["seen_by"] == []
+
+    m3 = c.post("/api/cloud/chat/send", json={"room": "SEEN1", "client_id": bid, "sender_name": "Bob", "recipient_id": aid, "text": "Third from Bob"}).get_json()["message"]
+    assert m1["created_at"] < m2["created_at"] < m3["created_at"]
+
+    # Bob polls status WITHOUT opening Alice's chat -> m2 becomes DELIVERED, NOT SEEN
+    st_bob = c.get(f"/api/cloud/status?room=SEEN1&client_id={bid}").get_json()
+    assert isinstance(st_bob.get("server_time"), (int, float))
+    assert [m["id"] for m in st_bob["dm_messages"]] == [m1["id"], m2["id"], m3["id"]]
+    m2_after_poll = [m for m in st_bob["dm_messages"] if m["id"] == m2["id"]][0]
+    assert bid in m2_after_poll["delivered_to"]
+    assert m2_after_poll["seen_by"] == []
+
+    # Alice checks status -> m2 shows delivered (gray double tick), NOT seen (blue)
+    st_alice_before = c.get(f"/api/cloud/status?room=SEEN1&client_id={aid}").get_json()
+    assert [m["id"] for m in st_alice_before["dm_messages"]] == [m1["id"], m2["id"], m3["id"]]
+    m2_for_alice = [m for m in st_alice_before["dm_messages"] if m["id"] == m2["id"]][0]
+    assert bid in m2_for_alice["delivered_to"]
+    assert m2_for_alice["seen_by"] == []
+
+    # Bob opens Alice's chat -> calls /api/cloud/chat/seen -> NOW m2 is marked seen by Bob
+    seen_res = c.post("/api/cloud/chat/seen", json={
+        "room": "SEEN1",
+        "client_id": bid,
+        "recipient_id": aid,
+        "message_ids": [m2["id"]],
+    })
+    assert seen_res.status_code == 200 and seen_res.get_json()["marked"] == 1
+
+    st_alice_after = c.get(f"/api/cloud/status?room=SEEN1&client_id={aid}").get_json()
+    m2_seen = [m for m in st_alice_after["dm_messages"] if m["id"] == m2["id"]][0]
+    assert bid in m2_seen["seen_by"]
+
+    # Frontend invariants for instant optimistic send, read receipts, and CSS tick states
+    web_dir = Path(__file__).resolve().parent.parent / "web"
+    html = (web_dir / "lanshare.html").read_text(encoding="utf-8")
+    css = (web_dir / "lanshare.css").read_text(encoding="utf-8")
+    assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()
+    for token in ("_renderMsgTickHtml", "_markActiveChatSeenIfVisible", "_cloudSendQueue", "_serverClockOffsetSec", "/api/cloud/chat/seen"):
+        assert token in html
+    for css_tok in (".msg-ticks.sending", ".msg-ticks.sent", ".msg-ticks.delivered", ".msg-ticks.seen"):
+        assert css_tok in css

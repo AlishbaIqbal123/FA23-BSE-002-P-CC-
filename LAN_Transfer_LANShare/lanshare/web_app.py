@@ -1184,6 +1184,22 @@ def create_lanshare_ui_app(
             )
         return jsonify({"ok": True})
 
+    @app.post("/api/cloud/chat/seen")
+    def cloud_chat_seen():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        if not room or not cid:
+            return jsonify({"ok": True, "marked": 0})
+        marked = hub.mark_messages_seen(
+            room_code=room,
+            client_id=cid,
+            recipient_id=str(body.get("recipient_id") or "").strip(),
+            group_id=str(body.get("group_id") or "").strip(),
+            message_ids=body.get("message_ids") if isinstance(body.get("message_ids"), list) else None,
+        )
+        return jsonify({"ok": True, "marked": marked})
+
     # --- WhatsApp-Style Cloud Group Endpoints ---
 
     @app.post("/api/cloud/groups/create")
