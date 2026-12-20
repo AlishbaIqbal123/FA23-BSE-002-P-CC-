@@ -206,7 +206,7 @@ class SuperAdminManager:
         if self._pg is None or not self._pg.enabled:
             return
         now = time.monotonic()
-        if not force and (now - self._pg_last_sync) < 1.2:
+        if not force and (now - self._pg_last_sync) < 3.5:
             return
         self._pg_last_sync = now
         raw = self._pg.load_admin_state()

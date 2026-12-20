@@ -11,6 +11,7 @@ Design:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 import threading
@@ -62,6 +63,8 @@ class NeonPostgresStore:
     def __init__(self, dsn: str | None = None) -> None:
         self._dsn = (dsn if dsn is not None else _load_dotenv_database_url()).strip()
         self._lock = threading.RLock()
+        self._conn_lock = threading.RLock()
+        self._conn = None
         self._schema_ready = False
         self._psycopg = None
         if self._dsn:
@@ -75,9 +78,23 @@ class NeonPostgresStore:
     def enabled(self) -> bool:
         return bool(self._dsn and self._psycopg is not None)
 
+    @contextmanager
     def _connect(self):
+        """Reuse a single warm TLS connection per serverless instance (avoids 6+ TLS handshakes per poll)."""
         assert self._psycopg is not None
-        return self._psycopg.connect(self._dsn, autocommit=True, connect_timeout=5)
+        with self._conn_lock:
+            if self._conn is None or getattr(self._conn, "closed", True):
+                self._conn = self._psycopg.connect(self._dsn, autocommit=True, connect_timeout=4)
+            try:
+                yield self._conn
+            except Exception:
+                try:
+                    if self._conn is not None:
+                        self._conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._conn = None
+                raise
 
     def _ensure_schema(self, conn) -> None:
         if self._schema_ready:

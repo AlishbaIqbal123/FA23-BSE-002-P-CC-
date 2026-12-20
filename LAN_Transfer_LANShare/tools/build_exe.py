@@ -19,7 +19,7 @@ DIST = ROOT / "dist" / "LANShare"
 WORK = ROOT / "build"
 
 EXCLUDES = [
-    "tkinter", "scipy", "pandas", "PySide6", "PyQt6", "PyQt5",
+    "tkinter", "scipy", "pandas", "numpy", "PySide6", "PyQt6", "PyQt5",
     "IPython", "pygame", "matplotlib", "torch", "torchvision", "cv2",
 ]
 FLASK_HIDDEN = [

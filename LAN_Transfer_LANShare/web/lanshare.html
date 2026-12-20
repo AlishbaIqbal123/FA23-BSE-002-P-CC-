@@ -5133,6 +5133,8 @@
       } catch (e) {}
       document.getElementById('cloud-room-bar')?.classList.add('active');
       if (document.getElementById('cloud-room-code')) document.getElementById('cloud-room-code').textContent = cloudRoom;
+      const rxPillJoin = document.getElementById('rx-pill');
+      if (rxPillJoin) { rxPillJoin.className = 'pill ok'; rxPillJoin.textContent = E2EE.available ? 'E2EE Online' : 'Online'; }
       if (overrideRoom) {
         selectedPeers = [];
         cloudPeerCache.clear();
@@ -5211,15 +5213,28 @@
       }
     }
 
+    async function _fetchWithTimeout(url, opts = {}, timeoutMs = 10000) {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const tid = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      try {
+        return await fetch(url, ctrl ? { ...opts, signal: ctrl.signal } : opts);
+      } finally {
+        if (tid) clearTimeout(tid);
+      }
+    }
+
     async function refresh() {
       if (refreshInFlight) return;
       refreshInFlight = true;
       try {
-        const r = await fetch('/local/lanshare/status');
-        const d = await r.json();
-        if (d.policies) applyGlobalPolicies(d.policies);
-        if (d.cloud_mode) {
-          isCloudMode = true;
+        let d = null;
+        if (!isCloudMode) {
+          const r = await _fetchWithTimeout('/local/lanshare/status', {}, 10000);
+          d = await r.json();
+          if (d.policies) applyGlobalPolicies(d.policies);
+          if (d.cloud_mode) isCloudMode = true;
+        }
+        if (isCloudMode) {
           document.body.classList.add('cloud-mode');
           if (!cloudUiInitialized) {
             cloudUiInitialized = true;
@@ -5237,7 +5252,7 @@
             if (!joined) { setPollInterval(3000); return; }
           }
           if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `${cloudRoom}${E2EE.fingerprint ? ' · E2EE' : ''}`;
-          const cr = await fetch(`/api/cloud/status?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&display_name=${encodeURIComponent(myDisplayName)}&device_type=${isMobileUA ? 'mobile' : 'desktop'}`);
+          const cr = await _fetchWithTimeout(`/api/cloud/status?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&display_name=${encodeURIComponent(myDisplayName)}&device_type=${isMobileUA ? 'mobile' : 'desktop'}`, {}, 10000);
           const cd = await cr.json().catch(() => ({}));
           if (cd.policies) applyGlobalPolicies(cd.policies);
           if (!cr.ok) {

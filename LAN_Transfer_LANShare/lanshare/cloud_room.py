@@ -102,6 +102,7 @@ class InMemoryCloudHub:
         self._pg_last_sync: dict[str, float] = {}
         self._pg_all_rooms_sync = 0.0
         self._pg_statuses_sync: dict[str, float] = {}
+        self._pg_hb_sync: dict[str, float] = {}
         self._rooms: dict[str, dict[str, Any]] = {}
         self._statuses: dict[str, dict[str, dict[str, Any]]] = {}
         self._meetings: dict[str, dict[str, Any]] = {}
@@ -136,7 +137,7 @@ class InMemoryCloudHub:
             return
         code = room_code.strip().upper()
         now = time.monotonic()
-        if not force and code in self._rooms and (now - self._pg_last_sync.get(code, 0.0)) < 0.35:
+        if not force and code in self._rooms and (now - self._pg_last_sync.get(code, 0.0)) < 0.6:
             return
         self._pg_last_sync[code] = now
         assert self._pg is not None
@@ -531,7 +532,8 @@ class InMemoryCloudHub:
                 return {"ok": False, "locked": True, "reason": f"Room {code} is locked."}
 
             now = time.time()
-            peer = room["peers"].get(client_id, {
+            prev_peer = room["peers"].get(client_id)
+            peer = prev_peer if prev_peer is not None else {
                 "ip": client_id,
                 "client_ip": client_ip,
                 "port": 0,
@@ -540,26 +542,37 @@ class InMemoryCloudHub:
                 "device_type": device_type or "desktop",
                 "role": "user",
                 "transport": "cloud",
-            })
+            }
+            changed = prev_peer is None
             if client_ip and (not peer.get("client_ip") or not client_ip.startswith("127.")):
-                peer["client_ip"] = client_ip
+                if peer.get("client_ip") != client_ip:
+                    peer["client_ip"] = client_ip
+                    changed = True
             if display_name:
                 clean = display_name.strip()[:40]
+                if peer.get("hostname") != clean:
+                    changed = True
                 peer["hostname"] = clean
                 peer["remote_name"] = clean
                 for g in room.get("groups", {}).values():
                     if client_id in g["members"]:
                         g["members"][client_id]["name"] = clean
             if device_type in ("mobile", "desktop"):
+                if peer.get("device_type") != device_type:
+                    changed = True
                 peer["device_type"] = device_type
             peer["online"] = True
             peer["last_seen"] = time.strftime("%H:%M")
             peer["last_seen_ts"] = now
             room["peers"][client_id] = peer
             if self._pg_enabled():
-                assert self._pg is not None
-                self._pg.upsert_room(room)
-                self._pg.upsert_peer(room["code"], client_id, peer)
+                hb_key = f"{room['code']}:{client_id}"
+                now_m = time.monotonic()
+                if changed or (now_m - self._pg_hb_sync.get(hb_key, 0.0)) >= 8.0:
+                    self._pg_hb_sync[hb_key] = now_m
+                    assert self._pg is not None
+                    self._pg.upsert_room(room)
+                    self._pg.upsert_peer(room["code"], client_id, peer)
             return {"ok": True}
 
     def _serialize_group_for_member_locked(self, g: dict[str, Any], room: dict[str, Any], client_id: str) -> dict[str, Any]:
@@ -2578,7 +2591,7 @@ class InMemoryCloudHub:
             return
         code = room_code.strip().upper()
         now_m = time.monotonic()
-        if not force and code in self._statuses and (now_m - self._pg_statuses_sync.get(code, 0.0)) < 1.2:
+        if not force and code in self._statuses and (now_m - self._pg_statuses_sync.get(code, 0.0)) < 3.5:
             return
         self._pg_statuses_sync[code] = now_m
         assert self._pg is not None
