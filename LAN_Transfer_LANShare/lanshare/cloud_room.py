@@ -734,7 +734,18 @@ class InMemoryCloudHub:
                 if ban:
                     raise PolicyError(f"You are banned: {ban.get('reason', 'Access denied')}", 403)
 
+            self._sync_room_from_pg_locked(room_code, force=True)
             room = self._get_or_create_room_locked(room_code)
+            now_ts = time.time()
+            # Prevent accidental duplicate groups on double-click or slow network retry (30s window)
+            for existing_g in room.get("groups", {}).values():
+                if (
+                    existing_g.get("created_by") == creator_id
+                    and str(existing_g.get("name") or "").strip().lower() == clean_name.lower()
+                    and (now_ts - float(existing_g.get("updated_at", 0.0))) <= 30.0
+                ):
+                    return self._serialize_group_for_member_locked(existing_g, room, creator_id)
+
             gid = "grp_" + uuid.uuid4().hex[:10]
             now_str = time.strftime("%Y-%m-%d %H:%M:%S")
             members: dict[str, dict[str, Any]] = {}

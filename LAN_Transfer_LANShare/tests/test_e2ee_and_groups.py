@@ -513,3 +513,90 @@ def test_whatsapp_24h_status_privacy_viewers_expiration_and_contact_info(tmp_pat
     backend_dir = Path(__file__).resolve().parent.parent / "lanshare"
     for py_name in ("cloud_room.py", "web_app.py", "neon_store.py"):
         assert "wallpaper" not in (backend_dir / py_name).read_text(encoding="utf-8").lower()
+
+
+def test_dedup_groups_meet_ring_and_instant_local_invariants(tmp_path: Path):
+    """Verify duplicate-group idempotency, meet_ring signaling to all group members,
+    and frontend invariants for 0ms local boot, offline contacts, meeting links & universal screen share."""
+    c, _hub, _admin = _make_env(tmp_path)
+
+    # Three members join the same room
+    aid = c.post("/api/cloud/join", json={"room": "GRP99", "display_name": "Alice", "public_key_jwk": {"kty": "EC", "x": "a"}}).get_json()["client_id"]
+    bid = c.post("/api/cloud/join", json={"room": "GRP99", "display_name": "Bob", "public_key_jwk": {"kty": "EC", "x": "b"}}).get_json()["client_id"]
+    cid = c.post("/api/cloud/join", json={"room": "GRP99", "display_name": "Charlie", "public_key_jwk": {"kty": "EC", "x": "c"}}).get_json()["client_id"]
+
+    # 1. Duplicate group creation within 30s by same creator returns the exact same group (no double group)
+    g1_res = c.post("/api/cloud/groups/create", json={
+        "room": "GRP99",
+        "client_id": aid,
+        "name": "SPM",
+        "member_ids": [aid, bid, cid],
+    })
+    assert g1_res.status_code == 200
+    g1 = g1_res.get_json()["group"]
+
+    g2_res = c.post("/api/cloud/groups/create", json={
+        "room": "GRP99",
+        "client_id": aid,
+        "name": "  spm  ",
+        "member_ids": [aid, bid, cid],
+    })
+    assert g2_res.status_code == 200
+    g2 = g2_res.get_json()["group"]
+    assert g2["id"] == g1["id"]
+
+    alice_groups = c.get(f"/api/cloud/status?room=GRP99&client_id={aid}").get_json()["groups"]
+    assert len(alice_groups) == 1
+    assert alice_groups[0]["id"] == g1["id"]
+
+    # 2. Starting a group video/screen meeting rings every other member via meet_ring RTC signal
+    meet_res = c.post("/api/meet/create", json={"title": "SPM Call", "display_name": "Alice", "client_id": aid, "room": "GRP99", "group_id": g1["id"]})
+    assert meet_res.status_code == 200
+    meet_code = meet_res.get_json()["meeting"]["code"]
+
+    for target_id in (bid, cid):
+        sig_res = c.post("/api/rtc/signal", json={
+            "room": "GRP99",
+            "from_id": aid,
+            "from_name": "Alice",
+            "to_id": target_id,
+            "type": "meet_ring",
+            "payload": {
+                "meet_code": meet_code,
+                "group_id": g1["id"],
+                "group_name": "SPM",
+                "title": "SPM Call",
+                "join_url": f"/?meet={meet_code}",
+                "cam": True,
+                "screen": True,
+            },
+        })
+        assert sig_res.status_code == 200
+
+    for member_id in (bid, cid):
+        st = c.get(f"/api/cloud/status?room=GRP99&client_id={member_id}").get_json()
+        rings = [s for s in st["rtc_signals"] if s.get("type") == "meet_ring"]
+        assert len(rings) == 1
+        assert rings[0]["from_id"] == aid
+        assert rings[0]["payload"]["meet_code"] == meet_code
+        assert rings[0]["payload"]["group_name"] == "SPM"
+        assert rings[0]["payload"]["screen"] is True
+
+    # 3. Frontend invariants for 0ms local hydration, offline persistence, dedup lock, meet_ring & universal screen share
+    web_dir = Path(__file__).resolve().parent.parent / "web"
+    html = (web_dir / "lanshare.html").read_text(encoding="utf-8")
+    assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()
+    for token in (
+        "_hydrateLocalCloudUiInstant",
+        "_buildCloudKnownPeersList",
+        "lanshare_last_cloud_room",
+        "groupCreating",
+        "cg-submit-btn",
+        "_acquireScreenStream",
+        "pendingMeetRing",
+        "joinGroupMeetingDirectly",
+        "upgradeCallToMeetingLink",
+        "meet_ring",
+        "remoteStreamVersion",
+    ):
+        assert token in html

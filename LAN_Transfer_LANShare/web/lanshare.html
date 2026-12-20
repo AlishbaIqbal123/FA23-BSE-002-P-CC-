@@ -189,6 +189,7 @@
       </div>
       <div class="row" style="gap:8px;">
         <button id="call-unmute-btn" class="btn sm" style="display:none;background:#00a884;color:#fff;" onclick="enableRemoteAudio()">Enable Audio</button>
+        <button class="btn secondary sm" title="Create &amp; Copy Shareable Meeting Link for External Guests" onclick="upgradeCallToMeetingLink()">+ Meet Link</button>
         <button class="btn secondary sm" onclick="endCall(true)">End Call</button>
       </div>
     </div>
@@ -375,7 +376,7 @@
       </div>
       <div class="row" style="justify-content:flex-end;">
         <button class="btn secondary" onclick="closeCreateGroupModal()">Cancel</button>
-        <button class="btn" onclick="submitCreateGroup()">Create Group</button>
+        <button id="cg-submit-btn" class="btn" onclick="submitCreateGroup()">Create Group</button>
       </div>
     </div>
   </div>
@@ -4935,12 +4936,56 @@
         if (Array.isArray(left)) left.forEach(gid => { if (gid) leftGroupsSet.add(gid); });
       } catch (e) {}
       try {
+        const savedPeers = JSON.parse(localStorage.getItem(_cloudStoreKey('peers')) || '[]');
+        const prefs = _readCloudPeerPrefs();
+        if (Array.isArray(savedPeers)) {
+          for (const sp of savedPeers) {
+            if (!sp?.ip || sp.ip === cloudClientId) continue;
+            const pf = prefs[sp.ip] || {};
+            const cname = pf.custom_name || sp.custom_name || '';
+            cloudPeerCache.set(sp.ip, {
+              ...sp,
+              isGroup: false,
+              online: false,
+              custom_name: cname,
+              hostname: cname || sp.remote_name || sp.hostname || sp.ip,
+              archived: Boolean(pf.archived),
+              locked: Boolean(pf.locked),
+              _seenAt: 0,
+            });
+            if (sp.pub_key_jwk) _cachePeerKey(sp.ip, sp.pub_key_jwk, sp.key_fingerprint || '');
+          }
+        }
+      } catch (e) {}
+      try {
         const dms = JSON.parse(localStorage.getItem(_cloudStoreKey('dms')) || '[]');
         if (Array.isArray(dms)) {
+          const prefs = _readCloudPeerPrefs();
           for (const m of dms) {
             if (m?.id && !del.has(m.id)) {
               cloudDmStore.set(m.id, m);
               seenMsgIds.add(m.id);
+              // Ensure every local DM partner always stays visible in chat list even while offline
+              const otherId = m.sender_id === cloudClientId ? m.recipient_id : m.sender_id;
+              if (otherId && otherId !== cloudClientId && !cloudPeerCache.has(otherId)) {
+                const pf = prefs[otherId] || {};
+                const cname = pf.custom_name || '';
+                const fallbackName = (m.sender_id === otherId && m.sender_name) ? m.sender_name : otherId;
+                cloudPeerCache.set(otherId, {
+                  ip: otherId,
+                  port: 0,
+                  isGroup: false,
+                  online: false,
+                  transport: 'cloud',
+                  remote_name: fallbackName,
+                  custom_name: cname,
+                  hostname: cname || fallbackName,
+                  last_seen: m.ts || '--',
+                  archived: Boolean(pf.archived),
+                  locked: Boolean(pf.locked),
+                  _seenAt: 0,
+                });
+              }
             }
           }
         }
@@ -4996,6 +5041,86 @@
           grpArr.push({ ...meta, messages: msgs });
         }
         localStorage.setItem(_cloudStoreKey('groups'), JSON.stringify(grpArr));
+      } catch (e) {}
+      try {
+        const peersArr = Array.from(cloudPeerCache.values()).slice(0, 80).map(p => ({
+          ip: p.ip,
+          port: 0,
+          hostname: p.hostname || p.remote_name || p.ip,
+          remote_name: p.remote_name || p.hostname || p.ip,
+          custom_name: p.custom_name || '',
+          avatar_url: p.avatar_url || '',
+          about: p.about || '',
+          device_type: p.device_type || 'desktop',
+          last_seen: p.last_seen || '',
+          pub_key_jwk: p.pub_key_jwk || null,
+          key_fingerprint: p.key_fingerprint || '',
+          transport: 'cloud',
+        }));
+        localStorage.setItem(_cloudStoreKey('peers'), JSON.stringify(peersArr));
+      } catch (e) {}
+    }
+
+    function _buildCloudKnownPeersList() {
+      const prefs = _readCloudPeerPrefs();
+      const byId = new Map();
+      for (const g of cloudGroups) {
+        if (!g?.id || leftGroupsSet.has(g.id)) continue;
+        const pf = prefs[g.id] || {};
+        byId.set(g.id, {
+          ip: g.id,
+          port: 0,
+          hostname: g.name,
+          remote_name: g.name,
+          custom_name: '',
+          isGroup: true,
+          chatType: 'group',
+          member_count: g.member_count,
+          my_role: g.my_role,
+          key_version: g.key_version,
+          transport: 'cloud',
+          online: true,
+          archived: Boolean(pf.archived),
+          locked: Boolean(pf.locked),
+        });
+      }
+      for (const p of cloudPeerCache.values()) {
+        if (!p?.ip || byId.has(p.ip)) continue;
+        byId.set(p.ip, p);
+      }
+      return Array.from(byId.values());
+    }
+
+    function _hydrateLocalCloudUiInstant() {
+      if (isLocalHost) return;
+      try {
+        const savedRoom = new URLSearchParams(location.search).get('room')
+          || localStorage.getItem('lanshare_custom_room')
+          || localStorage.getItem('lanshare_last_cloud_room')
+          || '';
+        const savedCid = localStorage.getItem('lanshare_cloud_cid') || '';
+        if (!savedRoom || !savedCid) return;
+        isCloudMode = true;
+        cloudRoom = savedRoom.trim().toUpperCase();
+        cloudClientId = savedCid;
+        loadCloudName();
+        document.body.classList.add('cloud-mode');
+        if (!cloudUiInitialized) {
+          cloudUiInitialized = true;
+          ['fp-all', 'fp-people', 'fp-groups'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'inline-flex'; });
+          ['fp-wifi', 'fp-lan', 'add-ip-btn', 'select-all-btn', 'hdr-folder-btn', 'hdr-test-btn', 'composer-folder-btn', 'transfer-row-desktop'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.style.display = 'none';
+          });
+          setListFilter('all');
+        }
+        document.getElementById('cloud-room-bar')?.classList.add('active');
+        if (document.getElementById('cloud-room-code')) document.getElementById('cloud-room-code').textContent = cloudRoom;
+        if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `${cloudRoom} · Syncing`;
+        _loadCloudLocalState();
+        knownPeers = _buildCloudKnownPeersList();
+        renderDeviceList();
+        renderStatusStrip();
       } catch (e) {}
     }
 
@@ -5129,6 +5254,7 @@
       cloudClientId = d.client_id;
       try {
         localStorage.setItem('lanshare_cloud_cid', cloudClientId);
+        localStorage.setItem('lanshare_last_cloud_room', cloudRoom);
         if (overrideRoom) localStorage.setItem('lanshare_custom_room', cloudRoom);
       } catch (e) {}
       document.getElementById('cloud-room-bar')?.classList.add('active');
@@ -5314,7 +5440,9 @@
 
           const nowMs = Date.now();
           const prefs = _readCloudPeerPrefs();
+          const liveOnlineIds = new Set();
           (cd.peers || []).filter(p => !p.self).forEach(p => {
+            if (p.online !== false) liveOnlineIds.add(p.ip);
             const pf = prefs[p.ip] || {};
             const cname = pf.custom_name || '';
             const prev = cloudPeerCache.get(p.ip);
@@ -5322,9 +5450,12 @@
             const keyFp = p.key_fingerprint || prev?.key_fingerprint || cloudPeerKeyStore.get(p.ip)?.key_fingerprint || '';
             if (pubKey) _cachePeerKey(p.ip, pubKey, keyFp);
             cloudPeerCache.set(p.ip, {
+              ...(prev || {}),
               ...p,
               pub_key_jwk: pubKey,
               key_fingerprint: keyFp,
+              avatar_url: p.avatar_url !== undefined ? p.avatar_url : (prev?.avatar_url || ''),
+              about: p.about || prev?.about || 'Available on LANShare',
               isGroup: false,
               custom_name: cname,
               hostname: cname || p.remote_name || p.hostname,
@@ -5333,9 +5464,11 @@
               _seenAt: nowMs,
             });
           });
-          const curSelPeerId = (selectedPeers.length === 1 && !selectedPeers[0].isGroup) ? selectedPeers[0].ip : '';
+          // Keep offline contacts locally visible instead of deleting them!
           for (const [k, v] of cloudPeerCache.entries()) {
-            if (nowMs - v._seenAt > 120000 && k !== curSelPeerId) cloudPeerCache.delete(k);
+            if (!liveOnlineIds.has(k)) {
+              v.online = false;
+            }
           }
 
           // Monotonically merge WhatsApp groups & decrypt new/updated DM + Group messages
@@ -5376,28 +5509,7 @@
           if (document.getElementById('welcome-mode-pill')) document.getElementById('welcome-mode-pill').textContent = `Network ${cd.room}`;
           if (document.getElementById('welcome-ip-pill')) document.getElementById('welcome-ip-pill').textContent = `${Math.max((cd.peers || []).length, cloudPeerCache.size + 1)} Online · ${cloudGroups.length} Groups`;
 
-          const groupRows = cloudGroups.map(g => {
-            const pf = prefs[g.id] || {};
-            return {
-              ip: g.id,
-              port: 0,
-              hostname: g.name,
-              remote_name: g.name,
-              custom_name: '',
-              isGroup: true,
-              chatType: 'group',
-              member_count: g.member_count,
-              my_role: g.my_role,
-              key_version: g.key_version,
-              transport: 'cloud',
-              online: true,
-              archived: Boolean(pf.archived),
-              locked: Boolean(pf.locked),
-            };
-          });
-          const activeCloudPeers = Array.from(cloudPeerCache.values());
-          // Strictly isolated sidebar: Groups + individual People ONLY (no shared Wi-Fi room chat!)
-          knownPeers = [...groupRows, ...activeCloudPeers];
+          knownPeers = _buildCloudKnownPeersList();
 
           // Track unread badges per conversation & toast new incoming messages
           const curSelId = selectedPeers.length === 1 ? selectedPeers[0].ip : '';
@@ -5997,9 +6109,47 @@
       return rtcMicStream;
     }
 
+    async function _acquireScreenStream() {
+      // Universal screen share: Desktop (Chrome/Edge/Firefox/Safari) + Android Chrome/Edge + Mobile fallback
+      if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
+        try {
+          return {
+            stream: await navigator.mediaDevices.getDisplayMedia({
+              video: { cursor: 'always', frameRate: { ideal: 24, max: 30 } },
+              audio: false,
+            }),
+            mode: 'screen',
+          };
+        } catch (err1) {
+          if (err1 && (err1.name === 'NotAllowedError' || err1.name === 'AbortError')) {
+            throw err1;
+          }
+          // Mobile/older browsers may reject advanced constraints — retry with minimal { video: true }
+          return {
+            stream: await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false }),
+            mode: 'screen',
+          };
+        }
+      }
+      // Mobile browsers without getDisplayMedia (e.g. iOS Safari / WebViews): use rear camera presenter fallback
+      if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+        try {
+          const rear = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false,
+          });
+          notify('Mobile Presenter Mode', 'This mobile browser restricts OS screen capture — sharing live rear camera view instead.', 'info', 5000);
+          return { stream: rear, mode: 'rear_fallback' };
+        } catch (e) {}
+      }
+      throw new Error('Screen sharing is not supported by this browser. Use Chrome/Edge/Safari on desktop or Chrome on Android.');
+    }
+
     async function startCall(opts = false) {
+      const wantScreen = typeof opts === 'object' && opts !== null ? Boolean(opts.screen) : Boolean(opts);
+      const wantCam = typeof opts === 'object' && opts !== null ? Boolean(opts.cam) : !wantScreen;
       if (isCloudMode && selectedPeers.length === 1 && selectedPeers[0].isGroup) {
-        return startGroupMeetingForActiveChat();
+        return startGroupMeetingForActiveChat('', { cam: wantCam, screen: wantScreen });
       }
       if (!navigator.mediaDevices) {
         return notify('Call Unavailable', 'Camera/Screen API requires HTTPS or localhost.', 'err', 5000);
@@ -6010,9 +6160,6 @@
       if (!selectedPeers.length && !isCloudMode) {
         return notify('Select Device', 'Pick a device on the left first.', 'warn');
       }
-      // Support both boolean (legacy) and { cam, screen } options
-      const wantScreen = typeof opts === 'object' && opts !== null ? Boolean(opts.screen) : Boolean(opts);
-      const wantCam = typeof opts === 'object' && opts !== null ? Boolean(opts.cam) : !wantScreen;
 
       rtcTargetId = (selectedPeers[0]?.ip && !selectedPeers[0].isGroup && selectedPeers[0].ip !== cloudRoom) ? selectedPeers[0].ip : '*';
       pendingIceCandidates = [];
@@ -6023,14 +6170,12 @@
       rtcMicOn = true;
 
       if (wantScreen) {
-        if (!navigator.mediaDevices.getDisplayMedia) {
-          return notify('Screen Share Unsupported', 'This browser does not support screen sharing.', 'err', 4500);
-        }
         try {
-          rtcScreenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+          const acquired = await _acquireScreenStream();
+          rtcScreenStream = acquired.stream;
           rtcScreenOn = true;
         } catch (e) {
-          return notify('Screen Share Cancelled', String(e), 'err', 4500);
+          return notify('Screen Share Cancelled', String(e.message || e), 'err', 4500);
         }
       }
       if (wantCam) {
@@ -6093,8 +6238,18 @@
       }
     }
 
+    let pendingMeetRing = null;
+
     async function acceptIncomingCall() {
       if (Date.now() < callUiGuardUntil) return;
+      if (pendingMeetRing) {
+        const ring = pendingMeetRing;
+        pendingMeetRing = null;
+        document.getElementById('incoming-call-bar')?.classList.remove('active');
+        _setCallUiActive(false);
+        await joinGroupMeetingDirectly(ring.meet_code, ring.cam !== false, true);
+        return;
+      }
       if (!pendingOffer) return;
       const sig = pendingOffer;
       pendingOffer = null;
@@ -6159,6 +6314,9 @@
 
     function declineIncomingCall() {
       if (Date.now() < callUiGuardUntil) return;
+      if (pendingMeetRing) {
+        pendingMeetRing = null;
+      }
       if (pendingOffer) {
         sendRtcSignal(pendingOffer.from_id, 'hangup', {}).catch(() => {});
         logCallHistory('Declined call', pendingOffer.payload?.screen ? 'screen' : 'video');
@@ -6167,6 +6325,12 @@
       pendingIceCandidates = [];
       document.getElementById('incoming-call-bar')?.classList.remove('active');
       _setCallUiActive(false);
+    }
+
+    async function upgradeCallToMeetingLink() {
+      const peerId = rtcTargetId;
+      endCall(true);
+      await startGroupMeetingForActiveChat(`${myDisplayName}'s Meeting`, { cam: true, screen: false, extraRingIds: peerId && peerId !== '*' ? [peerId] : [] });
     }
 
     function endCall(notifyPeer = true) {
@@ -6303,12 +6467,10 @@
 
     async function toggleCallScreen() {
       if (!rtcPc) return;
-      if (!navigator.mediaDevices?.getDisplayMedia) {
-        return notify('Screen Share Unsupported', 'This browser does not support screen sharing.', 'err', 3500);
-      }
       if (!rtcScreenOn) {
         try {
-          const scrStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+          const acquired = await _acquireScreenStream();
+          const scrStream = acquired.stream;
           const screenTrack = scrStream.getVideoTracks()[0];
           if (rtcScreenStream) {
             rtcScreenStream.getVideoTracks().forEach(t => t.stop());
@@ -6350,6 +6512,26 @@
 
     async function handleRtcSignals(signals) {
       for (const sig of signals) {
+        if (sig.type === 'meet_ring' && sig.payload?.meet_code) {
+          if (activeMeetCode === sig.payload.meet_code || rtcPc || pendingOffer || pendingMeetRing) continue;
+          pendingMeetRing = {
+            meet_code: sig.payload.meet_code,
+            meet_title: sig.payload.meet_title || sig.payload.group_name || 'Group Call',
+            group_name: sig.payload.group_name || sig.payload.meet_title || 'Group',
+            from_name: sig.from_name || 'Member',
+            cam: sig.payload.cam !== false,
+            screen: Boolean(sig.payload.screen),
+          };
+          const callKind = (pendingMeetRing.screen && pendingMeetRing.cam)
+            ? 'video + screen group call'
+            : (pendingMeetRing.screen ? 'screen share group call' : 'group video call');
+          document.getElementById('incoming-call-text').textContent =
+            `${pendingMeetRing.from_name} started a ${callKind} in ${pendingMeetRing.group_name}...`;
+          document.getElementById('incoming-call-bar')?.classList.add('active');
+          _setCallUiActive(true);
+          notify('Incoming Group Call', `${pendingMeetRing.from_name} is calling ${pendingMeetRing.group_name} — tap Accept to join!`, 'info', 9000);
+          continue;
+        }
         if (sig.type === 'track_state' && rtcPc) {
           if (sig.from_id && rtcTargetId === '*') rtcTargetId = sig.from_id;
           _applyRemoteTrackMeta(sig.payload);
@@ -7094,67 +7276,78 @@
       document.getElementById('create-group-modal')?.classList.remove('open');
     }
 
+    let groupCreating = false;
     async function submitCreateGroup() {
+      if (groupCreating) return;
       const name = (document.getElementById('cg-name')?.value || '').trim();
       const description = (document.getElementById('cg-desc')?.value || '').trim();
       const only_admins_send = Boolean(document.getElementById('cg-admins-only')?.checked);
       if (!name) return notify('Group Name Required', 'Please enter a name for the group.', 'warn');
       const member_ids = Array.from(document.querySelectorAll('.cg-mem-chk:checked')).map(el => el.value);
-
-      // Generate random AES-256-GCM Group Key & wrap for creator + every member with an E2EE public key
-      let member_keys = {};
-      let generated = null;
-      if (E2EE.available) {
-        await E2EE.init();
-        generated = await E2EE.generateGroupKeyRaw();
-        const myWrap = await E2EE.wrapGroupKeyForPeer(generated.raw, cloudClientId, E2EE.pubJwk);
-        if (myWrap) member_keys[cloudClientId] = myWrap;
-        for (const mid of member_ids) {
-          const pub = _peerPubKey(mid);
-          if (pub) {
-            const w = await E2EE.wrapGroupKeyForPeer(generated.raw, mid, pub);
-            if (w) member_keys[mid] = w;
+      const btn = document.getElementById('cg-submit-btn');
+      groupCreating = true;
+      if (btn) { btn.disabled = true; btn.textContent = 'Creating...'; }
+      try {
+        // Generate random AES-256-GCM Group Key & wrap for creator + every member with an E2EE public key
+        let member_keys = {};
+        let generated = null;
+        if (E2EE.available) {
+          await E2EE.init();
+          generated = await E2EE.generateGroupKeyRaw();
+          const myWrap = await E2EE.wrapGroupKeyForPeer(generated.raw, cloudClientId, E2EE.pubJwk);
+          if (myWrap) member_keys[cloudClientId] = myWrap;
+          for (const mid of member_ids) {
+            const pub = _peerPubKey(mid);
+            if (pub) {
+              const w = await E2EE.wrapGroupKeyForPeer(generated.raw, mid, pub);
+              if (w) member_keys[mid] = w;
+            }
           }
         }
-      }
-      const r = await fetch('/api/cloud/groups/create', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({
-          room: cloudRoom,
-          client_id: cloudClientId,
-          creator_name: myDisplayName,
-          name,
-          description,
-          only_admins_send,
-          member_ids,
-          member_keys,
-        }),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) return notify('Create Group Failed', d.detail || 'Error creating group.', 'err', 4000);
-      if (generated && d.group?.id) {
-        await E2EE.storeGroupKey(d.group.id, d.group.key_version || 1, generated.raw, generated.key);
-      }
-      if (d.group?.id) {
-        const delSet = _readCloudDelSet();
-        const mergedG = _mergeServerGroup(d.group, delSet);
-        if (mergedG) {
-          for (const m of (d.group.messages || [])) {
-            if (m?.id) mergedG._msgMap.set(m.id, m);
-          }
+        const r = await fetch('/api/cloud/groups/create', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            room: cloudRoom,
+            client_id: cloudClientId,
+            creator_name: myDisplayName,
+            name,
+            description,
+            only_admins_send,
+            member_ids,
+            member_keys,
+          }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) return notify('Create Group Failed', d.detail || 'Error creating group.', 'err', 4000);
+        if (generated && d.group?.id) {
+          await E2EE.storeGroupKey(d.group.id, d.group.key_version || 1, generated.raw, generated.key);
         }
-        _saveCloudLocalState();
-        _rebuildAllMessagesFromStores();
+        if (d.group?.id) {
+          const delSet = _readCloudDelSet();
+          const mergedG = _mergeServerGroup(d.group, delSet);
+          if (mergedG) {
+            for (const m of (d.group.messages || [])) {
+              if (m?.id) mergedG._msgMap.set(m.id, m);
+            }
+          }
+          _saveCloudLocalState();
+          _rebuildAllMessagesFromStores();
+          knownPeers = _buildCloudKnownPeersList();
+        }
+        closeCreateGroupModal();
+        if (d.group?.id) {
+          selectSingleDevice({ ip: d.group.id, port: 0, hostname: d.group.name, isGroup: true, transport: 'cloud', online: true });
+        }
+        lastDeviceListSig = '';
+        renderDeviceList();
+        updateActiveHeader();
+        renderMessages(allMessages);
+        notify('Encrypted Group Created', `"${name}" is ready with AES-256-GCM encryption.`, 'ok', 3500);
+      } finally {
+        groupCreating = false;
+        if (btn) { btn.disabled = false; btn.textContent = 'Create Group'; }
       }
-      closeCreateGroupModal();
-      if (d.group?.id) {
-        selectSingleDevice({ ip: d.group.id, port: 0, hostname: d.group.name, isGroup: true, transport: 'cloud', online: true });
-      }
-      renderDeviceList();
-      updateActiveHeader();
-      renderMessages(allMessages);
-      notify('Encrypted Group Created', `"${name}" is ready with AES-256-GCM encryption.`, 'ok', 3500);
     }
 
     function openGroupInfoModal() {
@@ -7620,10 +7813,51 @@
       await startGroupMeetingForActiveChat(title);
     }
 
-    async function startGroupMeetingForActiveChat(customTitle = '') {
+    async function joinGroupMeetingDirectly(code, wantCam = true, wantMic = true) {
+      const clean = String(code || '').trim().toUpperCase();
+      if (!clean) return;
+      if (activeMeetCode === clean) return;
+      if (activeMeetCode) await leaveActiveMeeting(false);
+      const cid = cloudClientId || localStorage.getItem('lanshare_cloud_cid') || ('member_' + Math.random().toString(36).slice(2, 10));
+      const r = await fetch(`/api/meet/${encodeURIComponent(clean)}/join`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          client_id: cid,
+          display_name: myDisplayName || 'Member',
+          avatar_url: myAvatarUrl || '',
+          cam_on: wantCam,
+          mic_on: wantMic,
+          screen_on: false,
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.meeting) {
+        return notify('Could Not Join Call', d.detail || 'This group call has ended.', 'err', 4000);
+      }
+      await _enterMeetingRoom(d.meeting, d.client_id || cid, myDisplayName || 'Member', wantCam, wantMic, null);
+    }
+
+    async function startGroupMeetingForActiveChat(customTitle = '', opts = null) {
       if (activeMeetCode) return notify('Already in Meeting', 'Leave your current meeting first.', 'warn');
+      const wantScreen = Boolean(opts && opts.screen);
+      const wantCam = opts && opts.cam !== undefined ? Boolean(opts.cam) : true;
+      const extraRingIds = Array.isArray(opts?.extraRingIds) ? opts.extraRingIds : [];
+
+      // Capture screen stream IMMEDIATELY on user tap before any async fetch (required by Android/Safari!)
+      let preScreenStream = null;
+      if (wantScreen) {
+        try {
+          const acquired = await _acquireScreenStream();
+          preScreenStream = acquired.stream;
+        } catch (e) {
+          return notify('Screen Share Cancelled', String(e.message || e), 'err', 4500);
+        }
+      }
+
       const target = isCloudMode ? _getActiveCloudTarget() : null;
-      const title = customTitle || (target?.type === 'group' && target.group ? `${target.group.name} Meeting` : `${myDisplayName}'s Meeting`);
+      const groupName = (target?.type === 'group' && target.group) ? target.group.name : '';
+      const title = customTitle || (groupName ? `${groupName} Call` : `${myDisplayName}'s Meeting`);
       const cid = cloudClientId || localStorage.getItem('lanshare_cloud_cid') || ('host_' + Math.random().toString(36).slice(2, 10));
       const r = await fetch('/api/meet/create', {
         method: 'POST',
@@ -7639,13 +7873,39 @@
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.meeting) {
+        if (preScreenStream) preScreenStream.getTracks().forEach(t => t.stop());
         return notify('Meeting Failed', d.detail || 'Could not create meeting.', 'err', 4000);
       }
       const m = d.meeting;
+      const joinUrl = `${location.origin}/?meet=${encodeURIComponent(m.code)}`;
       copyMeetJoinLink(m.code);
-      // Share clickable meeting card into active group or DM chat
+
+      // Ring EVERY member of the group (plus any extra target) immediately!
+      const ringTargets = new Set(extraRingIds);
+      if (target?.type === 'group' && target.group && Array.isArray(target.group.members)) {
+        for (const mem of target.group.members) {
+          if (mem.client_id && mem.client_id !== cloudClientId) {
+            ringTargets.add(mem.client_id);
+          }
+        }
+      } else if (target?.type === 'dm' && target.id) {
+        ringTargets.add(target.id);
+      }
+      for (const peerId of ringTargets) {
+        sendRtcSignal(peerId, 'meet_ring', {
+          meet_code: m.code,
+          meet_title: m.title,
+          group_id: target?.type === 'group' ? target.id : '',
+          group_name: groupName || m.title,
+          cam: wantCam,
+          screen: wantScreen,
+          join_url: joinUrl,
+        }).catch(() => {});
+      }
+
+      // Share clickable meeting card + external join link into active group or DM chat
       if (isCloudMode && target) {
-        const inviteTxt = `Started meeting: ${m.title} (${m.code})`;
+        const inviteTxt = `Started call: ${m.title} (${m.code}) · Link: ${joinUrl}`;
         fetch('/api/cloud/chat/send', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
@@ -7663,7 +7923,7 @@
           if (resData?.message?.id) _upsertCloudLocalMessage({ ...resData.message, _decryptedOk: true });
         }).catch(() => {});
       }
-      await _enterMeetingRoom(m, cid, myDisplayName || 'Host', true, true);
+      await _enterMeetingRoom(m, cid, myDisplayName || 'Host', wantCam, true, preScreenStream);
     }
 
     async function confirmJoinLobbyMeeting() {
@@ -7693,13 +7953,19 @@
       await _enterMeetingRoom(d.meeting, d.client_id || cid, guestName, wantCam, wantMic);
     }
 
-    async function _enterMeetingRoom(meeting, cid, displayName, wantCam, wantMic) {
+    async function _enterMeetingRoom(meeting, cid, displayName, wantCam, wantMic, preScreenStream = null) {
       activeMeetCode = meeting.code;
       activeMeetInfo = meeting;
       meetMyClientId = cid;
       meetCamOn = false;
       meetMicOn = false;
-      meetScreenOn = false;
+      meetScreenOn = Boolean(preScreenStream);
+      meetLocalScreenStream = preScreenStream || null;
+      if (meetLocalScreenStream && meetLocalScreenStream.getVideoTracks()[0]) {
+        meetLocalScreenStream.getVideoTracks()[0].onended = () => {
+          if (meetScreenOn) toggleMeetScreen();
+        };
+      }
       meetHandRaised = false;
       meetParticipants = meeting.participants || [];
       meetStartedAt = Date.now();
@@ -7769,7 +8035,11 @@
       const audioTrack = meetLocalMicStream?.getAudioTracks()[0];
       if (audioTrack) pc.addTrack(audioTrack, meetLocalMicStream);
       const vidTrack = _currentLocalVideoTrack();
-      if (vidTrack) pc.addTrack(vidTrack, meetScreenOn ? meetLocalScreenStream : meetLocalCamStream);
+      if (vidTrack) {
+        pc.addTrack(vidTrack, meetScreenOn ? meetLocalScreenStream : meetLocalCamStream);
+      } else {
+        try { pc.addTransceiver('video', { direction: 'sendrecv' }); } catch (e) {}
+      }
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate && activeMeetCode) {
@@ -7783,11 +8053,20 @@
 
       pc.ontrack = (ev) => {
         const t = ev.track;
+        if (t.kind === 'video') {
+          for (const old of entry.remoteStream.getVideoTracks()) {
+            if (old.id !== t.id) {
+              try { entry.remoteStream.removeTrack(old); } catch (e) {}
+            }
+          }
+        }
         if (!entry.remoteStream.getTracks().some(x => x.id === t.id)) {
           entry.remoteStream.addTrack(t);
         }
+        entry.remoteStreamVersion = (entry.remoteStreamVersion || 0) + 1;
         t.onended = () => {
           try { entry.remoteStream.removeTrack(t); } catch (e) {}
+          entry.remoteStreamVersion = (entry.remoteStreamVersion || 0) + 1;
           _renderMeetGrid();
         };
         _renderMeetGrid();
@@ -7977,9 +8256,13 @@
             hasLiveVideo = (p.cam_on || p.screen_on) && entry.remoteStream.getVideoTracks().some(t => t.readyState === 'live');
           }
         }
-        if (vid && stream && vid.srcObject !== stream) {
-          vid.srcObject = stream;
-          vid.play?.().catch(() => {});
+        if (vid && stream) {
+          const curVer = isMe ? (meetScreenOn ? 'scr' : 'cam') : String(meetPeerConns.get(p.client_id)?.remoteStreamVersion || 0);
+          if (vid.srcObject !== stream || vid.dataset.sver !== curVer) {
+            vid.srcObject = stream;
+            vid.dataset.sver = curVer;
+            vid.play?.().catch(() => {});
+          }
         }
         if (vid) vid.style.display = hasLiveVideo ? 'block' : 'none';
         if (avWrap) avWrap.style.display = hasLiveVideo ? 'none' : 'flex';
@@ -8046,15 +8329,19 @@
 
     async function toggleMeetScreen() {
       if (!meetScreenOn) {
-        if (!navigator.mediaDevices?.getDisplayMedia) return notify('Screen Share Unavailable', 'Not supported on this browser.', 'warn');
         try {
-          meetLocalScreenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+          const acquired = await _acquireScreenStream();
+          meetLocalScreenStream = acquired.stream;
           meetScreenOn = true;
-          meetLocalScreenStream.getVideoTracks()[0].onended = () => {
-            if (meetScreenOn) toggleMeetScreen();
-          };
+          const vTrack = meetLocalScreenStream.getVideoTracks()[0];
+          if (vTrack) {
+            vTrack.onended = () => {
+              if (meetScreenOn) toggleMeetScreen();
+            };
+          }
           await _renegotiateAllMeetPeers();
         } catch (e) {
+          notify('Screen Share Cancelled', String(e.message || e), 'warn', 3500);
           return;
         }
       } else {
@@ -9500,8 +9787,9 @@
       _setupWhatsAppUX();
       applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
       updateProfileUI();
+      _hydrateLocalCloudUiInstant();
       refresh();
-      discoverPeers(false);
+      if (!isCloudMode) discoverPeers(false);
       setPollInterval(1000);
       const urlMeet = new URLSearchParams(location.search).get('meet');
       if (urlMeet) {
