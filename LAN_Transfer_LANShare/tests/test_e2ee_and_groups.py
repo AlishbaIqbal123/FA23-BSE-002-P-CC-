@@ -899,3 +899,73 @@ def test_video_status_upload_range_streaming_and_pwa_auto_update(tmp_path: Path)
     ):
         assert token in html
     assert ".sv-video" in css and ".sv-unmute-btn" in css
+
+
+def test_fast_sync_receipt_timestamps_voice_played_and_status_hold(tmp_path: Path):
+    """Verify fast-sync instant delivery with delivered_at, seen_at, voice played_at timestamps,
+    Message Info UI, and touch-and-hold Status pause/resume invariants."""
+    c, _hub, _admin = _make_env(tmp_path)
+
+    aid = c.post("/api/cloud/join", json={"room": "FAST1", "display_name": "Alice"}).get_json()["client_id"]
+    bid = c.post("/api/cloud/join", json={"room": "FAST1", "display_name": "Bob"}).get_json()["client_id"]
+
+    # Alice sends a voice message to Bob -> starts Sent (no delivered_at, seen_at, played_at)
+    vm = c.post("/api/cloud/chat/send", json={
+        "room": "FAST1",
+        "client_id": aid,
+        "sender_name": "Alice",
+        "recipient_id": bid,
+        "text": "Voice note",
+        "voice_b64": "UklGRg==",
+        "voice_mime": "audio/webm",
+        "voice_sec": 3.2,
+    }).get_json()["message"]
+    assert vm["delivered_to"] == [] and vm["delivered_at"] == {}
+    assert vm["seen_by"] == [] and vm["seen_at"] == {}
+    assert vm["played_by"] == [] and vm["played_at"] == {}
+
+    # Bob's 250ms fast-sync receives it immediately and records delivered_at timestamp (NOT seen or played)
+    fs_bob = c.get(f"/api/cloud/fast-sync?room=FAST1&client_id={bid}&since=0").get_json()
+    assert fs_bob["ok"] is True
+    assert len(fs_bob["dm_messages"]) == 1
+    m_deliv = fs_bob["dm_messages"][0]
+    assert bid in m_deliv["delivered_to"] and bid in m_deliv["delivered_at"]
+    assert m_deliv["delivered_at"][bid]["ts"]
+    assert m_deliv["seen_by"] == [] and m_deliv["played_by"] == []
+
+    # Bob opens chat -> seen_at recorded (still not played)
+    assert c.post("/api/cloud/chat/seen", json={
+        "room": "FAST1", "client_id": bid, "recipient_id": aid, "message_ids": [vm["id"]],
+    }).status_code == 200
+    fs_alice1 = c.get(f"/api/cloud/fast-sync?room=FAST1&client_id={aid}&since=0").get_json()
+    m_seen = fs_alice1["dm_messages"][0]
+    assert bid in m_seen["seen_by"] and bid in m_seen["seen_at"]
+    assert m_seen["played_by"] == []
+
+    # Bob presses play on the voice message -> played_at recorded
+    play_r = c.post("/api/cloud/chat/played", json={
+        "room": "FAST1", "client_id": bid, "recipient_id": aid, "message_ids": [vm["id"]],
+    })
+    assert play_r.status_code == 200 and play_r.get_json()["marked"] == 1
+    fs_alice2 = c.get(f"/api/cloud/fast-sync?room=FAST1&client_id={aid}&since=0").get_json()
+    m_played = fs_alice2["dm_messages"][0]
+    assert bid in m_played["played_by"] and bid in m_played["played_at"]
+    assert m_played["played_at"][bid]["ts"]
+
+    web_dir = Path(__file__).resolve().parent.parent / "web"
+    html = (web_dir / "lanshare.html").read_text(encoding="utf-8")
+    css = (web_dir / "lanshare.css").read_text(encoding="utf-8")
+    assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()
+    for token in (
+        'id="msg-info-modal"',
+        'id="ms-info-btn"',
+        "openMsgInfoModal",
+        "markVoiceMsgPlayed",
+        "/api/cloud/chat/played",
+        "/api/cloud/fast-sync",
+        "_applyFastSyncMessages",
+        "onStatusStagePointerDown",
+        "onStatusStagePointerUp",
+    ):
+        assert token in html
+    assert ".sv-prog-seg.active.paused" in css and ".mi-section" in css

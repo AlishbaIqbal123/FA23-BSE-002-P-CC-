@@ -630,7 +630,12 @@
         </div>
       </div>
 
-      <div id="sv-stage" class="sv-stage" onclick="handleStatusStageTap(event)">
+      <div id="sv-stage" class="sv-stage"
+           onpointerdown="onStatusStagePointerDown(event)"
+           onpointerup="onStatusStagePointerUp(event)"
+           onpointercancel="onStatusStagePointerUp(event)"
+           oncontextmenu="event.preventDefault()"
+           onclick="handleStatusStageTap(event)">
         <div id="sv-text-card" class="sv-text-card" style="display:none;"></div>
         <img id="sv-img" class="sv-img" alt="Status media" style="display:none;" />
         <video id="sv-video" class="sv-video" playsinline autoplay style="display:none;"></video>
@@ -965,6 +970,32 @@
     </div>
   </div>
 
+  <!-- WhatsApp-Style Message Info Modal (Delivered / Seen / Played Timestamps) -->
+  <div id="msg-info-modal" class="modal-backdrop" onclick="if(event.target===this) closeMsgInfoModal()">
+    <div class="modal-card" style="width:min(460px,95vw);padding:0;overflow:hidden;">
+      <div class="settings-hdr">
+        <div class="card-title">Message Info</div>
+        <button type="button" class="icon-btn" onclick="closeMsgInfoModal()">&#10005;</button>
+      </div>
+      <div class="mi-scroll">
+        <div id="mi-bubble-preview" class="mi-bubble-preview"></div>
+        <div id="mi-sent-row" class="mi-sent-meta"></div>
+        <div id="mi-played-sec" class="mi-section" style="display:none;">
+          <div class="mi-sec-hdr"><span class="mi-ico played">&#9654;</span><strong>Played</strong></div>
+          <div id="mi-played-list" class="mi-list"></div>
+        </div>
+        <div class="mi-section">
+          <div class="mi-sec-hdr"><span class="msg-ticks seen">&#10003;&#10003;</span><strong>Read / Seen</strong></div>
+          <div id="mi-seen-list" class="mi-list"></div>
+        </div>
+        <div class="mi-section">
+          <div class="mi-sec-hdr"><span class="msg-ticks delivered">&#10003;&#10003;</span><strong>Delivered</strong></div>
+          <div id="mi-delivered-list" class="mi-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Global Super Admin Announcement / Maintenance Banners (Always Visible on Mobile & Desktop) -->
   <div id="global-maint-banner" class="global-banner err">
     <span id="global-maint-text" class="global-banner-msg">Maintenance Mode is active.</span>
@@ -1244,6 +1275,9 @@
             <div class="row" style="gap:4px;">
               <button type="button" id="ms-reply-btn" class="icon-btn" title="Reply" onclick="msgSelectReply()">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+              </button>
+              <button type="button" id="ms-info-btn" class="icon-btn" title="Message Info (Delivered / Seen / Played)" onclick="msgSelectInfo()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
               </button>
               <button type="button" id="ms-copy-btn" class="icon-btn" title="Copy" onclick="msgSelectCopy()">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -3945,13 +3979,18 @@
         return ' <span class="msg-ticks failed" title="Not sent">!</span>';
       }
       if (m._pending) {
-        return ' <span class="msg-ticks sending" title="Sending...">&#9719;</span>';
+        return ' <span class="msg-ticks sending" title="Sending..."><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg></span>';
       }
       if (!isCloudMode) {
         return ' <span class="msg-ticks delivered" title="Delivered">&#10003;&#10003;</span>';
       }
+      const playedBy = (m.played_by || []).filter(id => id && id !== m.sender_id);
       const seenBy = (m.seen_by || []).filter(id => id && id !== m.sender_id);
       const delivTo = (m.delivered_to || []).filter(id => id && id !== m.sender_id);
+      if (playedBy.length > 0 && (m.voice_b64 || m.kind === 'voice')) {
+        const tip = (m.conv_type === 'group' || m.group_id) ? `Played by ${playedBy.length}` : 'Played';
+        return ` <span class="msg-ticks seen" title="${tip}">&#10003;&#10003;</span>`;
+      }
       if (seenBy.length > 0) {
         const tip = (m.conv_type === 'group' || m.group_id) ? `Seen by ${seenBy.length}` : 'Seen';
         return ` <span class="msg-ticks seen" title="${tip}">&#10003;&#10003;</span>`;
@@ -4025,9 +4064,11 @@
         const msgs = Array.from(bulkSelectedMsgs).map(id => findMsgById(id)).filter(Boolean);
         const single = msgs.length === 1 ? msgs[0] : null;
         const replyBtn = document.getElementById('ms-reply-btn');
+        const infoBtn = document.getElementById('ms-info-btn');
         const editBtn = document.getElementById('ms-edit-btn');
         const copyBtn = document.getElementById('ms-copy-btn');
         if (replyBtn) replyBtn.style.display = single ? 'inline-flex' : 'none';
+        if (infoBtn) infoBtn.style.display = single ? 'inline-flex' : 'none';
         if (editBtn) {
           const canEdit = Boolean(single && single.direction === 'out' && single.kind !== 'file' && !single.voice_b64);
           editBtn.style.display = canEdit ? 'inline-flex' : 'none';
@@ -4141,6 +4182,113 @@
       handleMsgBubbleTap(ev, rowEl);
     }
 
+    const _playedAckedIds = new Set();
+
+    function markVoiceMsgPlayed(msgId) {
+      if (!isCloudMode || !cloudRoom || !cloudClientId || !msgId || String(msgId).startsWith('tmp_')) return;
+      const m = findMsgById(msgId);
+      if (!m || m.sender_id === cloudClientId) return;
+      if ((Array.isArray(m.played_by) && m.played_by.includes(cloudClientId)) || _playedAckedIds.has(msgId)) return;
+      _playedAckedIds.add(msgId);
+      fetch('/api/cloud/chat/played', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          room: cloudRoom,
+          client_id: cloudClientId,
+          ...(m.group_id ? { group_id: m.group_id } : { recipient_id: m.sender_id }),
+          message_ids: [msgId],
+        }),
+      }).catch(() => { _playedAckedIds.delete(msgId); });
+    }
+
+    function _fmtReceiptTime(rec) {
+      if (!rec) return '--';
+      if (rec.at) {
+        try {
+          const d = new Date(Number(rec.at) * 1000);
+          return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        } catch (e) {}
+      }
+      return rec.ts || '--';
+    }
+
+    function _resolveReceiptName(cid, rec) {
+      if (rec && rec.name) return rec.name;
+      const p = knownPeers.find(x => x.ip === cid) || cloudPeerCache.get(cid);
+      return p?.hostname || cid;
+    }
+
+    function openMsgInfoModal(msgId) {
+      const m = findMsgById(msgId);
+      if (!m) return;
+      const prevEl = document.getElementById('mi-bubble-preview');
+      const sentEl = document.getElementById('mi-sent-row');
+      const playSec = document.getElementById('mi-played-sec');
+      const playList = document.getElementById('mi-played-list');
+      const seenList = document.getElementById('mi-seen-list');
+      const delivList = document.getElementById('mi-delivered-list');
+
+      const isVoice = Boolean(m.voice_b64 || m.kind === 'voice');
+      const previewTxt = isVoice
+        ? `Voice message${m.voice_sec ? ' (' + m.voice_sec + 's)' : ''}`
+        : (m.kind === 'file' ? `File: ${m.file_name || m.text || 'Attachment'}` : (m.text || 'Message'));
+      if (prevEl) {
+        prevEl.innerHTML = `<div class="mi-bubble-txt">${esc(previewTxt)}</div><div class="mi-bubble-ts">${esc(m.ts || '')} ${_renderMsgTickHtml(m)}</div>`;
+      }
+      if (sentEl) {
+        const sentAt = m.created_at ? new Date(Number(m.created_at) * 1000).toLocaleString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', month: 'short', day: 'numeric' }) : (m.ts || '--');
+        sentEl.textContent = `Sent: ${sentAt}`;
+      }
+
+      const renderReceiptList = (ids, mapObj, emptyTxt) => {
+        const cleanIds = (ids || []).filter(id => id && id !== m.sender_id);
+        if (!cleanIds.length) {
+          return `<div class="metric-sub" style="padding:4px 0;">${esc(emptyTxt)}</div>`;
+        }
+        return cleanIds.map(cid => {
+          const rec = (mapObj && mapObj[cid]) || null;
+          const nm = _resolveReceiptName(cid, rec);
+          const tm = _fmtReceiptTime(rec);
+          return `
+            <div class="mi-row">
+              <span class="avatar-circle sm">${esc(initials(nm))}</span>
+              <span class="mi-row-name">${esc(nm)}</span>
+              <span class="mi-row-time">${esc(tm)}</span>
+            </div>`;
+        }).join('');
+      };
+
+      if (playSec && playList) {
+        if (isVoice) {
+          playSec.style.display = 'block';
+          playList.innerHTML = renderReceiptList(m.played_by, m.played_at, 'Not played yet');
+        } else {
+          playSec.style.display = 'none';
+        }
+      }
+      if (seenList) {
+        seenList.innerHTML = renderReceiptList(m.seen_by, m.seen_at, 'Not seen yet');
+      }
+      if (delivList) {
+        delivList.innerHTML = renderReceiptList(m.delivered_to, m.delivered_at, m._pending ? 'Sending...' : 'Waiting for delivery...');
+      }
+      _pushNavState('modal');
+      document.getElementById('msg-info-modal')?.classList.add('open');
+    }
+
+    function closeMsgInfoModal() {
+      document.getElementById('msg-info-modal')?.classList.remove('open');
+    }
+
+    function msgSelectInfo() {
+      const ids = Array.from(bulkSelectedMsgs);
+      if (ids.length !== 1) return;
+      const id = ids[0];
+      exitMsgSelectMode();
+      openMsgInfoModal(id);
+    }
+
     function msgSelectReply() {
       const ids = Array.from(bulkSelectedMsgs);
       if (ids.length !== 1) return;
@@ -4198,6 +4346,7 @@
         (m.delivered || []).length,
         (m.delivered_to || []).length,
         (m.seen_by || []).length,
+        (m.played_by || []).length,
         bulkSelectedMsgs.has(m.id) ? 1 : 0,
         decryptedMediaCache.get(m.id)?.status || '',
       ]);
@@ -4232,7 +4381,7 @@
         : '';
       const mime = /^audio\/[a-z0-9.+-]+$/i.test(m.voice_mime || '') ? m.voice_mime : 'audio/webm';
       const audioHtml = m.voice_b64
-        ? `<audio controls preload="metadata" class="voice-audio" src="data:${mime};base64,${m.voice_b64}"></audio>`
+        ? `<audio controls preload="metadata" class="voice-audio" onplay="markVoiceMsgPlayed('${esc(m.id)}')" src="data:${mime};base64,${m.voice_b64}"></audio>`
         : '';
       let bodyHtml = esc(m.text) + audioHtml;
       if (m.kind === 'admin_notice') {
@@ -5996,10 +6145,25 @@
       return Array.from(s);
     }
 
+    function _mergeReceiptMap(a, b) {
+      const out = {};
+      if (a && typeof a === 'object') Object.assign(out, a);
+      if (b && typeof b === 'object') {
+        for (const [k, v] of Object.entries(b)) {
+          if (!out[k]) out[k] = v;
+        }
+      }
+      return out;
+    }
+
     function _mergeMsgEntry(prev, incoming) {
       if (!prev) return incoming;
       const mergedDelivered = _unionStrArr(prev.delivered_to, incoming.delivered_to);
       const mergedSeen = _unionStrArr(prev.seen_by, incoming.seen_by);
+      const mergedPlayed = _unionStrArr(prev.played_by, incoming.played_by);
+      const mergedDeliveredAt = _mergeReceiptMap(prev.delivered_at, incoming.delivered_at);
+      const mergedSeenAt = _mergeReceiptMap(prev.seen_at, incoming.seen_at);
+      const mergedPlayedAt = _mergeReceiptMap(prev.played_at, incoming.played_at);
       // Never overwrite a cleanly decrypted message with a transient placeholder or empty ciphertext text
       const prevClean = Boolean(prev._decryptedOk || (prev.text && !String(prev.text).startsWith('[Encrypted')));
       const incFallback = incoming._decryptedOk === false || (Boolean(incoming.e2ee) && (!incoming.text || String(incoming.text).startsWith('[Encrypted')));
@@ -6016,12 +6180,25 @@
           file_mime: prev.file_mime || incoming.file_mime,
           file_iv: prev.file_iv || incoming.file_iv,
           delivered_to: mergedDelivered,
+          delivered_at: mergedDeliveredAt,
           seen_by: mergedSeen,
+          seen_at: mergedSeenAt,
+          played_by: mergedPlayed,
+          played_at: mergedPlayedAt,
           _e2ee: Boolean(prev._e2ee || incoming._e2ee || incoming.e2ee),
           _decryptedOk: true,
         };
       }
-      return { ...prev, ...incoming, delivered_to: mergedDelivered, seen_by: mergedSeen };
+      return {
+        ...prev,
+        ...incoming,
+        delivered_to: mergedDelivered,
+        delivered_at: mergedDeliveredAt,
+        seen_by: mergedSeen,
+        seen_at: mergedSeenAt,
+        played_by: mergedPlayed,
+        played_at: mergedPlayedAt,
+      };
     }
 
     function _rebuildAllMessagesFromStores() {
@@ -6437,7 +6614,8 @@
             renderStatusStrip();
           }
           renderHistory();
-          setPollInterval((rtcPc || pendingOffer) ? 220 : (document.hidden ? 1800 : 450));
+          // Heavy full-room poll runs every 1400ms; 250ms fast-sync lane handles instant messages, receipts & call rings!
+          setPollInterval((rtcPc || pendingOffer) ? 220 : (document.hidden ? 2200 : 1400));
           renderDeviceList();
           updateActiveHeader();
           renderMessages(allMessages);
@@ -8812,34 +8990,126 @@
     const meetPeerConns = new Map();     // peerId -> { pc, pendingIce: [], remoteStream: MediaStream, negotiating: false }
     let meetParticipants = [];
 
-    // Lightweight fast-lane RTC signal listener (~320ms) so incoming calls & meeting rings arrive instantly
+    // Ultra-fast 250ms delta sync: delivers new chat messages, Delivered/Seen/Played receipts, AND incoming call rings immediately!
     let _fastRtcPollTimer = null;
     let _fastRtcPollBusy = false;
+    let _lastFastSyncMsgTs = 0;
+
+    async function _applyFastSyncMessages(dmList, grpList) {
+      const del = _readCloudDelSet();
+      let changed = false;
+      for (const m of (dmList || [])) {
+        if (!m || !m.id || del.has(m.id)) continue;
+        const cts = Number(m.created_at || 0);
+        if (cts > _lastFastSyncMsgTs) _lastFastSyncMsgTs = cts;
+        const prev = cloudDmStore.get(m.id);
+        const dec = (m.e2ee && (!prev || !prev._decryptedOk || Boolean(prev.edited) !== Boolean(m.edited)))
+          ? await _decryptIncomingMsg(m, null)
+          : (prev ? _mergeMsgEntry(prev, m) : m);
+        const merged = _mergeMsgEntry(prev, dec);
+        const isNew = !prev;
+        const receiptChanged = prev && (
+          (merged.delivered_to || []).length !== (prev.delivered_to || []).length ||
+          (merged.seen_by || []).length !== (prev.seen_by || []).length ||
+          (merged.played_by || []).length !== (prev.played_by || []).length
+        );
+        if (isNew || receiptChanged || merged.text !== prev?.text) {
+          cloudDmStore.set(m.id, merged);
+          changed = true;
+          if (isNew && merged.sender_id !== cloudClientId) {
+            const active = _getActiveCloudTarget();
+            const isOpen = _isChatPaneVisibleToUser() && active && active.type === 'dm' && active.id === merged.sender_id;
+            if (!isOpen) {
+              unreadByConv.set(merged.sender_id, (unreadByConv.get(merged.sender_id) || 0) + 1);
+            }
+          }
+        }
+      }
+      for (const m of (grpList || [])) {
+        if (!m || !m.id || del.has(m.id)) continue;
+        const cts = Number(m.created_at || 0);
+        if (cts > _lastFastSyncMsgTs) _lastFastSyncMsgTs = cts;
+        const gid = m.group_id || m.conv_id;
+        const g = cloudGroupStore.get(gid);
+        if (!g || leftGroupsSet.has(gid)) continue;
+        if (!g._msgMap) g._msgMap = new Map();
+        const prev = g._msgMap.get(m.id);
+        const dec = (m.e2ee && (!prev || !prev._decryptedOk || Boolean(prev.edited) !== Boolean(m.edited)))
+          ? await _decryptIncomingMsg(m, g)
+          : (prev ? _mergeMsgEntry(prev, m) : m);
+        const merged = _mergeMsgEntry(prev, dec);
+        const isNew = !prev;
+        const receiptChanged = prev && (
+          (merged.delivered_to || []).length !== (prev.delivered_to || []).length ||
+          (merged.seen_by || []).length !== (prev.seen_by || []).length ||
+          (merged.played_by || []).length !== (prev.played_by || []).length
+        );
+        if (isNew || receiptChanged || merged.text !== prev?.text) {
+          g._msgMap.set(m.id, merged);
+          changed = true;
+          if (isNew && merged.sender_id !== cloudClientId && merged.sender_id !== 'SYSTEM') {
+            const active = _getActiveCloudTarget();
+            const isOpen = _isChatPaneVisibleToUser() && active && active.type === 'group' && active.id === gid;
+            if (!isOpen) {
+              unreadByConv.set(gid, (unreadByConv.get(gid) || 0) + 1);
+            }
+          }
+        }
+      }
+      if (changed) {
+        _saveCloudLocalState();
+        _rebuildAllMessagesFromStores();
+        renderMessages(allMessages);
+        renderDeviceList();
+        _markActiveChatSeenIfVisible();
+      }
+    }
+
     function _startFastRtcRingPoller() {
       if (_fastRtcPollTimer) return;
       const tick = async () => {
-        const delay = document.hidden ? 1500 : ((rtcPc || pendingOffer || pendingMeetRing) ? 180 : 320);
-        if (!_fastRtcPollBusy && !activeMeetCode && (cloudRoom || !isCloudMode)) {
-          const cid = _rtcSelfId();
-          const rm = cloudRoom || (isCloudMode ? '' : 'LOCAL');
-          if (cid && rm) {
+        const delay = document.hidden ? 1600 : ((rtcPc || pendingOffer || pendingMeetRing) ? 180 : 250);
+        if (!_fastRtcPollBusy && !activeMeetCode) {
+          if (isCloudMode && cloudRoom && cloudClientId) {
             _fastRtcPollBusy = true;
             try {
-              const r = await fetch(`/api/rtc/signal?room=${encodeURIComponent(rm)}&client_id=${encodeURIComponent(cid)}`);
+              const r = await fetch(`/api/cloud/fast-sync?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&since=${encodeURIComponent(_lastFastSyncMsgTs || 0)}`, { cache: 'no-store' });
               if (r.ok) {
                 const sd = await r.json().catch(() => ({}));
+                if (typeof sd.server_time === 'number' && sd.server_time > 0) {
+                  _serverClockOffsetSec = sd.server_time - (Date.now() / 1000);
+                }
                 if (Array.isArray(sd.signals) && sd.signals.length) {
-                  await handleRtcSignals(sd.signals);
+                  handleRtcSignals(sd.signals).catch(() => {});
+                }
+                if ((sd.dm_messages && sd.dm_messages.length) || (sd.group_messages && sd.group_messages.length)) {
+                  await _applyFastSyncMessages(sd.dm_messages, sd.group_messages);
                 }
               }
             } catch (e) {} finally {
               _fastRtcPollBusy = false;
             }
+          } else if (!isCloudMode) {
+            const cid = _rtcSelfId();
+            if (cid) {
+              _fastRtcPollBusy = true;
+              try {
+                const r = await fetch(`/api/rtc/signal?room=LOCAL&client_id=${encodeURIComponent(cid)}`);
+                if (r.ok) {
+                  const sd = await r.json().catch(() => ({}));
+                  if (Array.isArray(sd.signals) && sd.signals.length) {
+                    await handleRtcSignals(sd.signals);
+                  }
+                }
+              } catch (e) {} finally {
+                _fastRtcPollBusy = false;
+              }
+            }
           }
         }
         _fastRtcPollTimer = setTimeout(tick, delay);
       };
-      _fastRtcPollTimer = setTimeout(tick, 320);
+      _fastRtcPollTimer = setTimeout(tick, 250);
     }
 
     async function _acquireMeetCamAndMic(wantCam, wantMic) {
@@ -10483,11 +10753,55 @@
       _renderStatusViewerSlide();
     }
 
+    let _svHoldTimer = null;
+    let _svHolding = false;
+    let _svHoldSuppressClickUntil = 0;
+    let _svSlideStartedAt = 0;
+    let _svRemainingMs = 6500;
+
+    function _setStatusProgressPaused(isPaused) {
+      document.querySelectorAll('#sv-progress-bars .sv-prog-seg.active').forEach(el => {
+        el.classList.toggle('paused', Boolean(isPaused));
+      });
+      document.getElementById('status-viewer-overlay')?.classList.toggle('sv-holding', Boolean(isPaused));
+    }
+
+    function onStatusStagePointerDown(ev) {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      if (ev.target.closest('button, input, a')) return;
+      clearTimeout(_svHoldTimer);
+      _svHoldTimer = setTimeout(() => {
+        _svHoldTimer = null;
+        _svHolding = true;
+        if (_svSlideStartedAt > 0) {
+          const elapsed = Date.now() - _svSlideStartedAt;
+          _svRemainingMs = Math.max(400, _svRemainingMs - elapsed);
+        }
+        _setStatusProgressPaused(true);
+        pauseStatusTimer(true);
+      }, 150);
+    }
+
+    function onStatusStagePointerUp() {
+      clearTimeout(_svHoldTimer);
+      _svHoldTimer = null;
+      if (_svHolding) {
+        _svHolding = false;
+        _svHoldSuppressClickUntil = Date.now() + 400;
+        _setStatusProgressPaused(false);
+        pauseStatusTimer(false);
+      }
+    }
+
     function closeStatusViewer() {
       clearTimeout(svTimer);
+      clearTimeout(_svHoldTimer);
       svTimer = null;
+      _svHoldTimer = null;
+      _svHolding = false;
       svActiveList = [];
       svViewersOpen = false;
+      _setStatusProgressPaused(false);
       const vidEl = document.getElementById('sv-video');
       if (vidEl) { vidEl.pause(); vidEl.style.display = 'none'; vidEl.removeAttribute('src'); vidEl.load(); }
       const unm = document.getElementById('sv-unmute-btn');
@@ -10507,7 +10821,7 @@
         if (curSt?.kind === 'video' && vidEl) {
           vidEl.play().catch(() => {});
         } else {
-          _armStatusAutoAdvance();
+          _armStatusAutoAdvance(_svRemainingMs);
         }
       }
     }
@@ -10523,15 +10837,19 @@
       if (unm) unm.style.display = 'none';
     }
 
-    function _armStatusAutoAdvance() {
+    function _armStatusAutoAdvance(customMs = null) {
       clearTimeout(svTimer);
       if (svPaused || svViewersOpen || !svActiveList.length) return;
       const curSt = svActiveList[svActiveIdx];
       if (curSt && curSt.kind === 'video') return; // Video advances onended instead of fixed 6.5s
-      svTimer = setTimeout(() => stepStatusViewer(1), 6500);
+      const waitMs = (typeof customMs === 'number' && customMs > 0) ? customMs : 6500;
+      _svRemainingMs = waitMs;
+      _svSlideStartedAt = Date.now();
+      svTimer = setTimeout(() => stepStatusViewer(1), waitMs);
     }
 
     function stepStatusViewer(delta) {
+      _svRemainingMs = 6500;
       const next = svActiveIdx + delta;
       if (next < 0) {
         svActiveIdx = 0;
@@ -10548,6 +10866,8 @@
     }
 
     function handleStatusStageTap(ev) {
+      if (_svHolding || Date.now() < _svHoldSuppressClickUntil) return;
+      if (ev.target.closest('button, input, a')) return;
       const rect = ev.currentTarget.getBoundingClientRect();
       const relX = (ev.clientX - rect.left) / Math.max(1, rect.width);
       if (relX < 0.3) stepStatusViewer(-1);
@@ -10557,6 +10877,8 @@
     function _renderStatusViewerSlide() {
       const st = svActiveList[svActiveIdx];
       if (!st) return closeStatusViewer();
+      _svRemainingMs = 6500;
+      _setStatusProgressPaused(false);
 
       // Progress bars
       const pb = document.getElementById('sv-progress-bars');

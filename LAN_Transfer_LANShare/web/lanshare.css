@@ -4139,3 +4139,98 @@ body.in-call-ui .toast-stack {
   font-weight: 700;
   cursor: pointer;
 }
+
+/* Status Touch-and-Hold Pause Animation & Visual State */
+.sv-stage {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.sv-prog-seg.active.paused > span {
+  animation-play-state: paused !important;
+}
+.status-viewer-overlay.sv-holding .sv-top-bar,
+.status-viewer-overlay.sv-holding .sv-footer {
+  opacity: 0.25;
+  transition: opacity 0.15s ease;
+}
+
+/* WhatsApp-Style Message Info Modal (#msg-info-modal) */
+.mi-scroll {
+  padding: 14px 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 74vh;
+  overflow-y: auto;
+  background: var(--surface-2);
+}
+.mi-bubble-preview {
+  background: var(--bubble-out);
+  color: var(--bubble-out-text);
+  padding: 10px 14px;
+  border-radius: 12px;
+  align-self: flex-end;
+  max-width: 92%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+.mi-bubble-txt {
+  font-size: 0.9rem;
+  line-height: 1.38;
+  word-break: break-word;
+}
+.mi-bubble-ts {
+  font-size: 0.7rem;
+  opacity: 0.78;
+  text-align: right;
+  margin-top: 4px;
+}
+.mi-sent-meta {
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-align: right;
+  margin-top: -6px;
+}
+.mi-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.mi-sec-hdr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  margin-bottom: 6px;
+}
+.mi-ico.played {
+  color: var(--wa-read);
+  font-size: 0.85rem;
+}
+.mi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mi-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 2px;
+}
+.mi-row-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-row-time {
+  font-family: Consolas, monospace;
+  font-size: 0.76rem;
+  color: var(--muted);
+  flex-shrink: 0;
+}

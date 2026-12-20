@@ -1210,6 +1210,32 @@ def create_lanshare_ui_app(
         )
         return jsonify({"ok": True, "marked": marked})
 
+    @app.post("/api/cloud/chat/played")
+    def cloud_chat_played():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        cid = str(body.get("client_id") or "").strip()
+        if not room or not cid:
+            return jsonify({"ok": True, "marked": 0})
+        marked = hub.mark_messages_played(
+            room_code=room,
+            client_id=cid,
+            recipient_id=str(body.get("recipient_id") or "").strip(),
+            group_id=str(body.get("group_id") or "").strip(),
+            message_ids=body.get("message_ids") if isinstance(body.get("message_ids"), list) else None,
+        )
+        return jsonify({"ok": True, "marked": marked})
+
+    @app.get("/api/cloud/fast-sync")
+    def cloud_fast_sync():
+        room = request.args.get("room", "").strip().upper()
+        cid = request.args.get("client_id", "").strip()
+        try:
+            since_ts = float(request.args.get("since", "0") or 0.0)
+        except ValueError:
+            since_ts = 0.0
+        return jsonify(hub.fast_sync(room, cid, since_ts=since_ts))
+
     # --- WhatsApp-Style Cloud Group Endpoints ---
 
     @app.post("/api/cloud/groups/create")

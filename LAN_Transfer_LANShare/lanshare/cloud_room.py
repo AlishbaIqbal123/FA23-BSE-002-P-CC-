@@ -139,7 +139,7 @@ class InMemoryCloudHub:
             return
         code = room_code.strip().upper()
         now = time.monotonic()
-        if not force and code in self._rooms and (now - self._pg_last_sync.get(code, 0.0)) < 0.6:
+        if not force and code in self._rooms and (now - self._pg_last_sync.get(code, 0.0)) < 0.15:
             return
         self._pg_last_sync[code] = now
         assert self._pg is not None
@@ -176,7 +176,7 @@ class InMemoryCloudHub:
         }
 
     def _save_state_locked(self) -> None:
-        if not self._state_file:
+        if not self._state_file or self._pg_enabled():
             return
         try:
             rooms_ser: dict[str, Any] = {}
@@ -647,9 +647,11 @@ class InMemoryCloudHub:
                 })
 
             # Strict 1-to-1 DM isolation: ONLY return DM messages where client_id is a participant!
-            # Mark fetched incoming messages as DELIVERED (NOT seen — seen happens only when chat is opened).
+            # Mark fetched incoming messages as DELIVERED with exact timestamp (NOT seen — seen happens only when chat is opened).
             newly_delivered: list[dict[str, Any]] = []
             dm_messages: list[dict[str, Any]] = []
+            viewer_name = (room["peers"].get(client_id) or {}).get("hostname", client_id) if client_id else ""
+            now_hms = time.strftime("%H:%M:%S")
             if client_id:
                 for conv_id, msgs in room.get("dm_threads", {}).items():
                     parts = conv_id.split(":", 2)
@@ -657,8 +659,13 @@ class InMemoryCloudHub:
                         for m in msgs:
                             if m.get("sender_id") and m.get("sender_id") != client_id:
                                 dlist = m.setdefault("delivered_to", [])
+                                dmap = m.setdefault("delivered_at", {})
                                 if client_id not in dlist:
                                     dlist.append(client_id)
+                                    dmap[client_id] = {"ts": now_hms, "at": now, "name": viewer_name}
+                                    newly_delivered.append(m)
+                                elif client_id not in dmap:
+                                    dmap[client_id] = {"ts": now_hms, "at": now, "name": viewer_name}
                                     newly_delivered.append(m)
                             dm_messages.append(m)
                 dm_messages.sort(key=lambda m: (float(m.get("created_at", 0.0)), str(m.get("ts", "")), str(m.get("id", ""))))
@@ -672,8 +679,13 @@ class InMemoryCloudHub:
                         for m in g.get("messages", []):
                             if m.get("sender_id") and m.get("sender_id") not in (client_id, "SYSTEM"):
                                 dlist = m.setdefault("delivered_to", [])
+                                dmap = m.setdefault("delivered_at", {})
                                 if client_id not in dlist:
                                     dlist.append(client_id)
+                                    dmap[client_id] = {"ts": now_hms, "at": now, "name": viewer_name}
+                                    newly_delivered.append(m)
+                                elif client_id not in dmap:
+                                    dmap[client_id] = {"ts": now_hms, "at": now, "name": viewer_name}
                                     newly_delivered.append(m)
                         groups_out.append(self._serialize_group_for_member_locked(g, room, client_id))
                     elif client_id in g.get("removed_ids", []):
@@ -682,8 +694,11 @@ class InMemoryCloudHub:
 
             if newly_delivered and self._pg_enabled():
                 assert self._pg is not None
-                for m in newly_delivered:
-                    self._pg.upsert_message(room["code"], m)
+                if hasattr(self._pg, "upsert_messages_batch"):
+                    self._pg.upsert_messages_batch(room["code"], newly_delivered)
+                else:
+                    for m in newly_delivered:
+                        self._pg.upsert_message(room["code"], m)
 
             # Filter history so private DM / non-member group files aren't leaked in history
             visible_gids = {g["id"] for g in groups_out}
@@ -1191,7 +1206,11 @@ class InMemoryCloudHub:
                 "created_at": now_ts,
                 "ok": True,
                 "delivered_to": [],
+                "delivered_at": {},
                 "seen_by": [],
+                "seen_at": {},
+                "played_by": [],
+                "played_at": {},
                 "is_admin": bool(is_admin),
             }
             if rec_id:
@@ -1231,7 +1250,7 @@ class InMemoryCloudHub:
         group_id: str = "",
         message_ids: list[str] | None = None,
     ) -> int:
-        """Mark incoming messages in an OPENED DM or group conversation as seen by client_id."""
+        """Mark incoming messages in an OPENED DM or group conversation as seen by client_id with timestamp."""
         cid = (client_id or "").strip()
         if not room_code or not cid:
             return 0
@@ -1239,11 +1258,14 @@ class InMemoryCloudHub:
         grp_id = (group_id or "").strip()
         id_filter = set(str(x) for x in message_ids) if isinstance(message_ids, list) and message_ids else None
         updated_msgs: list[dict[str, Any]] = []
+        now = time.time()
+        now_hms = time.strftime("%H:%M:%S")
         with self._lock:
             self._sync_room_from_pg_locked(room_code, force=(room_code.strip().upper() not in self._rooms))
             room = self._rooms.get(room_code.strip().upper())
             if not room:
                 return 0
+            viewer_name = (room.get("peers", {}).get(cid) or {}).get("hostname", cid)
             deques = self._find_conv_deques_locked(room, recipient_id=rec_id, group_id=grp_id, sender_id=cid)
             for dq in deques:
                 for m in dq:
@@ -1252,13 +1274,21 @@ class InMemoryCloudHub:
                     if id_filter is not None and m.get("id") not in id_filter:
                         continue
                     dlist = m.setdefault("delivered_to", [])
+                    dmap = m.setdefault("delivered_at", {})
                     slist = m.setdefault("seen_by", [])
+                    smap = m.setdefault("seen_at", {})
                     changed = False
                     if cid not in dlist:
                         dlist.append(cid)
                         changed = True
+                    if cid not in dmap:
+                        dmap[cid] = {"ts": now_hms, "at": now, "name": viewer_name}
+                        changed = True
                     if cid not in slist:
                         slist.append(cid)
+                        changed = True
+                    if cid not in smap:
+                        smap[cid] = {"ts": now_hms, "at": now, "name": viewer_name}
                         changed = True
                     if changed:
                         updated_msgs.append(m)
@@ -1266,9 +1296,168 @@ class InMemoryCloudHub:
                 self._save_state_locked()
                 if self._pg_enabled():
                     assert self._pg is not None
-                    for m in updated_msgs:
-                        self._pg.upsert_message(room["code"], m)
+                    if hasattr(self._pg, "upsert_messages_batch"):
+                        self._pg.upsert_messages_batch(room["code"], updated_msgs)
+                    else:
+                        for m in updated_msgs:
+                            self._pg.upsert_message(room["code"], m)
             return len(updated_msgs)
+
+    def mark_messages_played(
+        self,
+        room_code: str,
+        client_id: str,
+        recipient_id: str = "",
+        group_id: str = "",
+        message_ids: list[str] | None = None,
+    ) -> int:
+        """Mark incoming voice message(s) as played by client_id with exact timestamp (like WhatsApp)."""
+        cid = (client_id or "").strip()
+        if not room_code or not cid:
+            return 0
+        rec_id = (recipient_id or "").strip()
+        grp_id = (group_id or "").strip()
+        id_filter = set(str(x) for x in message_ids) if isinstance(message_ids, list) and message_ids else None
+        updated_msgs: list[dict[str, Any]] = []
+        now = time.time()
+        now_hms = time.strftime("%H:%M:%S")
+        with self._lock:
+            self._sync_room_from_pg_locked(room_code, force=(room_code.strip().upper() not in self._rooms))
+            room = self._rooms.get(room_code.strip().upper())
+            if not room:
+                return 0
+            viewer_name = (room.get("peers", {}).get(cid) or {}).get("hostname", cid)
+            deques = self._find_conv_deques_locked(room, recipient_id=rec_id, group_id=grp_id, sender_id=cid)
+            for dq in deques:
+                for m in dq:
+                    if m.get("sender_id") in ("", cid, "SYSTEM"):
+                        continue
+                    if id_filter is not None and m.get("id") not in id_filter:
+                        continue
+                    dlist = m.setdefault("delivered_to", [])
+                    dmap = m.setdefault("delivered_at", {})
+                    slist = m.setdefault("seen_by", [])
+                    smap = m.setdefault("seen_at", {})
+                    plist = m.setdefault("played_by", [])
+                    pmap = m.setdefault("played_at", {})
+                    changed = False
+                    if cid not in dlist:
+                        dlist.append(cid)
+                        changed = True
+                    if cid not in dmap:
+                        dmap[cid] = {"ts": now_hms, "at": now, "name": viewer_name}
+                        changed = True
+                    if cid not in slist:
+                        slist.append(cid)
+                        changed = True
+                    if cid not in smap:
+                        smap[cid] = {"ts": now_hms, "at": now, "name": viewer_name}
+                        changed = True
+                    if cid not in plist:
+                        plist.append(cid)
+                        changed = True
+                    if cid not in pmap:
+                        pmap[cid] = {"ts": now_hms, "at": now, "name": viewer_name}
+                        changed = True
+                    if changed:
+                        updated_msgs.append(m)
+            if updated_msgs:
+                self._save_state_locked()
+                if self._pg_enabled():
+                    assert self._pg is not None
+                    if hasattr(self._pg, "upsert_messages_batch"):
+                        self._pg.upsert_messages_batch(room["code"], updated_msgs)
+                    else:
+                        for m in updated_msgs:
+                            self._pg.upsert_message(room["code"], m)
+            return len(updated_msgs)
+
+    def fast_sync(self, room_code: str, client_id: str, since_ts: float = 0.0) -> dict[str, Any]:
+        """Ultra-lightweight 250ms delta sync: returns RTC signals + newly arrived messages & receipt updates."""
+        code = (room_code or "").strip().upper()[:12]
+        cid = (client_id or "").strip()
+        now = time.time()
+        if not code or not cid:
+            return {"ok": True, "server_time": now, "signals": [], "dm_messages": [], "group_messages": []}
+        signals = self.pop_rtc_signals(code, cid)
+        dm_out: list[dict[str, Any]] = []
+        grp_out: list[dict[str, Any]] = []
+        newly_delivered: list[dict[str, Any]] = []
+        now_hms = time.strftime("%H:%M:%S")
+        # Include a small 10-second overlap window so receipt updates (delivered/seen/played) arrive immediately too
+        query_after = max(0.0, float(since_ts or 0.0) - 10.0) if since_ts > 0 else 0.0
+        with self._lock:
+            room = self._rooms.get(code)
+            if room is None and self._pg_enabled():
+                self._sync_room_from_pg_locked(code, force=True)
+                room = self._rooms.get(code)
+            viewer_name = ((room or {}).get("peers", {}).get(cid) or {}).get("hostname", cid)
+            member_gids = {
+                gid for gid, g in ((room or {}).get("groups", {}) or {}).items()
+                if cid in (g.get("members") or {})
+            }
+            if self._pg_enabled() and hasattr(self._pg, "load_recent_messages_fast"):
+                assert self._pg is not None
+                raw_msgs = self._pg.load_recent_messages_fast(code, after_ts=query_after, limit=35)
+            else:
+                raw_msgs = []
+                if room:
+                    for conv_id, dq in room.get("dm_threads", {}).items():
+                        parts = conv_id.split(":", 2)
+                        if len(parts) == 3 and cid in (parts[1], parts[2]):
+                            for m in dq:
+                                if float(m.get("created_at", 0.0)) > query_after:
+                                    raw_msgs.append(m)
+                    for gid in member_gids:
+                        g = room.get("groups", {}).get(gid)
+                        if g:
+                            for m in g.get("messages", []):
+                                if float(m.get("created_at", 0.0)) > query_after:
+                                    raw_msgs.append(m)
+            for m in raw_msgs:
+                ctype = m.get("conv_type") or ""
+                if ctype == "dm":
+                    parts = str(m.get("conv_id") or "").split(":", 2)
+                    if not (len(parts) == 3 and cid in (parts[1], parts[2])):
+                        continue
+                    if m.get("sender_id") and m.get("sender_id") != cid:
+                        dlist = m.setdefault("delivered_to", [])
+                        dmap = m.setdefault("delivered_at", {})
+                        if cid not in dlist or cid not in dmap:
+                            if cid not in dlist:
+                                dlist.append(cid)
+                            dmap.setdefault(cid, {"ts": now_hms, "at": now, "name": viewer_name})
+                            newly_delivered.append(m)
+                    dm_out.append(m)
+                elif ctype == "group":
+                    gid = str(m.get("group_id") or m.get("conv_id") or "")
+                    if gid not in member_gids:
+                        continue
+                    if m.get("sender_id") and m.get("sender_id") not in (cid, "SYSTEM"):
+                        dlist = m.setdefault("delivered_to", [])
+                        dmap = m.setdefault("delivered_at", {})
+                        if cid not in dlist or cid not in dmap:
+                            if cid not in dlist:
+                                dlist.append(cid)
+                            dmap.setdefault(cid, {"ts": now_hms, "at": now, "name": viewer_name})
+                            newly_delivered.append(m)
+                    grp_out.append(m)
+            if newly_delivered and self._pg_enabled():
+                assert self._pg is not None
+                if hasattr(self._pg, "upsert_messages_batch"):
+                    self._pg.upsert_messages_batch(code, newly_delivered)
+                else:
+                    for m in newly_delivered:
+                        self._pg.upsert_message(code, m)
+        dm_out.sort(key=lambda m: (float(m.get("created_at", 0.0)), str(m.get("id", ""))))
+        grp_out.sort(key=lambda m: (float(m.get("created_at", 0.0)), str(m.get("id", ""))))
+        return {
+            "ok": True,
+            "server_time": now,
+            "signals": signals,
+            "dm_messages": dm_out,
+            "group_messages": grp_out,
+        }
 
     def _find_conv_deques_locked(
         self,
