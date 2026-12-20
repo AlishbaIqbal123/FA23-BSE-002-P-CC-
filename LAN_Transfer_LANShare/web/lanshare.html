@@ -10089,87 +10089,94 @@
     }
 
     function refreshSettingsSummary() {
-      const av = document.getElementById('settings-prof-avatar');
-      if (av) setAvatarEl(av, myDisplayName, myAvatarUrl);
-      const nm = document.getElementById('settings-prof-name');
-      if (nm) nm.textContent = myDisplayName || 'My Device';
-      const ab = document.getElementById('settings-prof-about');
-      if (ab) ab.textContent = myAboutText || 'Available on LANShare';
+      try {
+        const av = document.getElementById('settings-prof-avatar');
+        if (av) setAvatarEl(av, myDisplayName, myAvatarUrl);
+        const nm = document.getElementById('settings-prof-name');
+        if (nm) nm.textContent = myDisplayName || 'My Device';
+        const ab = document.getElementById('settings-prof-about');
+        if (ab) ab.textContent = myAbout || 'Available on LANShare';
 
-      const curTheme = document.documentElement.getAttribute('data-theme') || 'light';
-      const tSub = document.getElementById('settings-theme-sub');
-      const tPill = document.getElementById('settings-theme-pill');
-      if (tSub) tSub.textContent = curTheme === 'dark' ? 'Dark mode active' : 'Light mode active';
-      if (tPill) tPill.textContent = curTheme === 'dark' ? 'Dark' : 'Light';
+        const curTheme = document.documentElement.getAttribute('data-theme') || 'light';
+        const tSub = document.getElementById('settings-theme-sub');
+        const tPill = document.getElementById('settings-theme-pill');
+        if (tSub) tSub.textContent = curTheme === 'dark' ? 'Dark mode active' : 'Light mode active';
+        if (tPill) tPill.textContent = curTheme === 'dark' ? 'Dark' : 'Light';
 
-      const wpMap = _readWallpaperMap();
-      const wpCnt = Object.keys(wpMap || {}).length;
-      const wpSub = document.getElementById('settings-wallpaper-sub');
-      if (wpSub) {
-        wpSub.textContent = wpCnt > 0
-          ? `Local only · ${wpCnt} custom background(s) saved on this device`
-          : 'Local only · Custom photo or WhatsApp presets';
-      }
+        const wpMap = _readWallpaperMap();
+        const wpCnt = Object.keys(wpMap || {}).length;
+        const wpSub = document.getElementById('settings-wallpaper-sub');
+        if (wpSub) {
+          wpSub.textContent = wpCnt > 0
+            ? `Local only · ${wpCnt} custom background(s) saved on this device`
+            : 'Local only · Custom photo or WhatsApp presets';
+        }
 
-      const bkSub = document.getElementById('settings-backup-sub');
-      if (bkSub) {
-        const savedEmail = localStorage.getItem('lanshare_backup_email') || '';
-        const autoOn = localStorage.getItem('lanshare_backup_auto') === '1';
-        bkSub.textContent = savedEmail
-          ? `${savedEmail}${autoOn ? ' · Auto-backup ON' : ' · Linked'}`
-          : 'Link Gmail to save & restore encrypted chats';
-      }
+        const bkSub = document.getElementById('settings-backup-sub');
+        if (bkSub) {
+          let savedEmail = '';
+          let autoOn = false;
+          try {
+            savedEmail = localStorage.getItem('lanshare_backup_email') || '';
+            autoOn = localStorage.getItem('lanshare_backup_auto') === '1';
+          } catch (e) {}
+          bkSub.textContent = savedEmail
+            ? `${savedEmail}${autoOn ? ' · Auto-backup ON' : ' · Linked'}`
+            : 'Link Gmail to save & restore encrypted chats';
+        }
 
-      const e2Sub = document.getElementById('settings-e2ee-sub');
-      if (e2Sub) {
-        e2Sub.textContent = myE2eeFingerprint
-          ? `Active · Key ${myE2eeFingerprint}`
-          : 'ECDH P-256 + AES-256-GCM end-to-end encryption';
-      }
+        const e2Sub = document.getElementById('settings-e2ee-sub');
+        if (e2Sub) {
+          const fp = (typeof E2EE !== 'undefined' && E2EE && E2EE.fingerprint) ? E2EE.fingerprint : '';
+          e2Sub.textContent = fp
+            ? `Active · Key ${fp}`
+            : 'ECDH P-256 + AES-256-GCM end-to-end encryption';
+        }
 
-      settingsMediaCache = _collectAllLocalMediaItems();
-      const mPill = document.getElementById('settings-media-pill');
-      const mSub = document.getElementById('settings-media-sub');
-      if (mPill) mPill.textContent = String(settingsMediaCache.length);
-      if (mSub) {
-        const imgCnt = settingsMediaCache.filter(x => x.cat === 'media').length;
-        const docCnt = settingsMediaCache.filter(x => x.cat === 'docs').length;
-        const vCnt = settingsMediaCache.filter(x => x.cat === 'voice').length;
-        mSub.textContent = settingsMediaCache.length
-          ? `${imgCnt} media · ${docCnt} file(s) · ${vCnt} voice`
-          : 'Photos, videos, voice notes & documents from all chats';
-      }
+        settingsMediaCache = _collectAllLocalMediaItems();
+        const mPill = document.getElementById('settings-media-pill');
+        const mSub = document.getElementById('settings-media-sub');
+        if (mPill) mPill.textContent = String(settingsMediaCache.length);
+        if (mSub) {
+          const imgCnt = settingsMediaCache.filter(x => x.cat === 'media').length;
+          const docCnt = settingsMediaCache.filter(x => x.cat === 'docs').length;
+          const vCnt = settingsMediaCache.filter(x => x.cat === 'voice').length;
+          mSub.textContent = settingsMediaCache.length
+            ? `${imgCnt} media · ${docCnt} file(s) · ${vCnt} voice`
+            : 'Photos, videos, voice notes & documents from all chats';
+        }
 
-      const dlSub = document.getElementById('settings-downloads-sub');
-      if (dlSub) {
-        const saveDirVal = document.getElementById('save-dir')?.value || '';
-        dlSub.textContent = saveDirVal ? saveDirVal : (isCloudMode ? 'Browser Downloads folder & incoming transfers' : 'Manage incoming files and download location');
-      }
+        const dlSub = document.getElementById('settings-downloads-sub');
+        if (dlSub) {
+          const saveDirVal = document.getElementById('save-dir')?.value || '';
+          dlSub.textContent = saveDirVal ? saveDirVal : (isCloudMode ? 'Browser Downloads folder & incoming transfers' : 'Manage incoming files and download location');
+        }
 
-      const hSub = document.getElementById('settings-history-sub');
-      if (hSub) {
-        hSub.textContent = (historyData && historyData.length)
-          ? `${historyData.length} transfer record(s)`
-          : 'Recent sent and received files';
-      }
+        const hSub = document.getElementById('settings-history-sub');
+        if (hSub) {
+          hSub.textContent = (allHistory && allHistory.length)
+            ? `${allHistory.length} transfer record(s)`
+            : 'Recent sent and received files';
+        }
 
-      const nSub = document.getElementById('settings-net-sub');
-      if (nSub) {
-        nSub.textContent = isCloudMode
-          ? `Cloud Room: ${cloudRoomCode || '--'}`
-          : `${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'} · ${document.getElementById('side-ip')?.textContent || '--'}`;
-      }
+        const nSub = document.getElementById('settings-net-sub');
+        if (nSub) {
+          nSub.textContent = isCloudMode
+            ? `Cloud Room: ${cloudRoom || '--'}`
+            : `${selectedMode === 'lan' ? 'Direct LAN' : 'Same Wi-Fi'} · ${document.getElementById('side-ip')?.textContent || '--'}`;
+        }
 
-      const admRow = document.getElementById('settings-admin-row');
-      if (admRow) admRow.style.display = window.__SA_API__ ? 'flex' : 'none';
+        const admRow = document.getElementById('settings-admin-row');
+        if (admRow) admRow.style.display = window.__SA_API__ ? 'flex' : 'none';
+      } catch (e) {}
     }
 
     function openSettingsModal() {
       closeListMoreMenu();
       closeChatMoreMenu();
       showSettingsHomePane();
-      refreshSettingsSummary();
       document.getElementById('settings-modal')?.classList.add('open');
+      refreshSettingsSummary();
     }
 
     function closeSettingsModal() {
@@ -10228,7 +10235,7 @@
         const sizeLbl = it.size > 0 ? `${(it.size / (1024 * 1024) >= 1 ? (it.size / (1024 * 1024)).toFixed(1) + ' MB' : Math.max(1, Math.round(it.size / 1024)) + ' KB')}` : '';
         const previewSrc = m.file_b64
           ? `data:${it.mime};base64,${m.file_b64}`
-          : (decryptedMediaUrls.get(m.id) || m.preview_url || '');
+          : (_inlineMediaUrl(m) || m.preview_url || '');
         const thumb = (it.cat === 'media' && it.mime.startsWith('image/') && previewSrc)
           ? `<img src="${esc(previewSrc)}" alt="" class="sm-thumb-img" />`
           : `<span class="sm-thumb-ico">${it.cat === 'voice' ? '&#127908;' : (it.cat === 'media' ? '&#127916;' : '&#128196;')}</span>`;
@@ -10257,13 +10264,13 @@
       const it = settingsMediaCache[idx];
       if (!it || !it.msg) return;
       const m = it.msg;
-      if (m.encrypted && m.file_id && typeof downloadDecryptedCloudFile === 'function') {
-        await downloadDecryptedCloudFile(m.id);
+      if (m.encrypted && m.file_id && typeof downloadEncryptedCloudFile === 'function') {
+        await downloadEncryptedCloudFile(m.id);
         return;
       }
       const href = m.file_b64
         ? `data:${it.mime};base64,${m.file_b64}`
-        : (m.voice_b64 ? `data:${m.voice_mime || 'audio/webm'};base64,${m.voice_b64}` : (decryptedMediaUrls.get(m.id) || m.download_url || m.preview_url || ''));
+        : (m.voice_b64 ? `data:${m.voice_mime || 'audio/webm'};base64,${m.voice_b64}` : (_inlineMediaUrl(m) || m.download_url || m.preview_url || ''));
       if (!href) {
         notify('Download Unavailable', 'This file is no longer cached on this device.', 'warn', 2800);
         return;
