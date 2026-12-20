@@ -1883,18 +1883,52 @@ body.in-call-ui .toast-stack {
     max-width: 100vw;
   }
   .wa-rail {
-    display: none;
+    display: flex;
+    order: 3;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 58px;
+    flex-direction: row;
+    justify-content: space-evenly;
+    align-items: center;
+    padding: 4px 10px max(6px, env(safe-area-inset-bottom));
+    border-right: none;
+    border-top: 1px solid var(--border);
+    background: var(--rail-bg);
+    flex-shrink: 0;
+    gap: 8px;
   }
   .rail-group {
-    flex-direction: row;
-    width: auto;
-    gap: 6px;
+    display: contents;
+  }
+  .rail-desktop-only {
+    display: none !important;
   }
   .rail-btn {
-    width: 42px;
-    height: 40px;
+    flex: 1;
+    max-width: 110px;
+    width: auto;
+    height: 46px;
+    flex-direction: column;
+    gap: 2px;
+    border-radius: 14px;
+    padding: 4px 6px;
   }
-  #sidebar-toggle-btn { display: none; }
+  .rail-lbl {
+    display: block;
+    font-size: 0.66rem;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .rail-badge {
+    top: 3px;
+    right: 18%;
+  }
+  .rail-dot {
+    top: 6px;
+    right: 26%;
+  }
   .wa-list-pane {
     order: 1;
     width: 100% !important;
@@ -3589,4 +3623,429 @@ body.in-call-ui .toast-stack {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* ============================================================================
+   Top Device Name Chip (Beside Logo), Clean Navbar Labels & Status Indicators
+   ============================================================================ */
+.rail-lbl {
+  display: none;
+}
+.rail-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--wa-green);
+  border: 1.5px solid var(--rail-bg);
+  display: none;
+}
+.rail-dot.show {
+  display: block;
+}
+.top-device-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  border: none;
+  padding: 2px 6px;
+  border-radius: 10px;
+  cursor: pointer;
+  color: var(--text);
+  text-align: left;
+  transition: background 0.14s;
+}
+.top-device-chip:hover {
+  background: var(--surface-2);
+}
+.top-device-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+.top-device-name {
+  font-weight: 800;
+  font-size: 0.92rem;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.top-device-sub {
+  font-size: 0.7rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  margin-top: 1px;
+}
+
+/* Instagram-Style Gradient Ring for Unseen Top Stories */
+.status-ring.unseen {
+  background: linear-gradient(135deg, #00a884 0%, #25d366 48%, #0ea5e9 100%);
+  border: none;
+  padding: 2.5px;
+}
+
+/* ============================================================================
+   Dedicated WhatsApp Status Page (#view-status)
+   ============================================================================ */
+.status-page-wrap {
+  max-width: 680px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sp-my-updates {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.sp-my-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 11px;
+  background: var(--surface-2);
+}
+.sp-text-thumb {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  color: #fff;
+  font-size: 0.62rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 3px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.sp-contact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sp-contact-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.14s;
+}
+.sp-contact-row:hover {
+  background: var(--surface-2);
+}
+
+/* ============================================================================
+   Full-Screen WhatsApp-Style Status Composer Screen (#status-create-modal)
+   ============================================================================ */
+.status-composer-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  height: 100dvh;
+  width: 100vw;
+  background: #0b141a;
+  color: #fff;
+  display: none;
+  flex-direction: column;
+  overflow: hidden;
+}
+.status-composer-screen.open {
+  display: flex;
+}
+.sc-top-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: max(12px, env(safe-area-inset-top)) 14px 12px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.56) 0%, rgba(0, 0, 0, 0) 100%);
+}
+.sc-icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.34);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.sc-icon-btn:hover {
+  background: rgba(0, 0, 0, 0.55);
+}
+.sc-mode-switch {
+  display: inline-flex;
+  background: rgba(0, 0, 0, 0.36);
+  border-radius: 999px;
+  padding: 3px;
+  gap: 2px;
+}
+.sc-mode-btn {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sc-mode-btn.active {
+  background: #00a884;
+  color: #fff;
+}
+.sc-priv-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(0, 0, 0, 0.38);
+  color: #fff;
+  border-radius: 999px;
+  padding: 7px 12px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  max-width: 150px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sc-canvas {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  padding: 68px 20px 84px;
+  transition: background 0.2s ease;
+}
+.sc-text-stage {
+  width: 100%;
+  max-width: 680px;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.2s ease;
+}
+.sc-text-input {
+  width: 100%;
+  min-height: 160px;
+  max-height: 58vh;
+  border: none !important;
+  outline: none !important;
+  background: transparent !important;
+  color: #fff !important;
+  text-align: center;
+  font-size: clamp(1.45rem, 4.5vw, 2.35rem);
+  font-weight: 700;
+  line-height: 1.35;
+  resize: none;
+  box-shadow: none !important;
+}
+.sc-text-input::placeholder {
+  color: rgba(255, 255, 255, 0.56);
+}
+.sc-color-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+}
+.sc-photo-canvas {
+  background: #0b141a;
+  padding: 64px 12px 132px;
+}
+.sc-photo-stage {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.sc-photo-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 12px;
+}
+.sc-photo-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 24px;
+  border-radius: 18px;
+  border: 2px dashed rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.05);
+  text-align: center;
+}
+.sc-photo-cam-ico {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: rgba(0, 168, 132, 0.22);
+  color: #25d366;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sc-caption-wrap {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 74px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 680px;
+  margin: 0 auto;
+}
+.sc-caption-input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #fff !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  border-radius: 999px !important;
+  padding: 10px 16px !important;
+  font-size: 0.92rem;
+}
+.sc-caption-input::placeholder {
+  color: rgba(255, 255, 255, 0.65);
+}
+.sc-privacy-sheet {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 76px;
+  max-width: 520px;
+  margin: 0 auto;
+  z-index: 25;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48);
+  display: none;
+}
+.sc-privacy-sheet.open {
+  display: block;
+}
+.sc-bottom-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px max(14px, env(safe-area-inset-bottom));
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.56) 0%, rgba(0, 0, 0, 0) 100%);
+}
+.sc-status-privacy-chip {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(0, 0, 0, 0.42);
+  color: #fff;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.sc-send-fab {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: none;
+  background: #00a884;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  flex-shrink: 0;
+}
+.sc-send-fab:hover {
+  background: #029474;
+}
+
+/* Group Delete Choice Buttons (#group-delete-modal) */
+.gd-choice-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s, background 0.14s;
+}
+.gd-choice-btn:hover {
+  border-color: var(--wa-green);
+}
+.gd-choice-btn.warn:hover {
+  border-color: #d97706;
+}
+.gd-choice-btn.danger {
+  border-color: rgba(234, 0, 56, 0.35);
+}
+.gd-choice-btn.danger .gd-choice-title {
+  color: var(--err);
+}
+.gd-choice-title {
+  font-weight: 700;
+  font-size: 0.9rem;
 }

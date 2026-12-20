@@ -609,8 +609,21 @@ def test_dedup_groups_meet_ring_and_instant_local_invariants(tmp_path: Path):
         "Chat Backup",
         "Media Files",
         "Downloads &amp; Save Folder",
+        'id="view-status"',
+        'data-nav="status"',
+        "renderStatusPage",
+        "status-composer-screen",
+        "toggleStatusPrivacySheet",
+        'id="group-delete-modal"',
+        "openGroupDeleteModal",
+        "confirmGroupDeleteAction",
+        "_clearGroupChatLocally",
+        "Delete Chat Only (Stay in Group)",
+        "Exit Group &amp; Delete",
+        "top-device-chip",
+        "Your device",
     ):
         assert token in html
-    # Navbar declutter invariant: wallpaper & backup controls live in Settings, not scattered in the navbar
-    for removed_clutter in ('id="wallpaper-rail-btn"', 'id="backup-rail-btn"', 'id="backup-hdr-btn"'):
+    # Bottom profile footer moved to top beside logo; wallpaper & backup live in Settings
+    for removed_clutter in ('id="wallpaper-rail-btn"', 'id="backup-rail-btn"', 'id="backup-hdr-btn"', 'class="list-footer"'):
         assert removed_clutter not in html

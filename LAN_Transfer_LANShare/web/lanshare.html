@@ -420,9 +420,40 @@
           <button class="btn secondary sm" onclick="openSecurityModal()">E2EE Security</button>
         </div>
         <div class="row">
-          <button class="btn danger sm" onclick="leaveActiveGroupUI()">Leave Group</button>
-          <button id="gi-delete-btn" class="btn danger sm" style="display:none;" onclick="deleteActiveGroupUI()">Delete Group</button>
+          <button class="btn secondary sm" onclick="closeGroupInfoModal(); clearActiveGroupChatOnlyUI()">Clear Chat</button>
+          <button class="btn danger sm" onclick="leaveActiveGroupUI()">Exit &amp; Delete</button>
+          <button id="gi-delete-btn" class="btn danger sm" style="display:none;" onclick="deleteActiveGroupUI()">Delete for All</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WhatsApp-Style Group Delete Options Modal (Clear Chat Only vs Exit & Delete) -->
+  <div id="group-delete-modal" class="modal-backdrop" onclick="if(event.target===this) closeGroupDeleteModal()">
+    <div class="modal-card" style="width:min(440px,94vw);">
+      <div class="card-head">
+        <div>
+          <div id="gd-modal-title" class="card-title">Delete Group Chat?</div>
+          <div id="gd-modal-sub" class="metric-sub">Choose whether to only clear messages or exit and remove the group.</div>
+        </div>
+        <button class="icon-btn" onclick="closeGroupDeleteModal()">&#10005;</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button type="button" class="gd-choice-btn" onclick="confirmGroupDeleteAction('clear_only')">
+          <div class="gd-choice-title">Delete Chat Only (Stay in Group)</div>
+          <div class="metric-sub" style="font-size:0.75rem;">Clears all messages on your device. The group stays in your chat list and you remain a member.</div>
+        </button>
+        <button type="button" class="gd-choice-btn warn" onclick="confirmGroupDeleteAction('exit_and_delete')">
+          <div class="gd-choice-title">Exit Group &amp; Delete</div>
+          <div class="metric-sub" style="font-size:0.75rem;">Leaves the group and removes it and its chat from your list.</div>
+        </button>
+        <button type="button" id="gd-delete-all-btn" class="gd-choice-btn danger" style="display:none;" onclick="confirmGroupDeleteAction('delete_for_all')">
+          <div class="gd-choice-title">Delete Group for Everyone (Admin)</div>
+          <div class="metric-sub" style="font-size:0.75rem;">Permanently removes this group for all members.</div>
+        </button>
+      </div>
+      <div class="row" style="justify-content:flex-end;margin-top:4px;">
+        <button type="button" class="btn secondary sm" onclick="closeGroupDeleteModal()">Cancel</button>
       </div>
     </div>
   </div>
@@ -495,63 +526,84 @@
     </div>
   </div>
 
-  <!-- WhatsApp-Style 24-Hour Status Composer Modal -->
-  <div id="status-create-modal" class="modal-backdrop" onclick="if(event.target===this) closeStatusCreateModal()">
-    <div class="modal-card" style="width:min(480px,95vw);">
-      <div class="card-head">
-        <div>
-          <div class="card-title">Add Status Update</div>
-          <div class="metric-sub">Visible for 24 hours only to people you choose</div>
-        </div>
-        <button class="icon-btn" onclick="closeStatusCreateModal()">&#10005;</button>
+  <!-- Full-Screen WhatsApp-Style 24-Hour Status Composer Screen -->
+  <div id="status-create-modal" class="status-composer-screen" role="dialog" aria-modal="true" aria-label="Create Status">
+    <div class="sc-top-bar">
+      <button type="button" class="sc-icon-btn" title="Back" onclick="closeStatusCreateModal()">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+      </button>
+      <div class="sc-mode-switch">
+        <button type="button" id="st-tab-text" class="sc-mode-btn active" onclick="setStatusComposerKind('text')">Text</button>
+        <button type="button" id="st-tab-image" class="sc-mode-btn" onclick="setStatusComposerKind('image')">Photo</button>
       </div>
+      <button type="button" class="sc-priv-pill" onclick="toggleStatusPrivacySheet()" title="Choose who can see your status">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span id="st-priv-pill-lbl">Everyone</span>
+      </button>
+    </div>
 
-      <div class="status-mode-tabs">
-        <button id="st-tab-text" class="f-pill active" onclick="setStatusComposerKind('text')">Text Status</button>
-        <button id="st-tab-image" class="f-pill" onclick="setStatusComposerKind('image')">Photo Status</button>
+    <!-- Text Status Full-Screen Canvas -->
+    <div id="st-pane-text" class="sc-canvas" style="background:#008069;">
+      <div id="st-text-preview-box" class="sc-text-stage" style="background:#008069;">
+        <textarea id="st-text-input" class="sc-text-input" maxlength="500" rows="4" placeholder="Type a status"></textarea>
       </div>
-
-      <div id="st-pane-text" style="display:flex;flex-direction:column;gap:8px;">
-        <div id="st-text-preview-box" class="status-text-preview" style="background:#008069;">
-          <textarea id="st-text-input" maxlength="500" rows="4" placeholder="Type a status update..."></textarea>
-        </div>
-        <div class="status-color-row">
-          <button type="button" class="st-color-dot active" style="background:#008069;" onclick="pickStatusBg('#008069', this)" title="WhatsApp Teal"></button>
-          <button type="button" class="st-color-dot" style="background:#1d4ed8;" onclick="pickStatusBg('#1d4ed8', this)" title="Royal Blue"></button>
-          <button type="button" class="st-color-dot" style="background:#7c3aed;" onclick="pickStatusBg('#7c3aed', this)" title="Violet"></button>
-          <button type="button" class="st-color-dot" style="background:#be185d;" onclick="pickStatusBg('#be185d', this)" title="Rose"></button>
-          <button type="button" class="st-color-dot" style="background:#b45309;" onclick="pickStatusBg('#b45309', this)" title="Amber"></button>
-          <button type="button" class="st-color-dot" style="background:#111b21;" onclick="pickStatusBg('#111b21', this)" title="Midnight"></button>
-        </div>
+      <div class="sc-color-strip">
+        <button type="button" class="st-color-dot active" style="background:#008069;" onclick="pickStatusBg('#008069', this)" title="WhatsApp Teal"></button>
+        <button type="button" class="st-color-dot" style="background:#1d4ed8;" onclick="pickStatusBg('#1d4ed8', this)" title="Royal Blue"></button>
+        <button type="button" class="st-color-dot" style="background:#7c3aed;" onclick="pickStatusBg('#7c3aed', this)" title="Violet"></button>
+        <button type="button" class="st-color-dot" style="background:#be185d;" onclick="pickStatusBg('#be185d', this)" title="Rose"></button>
+        <button type="button" class="st-color-dot" style="background:#b45309;" onclick="pickStatusBg('#b45309', this)" title="Amber"></button>
+        <button type="button" class="st-color-dot" style="background:#111b21;" onclick="pickStatusBg('#111b21', this)" title="Midnight"></button>
       </div>
+    </div>
 
-      <div id="st-pane-image" style="display:none;flex-direction:column;gap:8px;">
-        <input id="st-photo-file" type="file" accept="image/*" style="display:none;" onchange="handleStatusPhotoFile(this.files[0])" />
-        <div id="st-photo-drop" class="status-photo-drop" onclick="document.getElementById('st-photo-file').click()">
-          <img id="st-photo-preview" alt="Status photo preview" style="display:none;max-height:220px;max-width:100%;border-radius:10px;object-fit:contain;" />
-          <div id="st-photo-placeholder" class="metric-sub" style="text-align:center;">
-            <strong style="display:block;color:var(--text);margin-bottom:4px;">Tap to choose a photo</strong>
-            Compressed automatically for fast 24-hour sharing
+    <!-- Photo Status Full-Screen Canvas -->
+    <div id="st-pane-image" class="sc-canvas sc-photo-canvas" style="display:none;">
+      <input id="st-photo-file" type="file" accept="image/*" style="display:none;" onchange="handleStatusPhotoFile(this.files[0])" />
+      <div id="st-photo-drop" class="sc-photo-stage" onclick="document.getElementById('st-photo-file').click()">
+        <img id="st-photo-preview" class="sc-photo-img" alt="Status photo preview" style="display:none;" />
+        <div id="st-photo-placeholder" class="sc-photo-empty">
+          <div class="sc-photo-cam-ico">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
           </div>
+          <div style="font-weight:700;font-size:1.05rem;color:#fff;">Tap to select a photo</div>
+          <div style="font-size:0.8rem;color:rgba(255,255,255,0.72);">Visible for 24 hours with your chosen privacy</div>
         </div>
-        <input id="st-photo-caption" maxlength="240" placeholder="Add a caption (optional)..." />
       </div>
+      <div class="sc-caption-wrap">
+        <button type="button" class="sc-icon-btn" title="Choose another photo" onclick="document.getElementById('st-photo-file').click()">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        </button>
+        <input id="st-photo-caption" class="sc-caption-input" maxlength="240" placeholder="Add a caption..." />
+      </div>
+    </div>
 
-      <div class="status-privacy-box">
-        <div style="font-size:0.8rem;font-weight:700;margin-bottom:6px;">Who can see this status?</div>
-        <div class="row" style="gap:6px;margin-bottom:6px;">
-          <button type="button" id="st-priv-all" class="f-pill active" onclick="setStatusPrivacyMode('all')">Everyone</button>
-          <button type="button" id="st-priv-except" class="f-pill" onclick="setStatusPrivacyMode('except')">Everyone Except...</button>
-          <button type="button" id="st-priv-only" class="f-pill" onclick="setStatusPrivacyMode('only')">Only Share With...</button>
-        </div>
-        <div id="st-privacy-hint" class="metric-sub" style="font-size:0.74rem;">All contacts on your network can view this status for 24 hours.</div>
-        <div id="st-audience-list" class="member-pick-list" style="display:none;max-height:150px;margin-top:8px;"></div>
+    <!-- Slide-Up Privacy Selector Drawer Inside Full-Screen Composer -->
+    <div id="st-privacy-sheet" class="sc-privacy-sheet">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+        <div style="font-weight:700;font-size:0.92rem;">Who can see this status?</div>
+        <button type="button" class="icon-btn" style="width:28px;height:28px;" onclick="toggleStatusPrivacySheet(false)">&#10005;</button>
       </div>
+      <div class="row" style="gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+        <button type="button" id="st-priv-all" class="f-pill active" onclick="setStatusPrivacyMode('all')">Everyone</button>
+        <button type="button" id="st-priv-except" class="f-pill" onclick="setStatusPrivacyMode('except')">Everyone Except...</button>
+        <button type="button" id="st-priv-only" class="f-pill" onclick="setStatusPrivacyMode('only')">Only Share With...</button>
+      </div>
+      <div id="st-privacy-hint" class="metric-sub" style="font-size:0.75rem;">All contacts on your network can view this status for 24 hours.</div>
+      <div id="st-audience-list" class="member-pick-list" style="display:none;max-height:190px;margin-top:8px;"></div>
+      <div class="row" style="justify-content:flex-end;margin-top:10px;">
+        <button type="button" class="btn sm" onclick="toggleStatusPrivacySheet(false)">Done</button>
+      </div>
+    </div>
 
-      <div class="row" style="justify-content:flex-end;">
-        <button class="btn secondary" onclick="closeStatusCreateModal()">Cancel</button>
-        <button id="st-post-btn" class="btn" onclick="submitStatusUI()">Post Status (24h)</button>
-      </div>
+    <!-- Bottom Send Bar (WhatsApp Style) -->
+    <div class="sc-bottom-bar">
+      <button type="button" class="sc-status-privacy-chip" onclick="toggleStatusPrivacySheet()">
+        <span>Status (24h): <strong id="st-bottom-priv-lbl">Everyone</strong></span>
+      </button>
+      <button type="button" id="st-post-btn" class="sc-send-fab" title="Post Status (24h)" onclick="submitStatusUI()">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+      </button>
     </div>
   </div>
 
@@ -923,18 +975,25 @@
   </div>
 
   <div class="wa-app">
-    <!-- 1. Far-Left Slim Icon Rail (Clean WhatsApp Desktop Rail) -->
-    <aside class="wa-rail">
+    <!-- 1. Clean WhatsApp Navbar (Slim Left Rail on Desktop, Clean 3-Tab Bottom Bar on Mobile) -->
+    <aside class="wa-rail" aria-label="Primary Navigation">
       <div class="rail-group">
-        <button id="sidebar-toggle-btn" class="rail-btn" title="Collapse / Expand Sidebar" onclick="toggleSidebar()">
+        <button id="sidebar-toggle-btn" class="rail-btn rail-desktop-only" title="Collapse / Expand Sidebar" onclick="toggleSidebar()">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
         </button>
         <button class="rail-btn active" data-nav="chats" title="Chats" onclick="showMainView('chats')">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span class="rail-lbl">Chats</span>
           <span id="chat-unread-badge" class="rail-badge">0</span>
+        </button>
+        <button class="rail-btn" data-nav="status" title="Status Updates (24h)" onclick="showMainView('status')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" stroke-dasharray="14 4"/><circle cx="12" cy="12" r="4"/></svg>
+          <span class="rail-lbl">Status</span>
+          <span id="status-unread-dot" class="rail-dot"></span>
         </button>
         <button id="sa-rail-btn" class="rail-btn" style="display:none;" data-nav="admin" title="Control Center" onclick="showMainView('admin')">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span class="rail-lbl">Admin</span>
           <span id="sa-rail-dot" class="sa-dot"></span>
         </button>
       </div>
@@ -942,8 +1001,9 @@
       <div class="rail-group">
         <button id="settings-rail-btn" class="rail-btn" title="Settings" onclick="openSettingsModal()">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="rail-lbl">Settings</span>
         </button>
-        <button class="rail-btn" title="Your Profile" onclick="openProfileModal()">
+        <button class="rail-btn rail-desktop-only" title="Your Profile" onclick="openProfileModal()">
           <span id="my-rail-avatar" class="avatar-circle sm">ME</span>
         </button>
       </div>
@@ -974,8 +1034,8 @@
       </div>
 
       <div id="list-header" class="list-header">
-        <div class="list-title">
-          <svg class="ls-logo-svg" width="34" height="34" viewBox="0 0 40 40" fill="none" aria-label="Brand Logo">
+        <div class="list-title" style="min-width:0;flex:1;">
+          <svg class="ls-logo-svg" width="32" height="32" viewBox="0 0 40 40" fill="none" aria-label="Brand Logo" style="flex-shrink:0;">
             <defs>
               <linearGradient id="lsLogoGrad" x1="4" y1="4" x2="36" y2="35" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stop-color="#00A884"/>
@@ -994,9 +1054,15 @@
             <circle cx="31" cy="33.4" r="0.95" fill="#E9EDEF"/>
             <path d="M26.4 26.4l9.2 9.2" stroke="#FF5A6E" stroke-width="1.7" stroke-linecap="round"/>
           </svg>
-          <span id="rx-pill" class="pill warn" style="font-size:0.68rem;">Starting...</span>
+          <button type="button" class="top-device-chip" onclick="openProfileModal()" title="Tap to edit your device name &amp; profile">
+            <span class="top-device-name-row">
+              <span id="my-display-name" class="top-device-name">My Device</span>
+              <span id="rx-pill" class="pill warn" style="font-size:0.62rem;padding:1px 6px;">Starting...</span>
+            </span>
+            <span class="top-device-sub">Your device &middot; <span id="side-ip">--</span></span>
+          </button>
         </div>
-        <div class="row" style="gap:2px;">
+        <div class="row" style="gap:2px;flex-shrink:0;">
           <button id="new-group-btn" class="icon-btn" title="New Encrypted Group" onclick="openCreateGroupModal()">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
           </button>
@@ -1059,17 +1125,6 @@
 
       <div id="device-list" class="chat-list-scroll">
         <div class="metric-sub" style="padding:14px;">Scanning network...</div>
-      </div>
-
-      <div class="list-footer">
-        <div class="profile-chip" onclick="openProfileModal()" title="Edit your profile">
-          <span id="my-foot-avatar" class="avatar-circle sm">ME</span>
-          <div style="min-width:0;">
-            <div id="my-display-name" style="font-size:0.84rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">My Device</div>
-            <div id="side-ip" style="font-size:0.72rem;color:var(--muted);font-family:Consolas,monospace;">--</div>
-          </div>
-          <span style="color:var(--wa-green);display:inline-flex;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></span>
-        </div>
       </div>
     </section>
 
@@ -1309,6 +1364,50 @@
               <button id="chat-send-btn" class="send-circle-btn" title="Send" onclick="sendChatMessageUI()">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
               </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- MAIN VIEW 1B: Dedicated WhatsApp Status Page -->
+      <section id="view-status" class="view-panel">
+        <div class="subview-topbar">
+          <button type="button" class="btn secondary sm" onclick="showMainView('chats')">&#8592; Chats</button>
+          <span style="font-weight:700;font-size:0.98rem;">Status</span>
+          <button type="button" class="btn sm" style="margin-left:auto;" onclick="openStatusCreateModal()">+ Add Status</button>
+        </div>
+        <div class="subview-scroll">
+          <div class="status-page-wrap">
+            <!-- My Status Hero Card -->
+            <div class="card" style="padding:14px;">
+              <div class="row" style="justify-content:space-between;gap:10px;align-items:center;">
+                <div class="row" style="gap:12px;min-width:0;flex:1;cursor:pointer;" onclick="openMyStatusOrCreate()">
+                  <div id="sp-my-ring" class="status-ring empty">
+                    <span id="sp-my-avatar" class="avatar-circle lg">ME</span>
+                    <span class="status-add-plus">+</span>
+                  </div>
+                  <div style="min-width:0;">
+                    <div style="font-weight:700;font-size:0.96rem;">My Status</div>
+                    <div id="sp-my-sub" class="metric-sub" style="font-size:0.78rem;">Tap to add a 24-hour status update</div>
+                  </div>
+                </div>
+                <button type="button" class="btn secondary sm" onclick="openStatusCreateModal()">New Update</button>
+              </div>
+              <div id="sp-my-updates" class="sp-my-updates" style="display:none;"></div>
+            </div>
+
+            <!-- Recent (Unseen) Updates -->
+            <div class="card" style="padding:14px;">
+              <div class="settings-cat-label" style="padding:0 0 8px;">Recent Updates</div>
+              <div id="sp-recent-list" class="sp-contact-list">
+                <div class="metric-sub" style="padding:8px 2px;">No recent status updates from your contacts yet.</div>
+              </div>
+            </div>
+
+            <!-- Viewed Updates -->
+            <div id="sp-viewed-card" class="card" style="padding:14px;display:none;">
+              <div class="settings-cat-label" style="padding:0 0 8px;color:var(--muted);">Viewed Updates</div>
+              <div id="sp-viewed-list" class="sp-contact-list"></div>
             </div>
           </div>
         </div>
@@ -2656,6 +2755,8 @@
         updateChatBadge();
         const box = document.getElementById('chat-messages');
         if (box) box.scrollTop = box.scrollHeight;
+      } else if (id === 'status') {
+        renderStatusPage();
       } else if (id === 'admin') {
         saCheckSession();
       }
@@ -2854,7 +2955,7 @@
     }
     function updateProfileUI() {
       setAvatarEl(document.getElementById('my-rail-avatar'), myDisplayName, myAvatarUrl);
-      setAvatarEl(document.getElementById('my-foot-avatar'), myDisplayName, myAvatarUrl);
+      setAvatarEl(document.getElementById('sp-my-avatar'), myDisplayName, myAvatarUrl);
       const nm = document.getElementById('my-display-name');
       if (nm) nm.textContent = myDisplayName;
     }
@@ -3149,31 +3250,72 @@
       exitBulkSelectMode();
     }
 
-    async function bulkDeleteSelected() {
-      const ids = Array.from(bulkSelectedChats);
-      if (!ids.length) return;
-      if (!confirm(`Delete or clear ${ids.length} selected chat(s)?`)) return;
-      for (const id of ids) {
-        const p = knownPeers.find(x => x.ip === id);
-        if (!p) continue;
-        if (isCloudMode && p.isGroup) {
-          const g = cloudGroups.find(x => x.id === id);
-          if (g && g.my_role === 'admin') {
-            const r = await fetch(`/api/cloud/groups/${encodeURIComponent(id)}/delete`, {
-              method: 'POST',
-              headers: {'Content-Type':'application/json'},
-              body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId }),
-            }).catch(() => null);
-            if (!r || r.ok || r.status === 404) _purgeLocalGroup(id);
-          } else {
-            const r = await fetch(`/api/cloud/groups/${encodeURIComponent(id)}/leave`, {
-              method: 'POST',
-              headers: {'Content-Type':'application/json'},
-              body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId }),
-            }).catch(() => null);
-            if (!r || r.ok || r.status === 404) _purgeLocalGroup(id);
-          }
-        } else if (isCloudMode) {
+    let _pendingGroupDeleteIds = [];
+    let _pendingDmDeleteIds = [];
+
+    function _clearGroupChatLocally(gid) {
+      if (!gid) return;
+      const removedIds = [];
+      const g = cloudGroupStore.get(gid);
+      if (g && g._msgMap) {
+        for (const mid of g._msgMap.keys()) removedIds.push(mid);
+        g._msgMap.clear();
+      }
+      if (removedIds.length) {
+        markCloudMsgsDeleted(removedIds);
+        removedIds.forEach(rid => { decryptedMediaCache.delete(rid); LocalMediaDB.del(rid).catch(() => {}); });
+      }
+      unreadByConv.delete(gid);
+    }
+
+    function clearActiveGroupChatOnlyUI() {
+      const target = _getActiveCloudTarget();
+      if (!target || target.type !== 'group') return;
+      if (!confirm('Delete all messages in this group on your device? You will stay in the group.')) return;
+      _clearGroupChatLocally(target.id);
+      _saveCloudLocalState();
+      _rebuildAllMessagesFromStores();
+      lastDeviceListSig = '';
+      lastRenderedMsgSig = '';
+      renderDeviceList();
+      renderMessages(allMessages);
+      notify('Group Chat Cleared', 'Chat messages deleted. The group stays in your list.', 'info', 2800);
+    }
+
+    function openGroupDeleteModal(groupIds, dmIds = []) {
+      _pendingGroupDeleteIds = Array.from(groupIds || []);
+      _pendingDmDeleteIds = Array.from(dmIds || []);
+      const titleEl = document.getElementById('gd-modal-title');
+      const subEl = document.getElementById('gd-modal-sub');
+      const delAllBtn = document.getElementById('gd-delete-all-btn');
+      const firstGrp = _pendingGroupDeleteIds.length === 1
+        ? cloudGroups.find(g => g.id === _pendingGroupDeleteIds[0])
+        : null;
+      if (titleEl) {
+        titleEl.textContent = firstGrp
+          ? `Delete "${firstGrp.name}"?`
+          : `Delete ${_pendingGroupDeleteIds.length} Group(s)?`;
+      }
+      if (subEl) {
+        subEl.textContent = 'Delete only the chat (group stays in your list) or exit and remove the group.';
+      }
+      const allAdmin = _pendingGroupDeleteIds.length > 0 && _pendingGroupDeleteIds.every(gid => {
+        const g = cloudGroups.find(x => x.id === gid);
+        return g && g.my_role === 'admin';
+      });
+      if (delAllBtn) delAllBtn.style.display = allAdmin ? 'flex' : 'none';
+      document.getElementById('group-delete-modal')?.classList.add('open');
+    }
+
+    function closeGroupDeleteModal() {
+      _pendingGroupDeleteIds = [];
+      _pendingDmDeleteIds = [];
+      document.getElementById('group-delete-modal')?.classList.remove('open');
+    }
+
+    async function _clearDmIdsBulk(dmIds) {
+      for (const id of (dmIds || [])) {
+        if (isCloudMode) {
           const removedIds = [];
           for (const [mid, m] of Array.from(cloudDmStore.entries())) {
             if ((m.sender_id === cloudClientId && m.recipient_id === id) || (m.sender_id === id && m.recipient_id === cloudClientId)) {
@@ -3189,16 +3331,80 @@
             body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, recipient_id: id }),
           }).catch(() => {});
         }
-        // Unpin deleted/cleared chats
         const pins = _getPinnedList().filter(x => x !== id);
         _savePinnedList(pins);
+      }
+    }
+
+    async function confirmGroupDeleteAction(mode) {
+      const groupIds = [..._pendingGroupDeleteIds];
+      const dmIds = [..._pendingDmDeleteIds];
+      closeGroupDeleteModal();
+      if (dmIds.length) await _clearDmIdsBulk(dmIds);
+      for (const id of groupIds) {
+        if (mode === 'clear_only') {
+          _clearGroupChatLocally(id);
+        } else if (mode === 'exit_and_delete') {
+          const r = await fetch(`/api/cloud/groups/${encodeURIComponent(id)}/leave`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId }),
+          }).catch(() => null);
+          if (!r || r.ok || r.status === 404) _purgeLocalGroup(id);
+          const pins = _getPinnedList().filter(x => x !== id);
+          _savePinnedList(pins);
+        } else if (mode === 'delete_for_all') {
+          const r = await fetch(`/api/cloud/groups/${encodeURIComponent(id)}/delete`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId }),
+          }).catch(() => null);
+          if (!r || r.ok || r.status === 404) _purgeLocalGroup(id);
+          const pins = _getPinnedList().filter(x => x !== id);
+          _savePinnedList(pins);
+        }
       }
       _saveCloudLocalState();
       _rebuildAllMessagesFromStores();
       exitBulkSelectMode();
+      lastDeviceListSig = '';
+      lastRenderedMsgSig = '';
       renderDeviceList();
       renderMessages(allMessages);
-      notify('Done', `Updated ${ids.length} selected chat(s).`, 'info', 2500);
+      if (mode === 'clear_only') {
+        notify('Chat Deleted', 'Group chat cleared. The group remains in your chat list.', 'info', 3000);
+      } else if (mode === 'exit_and_delete') {
+        notify('Exited & Deleted', 'Left and removed the selected group(s).', 'info', 3000);
+      } else {
+        notify('Group Deleted', 'Group permanently removed for everyone.', 'warn', 3000);
+      }
+    }
+
+    async function bulkDeleteSelected() {
+      const ids = Array.from(bulkSelectedChats);
+      if (!ids.length) return;
+      const groupIds = [];
+      const dmIds = [];
+      for (const id of ids) {
+        const p = knownPeers.find(x => x.ip === id);
+        if (!p) continue;
+        if (isCloudMode && p.isGroup) groupIds.push(id);
+        else dmIds.push(id);
+      }
+      if (groupIds.length > 0) {
+        openGroupDeleteModal(groupIds, dmIds);
+        return;
+      }
+      if (!confirm(`Clear ${dmIds.length} selected chat(s)?`)) return;
+      await _clearDmIdsBulk(dmIds);
+      _saveCloudLocalState();
+      _rebuildAllMessagesFromStores();
+      exitBulkSelectMode();
+      lastDeviceListSig = '';
+      lastRenderedMsgSig = '';
+      renderDeviceList();
+      renderMessages(allMessages);
+      notify('Done', `Cleared ${dmIds.length} selected chat(s).`, 'info', 2500);
     }
 
     function _readCloudPeerPrefs() {
@@ -4498,17 +4704,20 @@
         if (!target) return;
         const removedIds = [];
         if (target.type === 'group') {
-          const g = cloudGroupStore.get(target.id);
-          if (g && g._msgMap) {
-            for (const mid of g._msgMap.keys()) removedIds.push(mid);
-            g._msgMap.clear();
-          }
-        } else {
-          for (const [mid, m] of Array.from(cloudDmStore.entries())) {
-            if ((m.sender_id === cloudClientId && m.recipient_id === target.id) || (m.sender_id === target.id && m.recipient_id === cloudClientId)) {
-              removedIds.push(mid);
-              cloudDmStore.delete(mid);
-            }
+          _clearGroupChatLocally(target.id);
+          _saveCloudLocalState();
+          _rebuildAllMessagesFromStores();
+          lastDeviceListSig = '';
+          lastRenderedMsgSig = '';
+          renderMessages(allMessages);
+          renderDeviceList();
+          notify('Group Chat Cleared', 'Messages deleted locally. You are still in this group.', 'info', 2800);
+          return;
+        }
+        for (const [mid, m] of Array.from(cloudDmStore.entries())) {
+          if ((m.sender_id === cloudClientId && m.recipient_id === target.id) || (m.sender_id === target.id && m.recipient_id === cloudClientId)) {
+            removedIds.push(mid);
+            cloudDmStore.delete(mid);
           }
         }
         markCloudMsgsDeleted(removedIds);
@@ -9116,6 +9325,127 @@
           </div>`;
       }
       sc.innerHTML = html;
+      const hasAnyUnseen = otherOwners.some(o => o.hasUnseen);
+      document.getElementById('status-unread-dot')?.classList.toggle('show', hasAnyUnseen);
+      renderStatusPage();
+    }
+
+    function openMyStatusOrCreate() {
+      const mine = (cloudStatuses || []).filter(s => s.owner_id === cloudClientId);
+      if (mine.length) openStatusViewerForOwner(cloudClientId);
+      else openStatusCreateModal();
+    }
+
+    async function deleteStatusByIdUI(statusId) {
+      if (!statusId || !confirm('Delete this status update?')) return;
+      const r = await fetch(`/api/cloud/statuses/${encodeURIComponent(statusId)}`, {
+        method: 'DELETE',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId }),
+      }).catch(() => null);
+      if (r && r.ok) {
+        cloudStatuses = cloudStatuses.filter(s => s.id !== statusId);
+        lastStatusStripSig = '';
+        renderStatusStrip();
+        notify('Status Deleted', 'Status update removed.', 'info', 2500);
+      }
+    }
+
+    function renderStatusPage() {
+      const av = document.getElementById('sp-my-avatar');
+      if (av) setAvatarEl(av, myDisplayName, myAvatarUrl);
+      const myList = (cloudStatuses || []).filter(s => s.owner_id === cloudClientId);
+      const myRing = document.getElementById('sp-my-ring');
+      const mySub = document.getElementById('sp-my-sub');
+      const myUpd = document.getElementById('sp-my-updates');
+      if (myRing) myRing.className = myList.length ? 'status-ring mine' : 'status-ring empty';
+      if (mySub) {
+        mySub.textContent = myList.length
+          ? `${myList.length} active update(s) · Tap to view`
+          : (isCloudMode ? 'Tap to add a 24-hour status update' : 'Status updates are available in Cloud Web Mode');
+      }
+      if (myUpd) {
+        if (myList.length) {
+          myUpd.style.display = 'flex';
+          myUpd.innerHTML = myList.map(st => {
+            const privLbl = st.privacy_mode === 'only'
+              ? `Only ${(st.allowed_ids || []).length}`
+              : (st.privacy_mode === 'except' ? `Except ${(st.excluded_ids || []).length}` : 'Everyone');
+            const thumb = st.kind === 'image' && st.media_url
+              ? `<img src="${esc(st.media_url)}" alt="" class="sm-thumb-img" />`
+              : `<span class="sp-text-thumb" style="background:${esc(st.bg_color || '#008069')};">${esc((st.text || 'T').slice(0, 14))}</span>`;
+            return `
+              <div class="sp-my-row">
+                <div class="row" style="gap:10px;min-width:0;flex:1;cursor:pointer;" onclick="openStatusViewerForOwner('${esc(cloudClientId)}')">
+                  ${thumb}
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-weight:700;font-size:0.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(st.text || 'Photo Status')}</div>
+                    <div class="metric-sub" style="font-size:0.72rem;">${esc(st.ts || 'Today')} · ${esc(privLbl)} · &#128065; ${Number(st.view_count || 0)} view(s)</div>
+                  </div>
+                </div>
+                <button type="button" class="icon-btn" style="color:var(--err);width:32px;height:32px;" title="Delete status" onclick="deleteStatusByIdUI('${esc(st.id)}')">&#128465;</button>
+              </div>`;
+          }).join('');
+        } else {
+          myUpd.style.display = 'none';
+          myUpd.innerHTML = '';
+        }
+      }
+
+      const byOwner = new Map();
+      for (const st of (cloudStatuses || [])) {
+        if (!st?.id || !st?.owner_id || st.owner_id === cloudClientId) continue;
+        if (!byOwner.has(st.owner_id)) byOwner.set(st.owner_id, []);
+        byOwner.get(st.owner_id).push(st);
+      }
+      const recent = [];
+      const viewed = [];
+      for (const [oid, list] of byOwner.entries()) {
+        const latest = list[list.length - 1];
+        const hasUnseen = list.some(s => !s.viewed_by_me);
+        const entry = { owner_id: oid, name: latest.owner_name || oid, avatar: latest.owner_avatar || '', count: list.length, ts: latest.ts || '', latestAt: latest.created_at || 0, hasUnseen };
+        if (hasUnseen) recent.push(entry);
+        else viewed.push(entry);
+      }
+      recent.sort((a, b) => b.latestAt - a.latestAt);
+      viewed.sort((a, b) => b.latestAt - a.latestAt);
+
+      const renderRow = (o) => `
+        <button type="button" class="sp-contact-row" onclick="openStatusViewerForOwner('${esc(o.owner_id)}')">
+          <div class="${o.hasUnseen ? 'status-ring unseen' : 'status-ring seen'}">
+            <span class="avatar-circle">${avatarInnerHtml(o.name, o.avatar)}</span>
+          </div>
+          <div style="flex:1;min-width:0;text-align:left;">
+            <div style="font-weight:700;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(o.name)}</div>
+            <div class="metric-sub" style="font-size:0.75rem;">${o.count} update${o.count > 1 ? 's' : ''}${o.ts ? ' · ' + esc(o.ts) : ''}</div>
+          </div>
+          <span class="settings-chevron">&#8250;</span>
+        </button>`;
+
+      const recBox = document.getElementById('sp-recent-list');
+      if (recBox) {
+        recBox.innerHTML = recent.length
+          ? recent.map(renderRow).join('')
+          : '<div class="metric-sub" style="padding:8px 2px;">No unseen status updates right now.</div>';
+      }
+      const vCard = document.getElementById('sp-viewed-card');
+      const vBox = document.getElementById('sp-viewed-list');
+      if (vCard && vBox) {
+        if (viewed.length) {
+          vCard.style.display = 'block';
+          vBox.innerHTML = viewed.map(renderRow).join('');
+        } else {
+          vCard.style.display = 'none';
+          vBox.innerHTML = '';
+        }
+      }
+    }
+
+    function toggleStatusPrivacySheet(force) {
+      const sheet = document.getElementById('st-privacy-sheet');
+      if (!sheet) return;
+      const next = (typeof force === 'boolean') ? force : !sheet.classList.contains('open');
+      sheet.classList.toggle('open', next);
     }
 
     function openStatusCreateModal() {
@@ -9133,13 +9463,15 @@
       const prevImg = document.getElementById('st-photo-preview');
       const ph = document.getElementById('st-photo-placeholder');
       if (prevImg) { prevImg.style.display = 'none'; prevImg.removeAttribute('src'); }
-      if (ph) ph.style.display = 'block';
+      if (ph) ph.style.display = 'flex';
       setStatusPrivacyMode('all');
+      toggleStatusPrivacySheet(false);
       document.getElementById('status-create-modal')?.classList.add('open');
       setTimeout(() => txtEl?.focus(), 60);
     }
 
     function closeStatusCreateModal() {
+      toggleStatusPrivacySheet(false);
       document.getElementById('status-create-modal')?.classList.remove('open');
     }
 
@@ -9155,7 +9487,9 @@
 
     function pickStatusBg(color, btnEl) {
       stComposerBg = color || '#008069';
+      const pane = document.getElementById('st-pane-text');
       const box = document.getElementById('st-text-preview-box');
+      if (pane) pane.style.background = stComposerBg;
       if (box) box.style.background = stComposerBg;
       document.querySelectorAll('.st-color-dot').forEach(b => b.classList.remove('active'));
       if (btnEl) btnEl.classList.add('active');
@@ -9182,6 +9516,11 @@
       ['all', 'except', 'only'].forEach(m => {
         document.getElementById('st-priv-' + m)?.classList.toggle('active', stComposerPrivacy === m);
       });
+      const shortLbl = stComposerPrivacy === 'only' ? 'Only Selected' : (stComposerPrivacy === 'except' ? 'Except...' : 'Everyone');
+      const topLbl = document.getElementById('st-priv-pill-lbl');
+      const botLbl = document.getElementById('st-bottom-priv-lbl');
+      if (topLbl) topLbl.textContent = shortLbl;
+      if (botLbl) botLbl.textContent = shortLbl;
       const hint = document.getElementById('st-privacy-hint');
       const listEl = document.getElementById('st-audience-list');
       if (stComposerPrivacy === 'all') {
@@ -9226,10 +9565,11 @@
       }
       const pickedIds = Array.from(document.querySelectorAll('.st-aud-chk:checked')).map(el => el.value);
       if (stComposerPrivacy === 'only' && !pickedIds.length) {
+        toggleStatusPrivacySheet(true);
         return notify('Select Audience', 'Choose at least one contact to share this status with, or switch to Everyone.', 'warn');
       }
       const btn = document.getElementById('st-post-btn');
-      if (btn) { btn.disabled = true; btn.textContent = 'Posting...'; }
+      if (btn) { btn.disabled = true; btn.style.opacity = '0.6'; }
       try {
         const r = await fetch('/api/cloud/statuses', {
           method: 'POST',
@@ -9258,7 +9598,7 @@
         closeStatusCreateModal();
         notify('Status Posted', 'Your status is live for 24 hours with your selected privacy.', 'ok', 3500);
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = 'Post Status (24h)'; }
+        if (btn) { btn.disabled = false; btn.style.opacity = '1'; }
       }
     }
 
