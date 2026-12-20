@@ -160,6 +160,7 @@ def _default_policies() -> dict[str, Any]:
         "msg_rate_limit_per_min": 60,
         "announcement": "",
         "announcement_level": "info",  # info | warn | err
+        "announcement_id": "",
     }
 
 
@@ -171,6 +172,7 @@ class SuperAdminManager:
         self._started_at = time.time()
         self._state_file = state_file or (Path(tempfile.gettempdir()) / "lanshare_superadmin_state.json")
         self._pg: NeonPostgresStore | None = pg_store if pg_store is not None else (NeonPostgresStore() if use_pg else None)
+        self._pg_last_sync = 0.0
         self._secret = _default_signing_secret()
         self._username = DEFAULT_ADMIN_USER
         self._password_hash = _hash_password(DEFAULT_ADMIN_PASSWORD)
@@ -183,17 +185,7 @@ class SuperAdminManager:
         self._audit: deque[dict[str, Any]] = deque(maxlen=500)
         self._load_state()
 
-    def _load_state(self) -> None:
-        raw = None
-        if self._pg is not None and self._pg.enabled:
-            raw = self._pg.load_admin_state()
-        if raw is None and self._state_file.exists():
-            try:
-                raw = json.loads(self._state_file.read_text(encoding="utf-8"))
-            except Exception:  # noqa: BLE001
-                raw = None
-        if not isinstance(raw, dict):
-            return
+    def _apply_raw_state_locked(self, raw: dict[str, Any]) -> None:
         try:
             if isinstance(raw.get("policies"), dict):
                 self._policies.update(raw["policies"])
@@ -208,6 +200,32 @@ class SuperAdminManager:
                     self._password_hash = raw["password_hash"]
         except Exception:  # noqa: BLE001
             pass
+
+    def _sync_from_pg_locked(self, force: bool = False) -> None:
+        """Keep all Vercel serverless instances synced with latest Neon Postgres admin policies/announcements."""
+        if self._pg is None or not self._pg.enabled:
+            return
+        now = time.monotonic()
+        if not force and (now - self._pg_last_sync) < 1.2:
+            return
+        self._pg_last_sync = now
+        raw = self._pg.load_admin_state()
+        if isinstance(raw, dict):
+            self._apply_raw_state_locked(raw)
+
+    def _load_state(self) -> None:
+        raw = None
+        if self._pg is not None and self._pg.enabled:
+            raw = self._pg.load_admin_state()
+            self._pg_last_sync = time.monotonic()
+        if raw is None and self._state_file.exists():
+            try:
+                raw = json.loads(self._state_file.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                raw = None
+        if not isinstance(raw, dict):
+            return
+        self._apply_raw_state_locked(raw)
 
     def _persist_state_locked(self) -> None:
         payload = {
@@ -254,6 +272,7 @@ class SuperAdminManager:
     def get_audit(self, limit: int = 100, query: str = "") -> list[dict[str, Any]]:
         q = (query or "").strip().lower()
         with self._lock:
+            self._sync_from_pg_locked()
             rows = list(self._audit)
         if q:
             rows = [
@@ -375,6 +394,7 @@ class SuperAdminManager:
 
     def get_policies(self) -> dict[str, Any]:
         with self._lock:
+            self._sync_from_pg_locked()
             return dict(self._policies)
 
     def public_policies(self) -> dict[str, Any]:
@@ -390,11 +410,13 @@ class SuperAdminManager:
             "max_peers_per_room": int(p["max_peers_per_room"]),
             "announcement": str(p["announcement"]),
             "announcement_level": str(p["announcement_level"]),
+            "announcement_id": str(p.get("announcement_id") or ""),
         }
 
     def update_policies(self, patch: dict[str, Any], actor_ip: str = "") -> dict[str, Any]:
         changed: list[str] = []
         with self._lock:
+            self._sync_from_pg_locked(force=True)
             bool_keys = (
                 "maintenance_mode",
                 "allow_file_uploads",
@@ -434,9 +456,14 @@ class SuperAdminManager:
 
             if "announcement" in patch and patch["announcement"] is not None:
                 val = str(patch["announcement"]).strip()[:300]
-                if self._policies.get("announcement") != val:
+                if self._policies.get("announcement") != val or (val and not self._policies.get("announcement_id")):
                     self._policies["announcement"] = val
+                    self._policies["announcement_id"] = uuid.uuid4().hex[:10] if val else ""
                     changed.append("announcement=" + (val[:40] if val else "(cleared)"))
+                elif val:
+                    # Re-publishing the same announcement still bumps announcement_id so dismissed clients see it again
+                    self._policies["announcement_id"] = uuid.uuid4().hex[:10]
+                    changed.append("announcement=" + val[:40])
 
             if "announcement_level" in patch and patch["announcement_level"] in ("info", "warn", "err"):
                 val = str(patch["announcement_level"])
@@ -501,11 +528,13 @@ class SuperAdminManager:
 
     def list_bans(self) -> list[dict[str, Any]]:
         with self._lock:
+            self._sync_from_pg_locked()
             self._prune_bans_locked()
             return list(self._bans.values())
 
     def check_banned(self, client_id: str = "", ip: str = "") -> dict[str, Any] | None:
         with self._lock:
+            self._sync_from_pg_locked()
             self._prune_bans_locked()
             if client_id and f"cid:{client_id}" in self._bans:
                 return dict(self._bans[f"cid:{client_id}"])
@@ -532,6 +561,7 @@ class SuperAdminManager:
 
     def is_muted(self, client_id: str) -> dict[str, Any] | None:
         with self._lock:
+            self._sync_from_pg_locked()
             m = self._muted.get(client_id)
             return dict(m) if m else None
 

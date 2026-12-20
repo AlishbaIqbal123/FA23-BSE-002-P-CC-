@@ -439,6 +439,71 @@
     </div>
   </div>
 
+  <!-- Gmail Cloud Chat Backup & Restore Modal (Encrypted in Neon Postgres) -->
+  <div id="backup-modal" class="modal-backdrop" onclick="if(event.target===this) closeBackupModal()">
+    <div class="modal-card" style="width:min(480px,95vw);">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Gmail Cloud Chat Backup</div>
+          <div class="metric-sub">Save &amp; restore your encrypted chats in the database under your Gmail</div>
+        </div>
+        <button class="icon-btn" onclick="closeBackupModal()">&#10005;</button>
+      </div>
+
+      <div id="backup-status-card" class="backup-status-card">
+        <div class="row" style="justify-content:space-between;gap:8px;">
+          <strong style="font-size:0.84rem;">Cloud Backup Status</strong>
+          <span id="backup-db-pill" class="pill">Checking...</span>
+        </div>
+        <div id="backup-status-text" class="metric-sub" style="margin-top:4px;">Link your Gmail address and choose a Backup PIN to save your chats securely.</div>
+        <div id="backup-local-counts" class="metric-sub" style="margin-top:4px;font-family:Consolas,monospace;font-size:0.74rem;"></div>
+      </div>
+
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:0.8rem;font-weight:600;">
+        Gmail Address
+        <div class="row" style="gap:6px;flex-wrap:nowrap;">
+          <input id="backup-email" type="email" autocomplete="email" style="flex:1;min-width:0;"
+                 placeholder="yourname@gmail.com" onchange="checkGmailBackupInfo(false)" />
+          <button class="btn secondary sm" onclick="checkGmailBackupInfo(true)">Check</button>
+        </div>
+      </label>
+
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:0.8rem;font-weight:600;">
+        Backup Recovery PIN / Password (E2EE Encryption Key)
+        <input id="backup-pin" type="password" autocomplete="new-password"
+               placeholder="Enter a secret PIN or password (min 4 chars)" />
+        <span class="metric-sub" style="font-size:0.72rem;font-weight:400;">Your chats &amp; E2EE keys are encrypted in your browser with AES-256-GCM before saving to the database. Remember this PIN to restore on any device.</span>
+      </label>
+
+      <label class="sa-toggle-row" style="padding:8px 10px;">
+        <span style="font-size:0.8rem;"><strong>Auto-Backup While Open</strong><div class="metric-sub" style="font-size:0.72rem;">Automatically saves new messages under your Gmail every 2 minutes</div></span>
+        <input id="backup-auto-chk" type="checkbox" onchange="toggleAutoBackupUI()" />
+      </label>
+
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:4px;">
+        <button id="backup-save-btn" class="btn" style="flex:1;min-width:130px;" onclick="saveGmailBackupUI()">Back Up Now</button>
+        <button id="backup-restore-btn" class="btn secondary" style="flex:1;min-width:130px;" onclick="restoreGmailBackupUI()">Restore Backup</button>
+      </div>
+      <div class="row" style="justify-content:space-between;border-top:1px solid var(--border);padding-top:10px;">
+        <button class="btn secondary sm" onclick="exportLocalBackupJson()">Export JSON File</button>
+        <button id="backup-delete-btn" class="btn danger sm" onclick="deleteGmailBackupUI()">Delete Cloud Backup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global Super Admin Announcement / Maintenance Banners (Always Visible on Mobile & Desktop) -->
+  <div id="global-maint-banner" class="global-banner err">
+    <span id="global-maint-text" class="global-banner-msg">Maintenance Mode is active.</span>
+    <span class="sa-badge err">Maintenance</span>
+  </div>
+  <div id="global-ann-banner" class="global-banner info">
+    <span id="global-ann-text" class="global-banner-msg"></span>
+    <div class="row" style="gap:6px;flex-shrink:0;">
+      <span class="sa-badge">Notice</span>
+      <button class="icon-btn" style="width:24px;height:24px;color:inherit;" title="Dismiss notice" onclick="dismissGlobalAnnouncement()">&#10005;</button>
+    </div>
+  </div>
+
   <div class="wa-app">
     <!-- 1. Far-Left Slim Icon Rail -->
     <aside class="wa-rail">
@@ -466,6 +531,9 @@
       </div>
 
       <div class="rail-group">
+        <button id="backup-rail-btn" class="rail-btn" title="Gmail Chat Backup &amp; Restore" onclick="openBackupModal()">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><polyline points="12 13 12 17"/><polyline points="9 15 12 12 15 15"/></svg>
+        </button>
         <button id="theme-btn" class="rail-btn" title="Toggle Light / Dark Theme" onclick="toggleTheme()">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
@@ -523,6 +591,9 @@
           <span id="rx-pill" class="pill warn" style="font-size:0.68rem;">Starting...</span>
         </div>
         <div class="row" style="gap:2px;">
+          <button id="backup-hdr-btn" class="icon-btn" title="Gmail Chat Backup &amp; Restore" onclick="openBackupModal()">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+          </button>
           <button id="new-group-btn" class="icon-btn" title="New Encrypted Group" onclick="openCreateGroupModal()">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
           </button>
@@ -591,16 +662,6 @@
 
     <!-- 3. Right Main Workspace -->
     <main class="wa-main">
-      <!-- Global Super Admin Announcement / Maintenance Banners -->
-      <div id="global-maint-banner" class="global-banner err">
-        <span id="global-maint-text">Maintenance Mode is active.</span>
-        <span class="sa-badge err">Maintenance</span>
-      </div>
-      <div id="global-ann-banner" class="global-banner info">
-        <span id="global-ann-text"></span>
-        <span class="sa-badge">Notice</span>
-      </div>
-
       <!-- MAIN VIEW 1: WhatsApp Conversation + File Transfer -->
       <section id="view-chats" class="view-panel active">
         <!-- Welcome State (Shown when no device selected) -->
@@ -1495,6 +1556,51 @@
         const dig = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(joined));
         const hex = Array.from(new Uint8Array(dig)).slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
         return hex.match(/.{1,6}/g).join(' ');
+      },
+
+      async _deriveBackupKey(pin, saltBytes, iterations = 120000) {
+        const baseKey = await crypto.subtle.importKey(
+          'raw',
+          new TextEncoder().encode(String(pin || '')),
+          'PBKDF2',
+          false,
+          ['deriveKey']
+        );
+        return crypto.subtle.deriveKey(
+          { name: 'PBKDF2', salt: saltBytes, iterations, hash: 'SHA-256' },
+          baseKey,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['encrypt', 'decrypt']
+        );
+      },
+
+      async encryptBackupWithPin(pin, obj) {
+        if (!this.available) throw new Error('Web Crypto (HTTPS) is required to encrypt backups.');
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const iter = 120000;
+        const key = await this._deriveBackupKey(pin, salt, iter);
+        const pt = new TextEncoder().encode(JSON.stringify(obj));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, pt);
+        return {
+          v: 1,
+          alg: 'PBKDF2-AES256GCM',
+          iter,
+          salt: this.b64Encode(salt),
+          iv: this.b64Encode(iv),
+          ct: this.b64Encode(new Uint8Array(ct)),
+        };
+      },
+
+      async decryptBackupWithPin(pin, enc) {
+        if (!this.available) throw new Error('Web Crypto (HTTPS) is required to decrypt backups.');
+        const salt = this.b64Decode(enc.salt);
+        const iv = this.b64Decode(enc.iv);
+        const ct = this.b64Decode(enc.ct);
+        const key = await this._deriveBackupKey(pin, salt, Number(enc.iter || 120000));
+        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+        return JSON.parse(new TextDecoder().decode(pt));
       },
     };
 
@@ -4784,6 +4890,18 @@
     }
 
     let lastCloudPolicyNotice = '';
+    let lastSeenAnnouncementKey = '';
+    let currentAnnouncementKey = '';
+    let dismissedAnnouncementKey = '';
+    try { dismissedAnnouncementKey = sessionStorage.getItem('lanshare_dismissed_ann') || ''; } catch (e) {}
+
+    function dismissGlobalAnnouncement() {
+      if (currentAnnouncementKey) {
+        dismissedAnnouncementKey = currentAnnouncementKey;
+        try { sessionStorage.setItem('lanshare_dismissed_ann', dismissedAnnouncementKey); } catch (e) {}
+      }
+      document.getElementById('global-ann-banner')?.classList.remove('show');
+    }
 
     function applyGlobalPolicies(pol) {
       if (!pol) return;
@@ -4797,8 +4915,20 @@
       const aTxt = document.getElementById('global-ann-text');
       if (aBar && aTxt) {
         const ann = String(pol.announcement || '').trim();
-        aBar.className = `global-banner ${pol.announcement_level || 'info'}${ann ? ' show' : ''}`;
+        const lvl = pol.announcement_level || 'info';
+        const annKey = ann ? `${pol.announcement_id || ''}|${lvl}|${ann}` : '';
+        currentAnnouncementKey = annKey;
+        const shouldShow = Boolean(ann && annKey !== dismissedAnnouncementKey);
+        aBar.className = `global-banner ${lvl}${shouldShow ? ' show' : ''}`;
         aTxt.textContent = ann;
+        if (ann && annKey !== lastSeenAnnouncementKey) {
+          lastSeenAnnouncementKey = annKey;
+          if (annKey !== dismissedAnnouncementKey) {
+            notify('Admin Announcement', ann, lvl === 'err' ? 'err' : (lvl === 'warn' ? 'warn' : 'info'), 9000);
+          }
+        } else if (!ann) {
+          lastSeenAnnouncementKey = '';
+        }
       }
     }
 
@@ -7677,6 +7807,345 @@
         }).catch(() => {});
       }
       notify(endForAll ? 'Meeting Ended' : 'Left Meeting', endForAll ? 'Meeting closed for everyone.' : 'You left the meeting.', 'info', 2500);
+    }
+
+    /* ---- Gmail-Linked Encrypted Chat Backup & Restore (Neon Postgres) ---- */
+    let autoBackupTimer = null;
+    let sessionBackupPin = '';
+    let lastAutoBackupMsgCount = -1;
+
+    function _collectBackupBundle() {
+      const stripHeavy = (m) => {
+        if (!m) return m;
+        const out = { ...m };
+        delete out.file_b64;
+        if (typeof out.voice_b64 === 'string' && out.voice_b64.length > 100000) {
+          delete out.voice_b64;
+        }
+        return out;
+      };
+      const sortMsgs = (arr) => arr.sort((a, b) => (Number(a.created_at || 0) - Number(b.created_at || 0)) || String(a.ts || '').localeCompare(String(b.ts || '')));
+      const dms = sortMsgs(Array.from(cloudDmStore.values())).slice(-300).map(stripHeavy);
+      const groups = [];
+      let grpMsgCount = 0;
+      for (const g of cloudGroupStore.values()) {
+        if (leftGroupsSet.has(g.id)) continue;
+        const { _msgMap, ...meta } = g;
+        const gms = sortMsgs(Array.from((_msgMap || new Map()).values())).slice(-200).map(stripHeavy);
+        grpMsgCount += gms.length;
+        groups.push({ ...meta, messages: gms });
+      }
+      const peerKeys = {};
+      for (const [pid, info] of cloudPeerKeyStore.entries()) peerKeys[pid] = info;
+      const groupKeys = {};
+      let e2eeId = null;
+      let peerPrefs = {};
+      let pinned = [];
+      try { e2eeId = JSON.parse(localStorage.getItem('lanshare_e2ee_id_v1') || 'null'); } catch (e) {}
+      try { peerPrefs = JSON.parse(localStorage.getItem('lanshare_cloud_peer_prefs') || '{}') || {}; } catch (e) {}
+      try { pinned = JSON.parse(localStorage.getItem('lanshare_pinned_chats_v1') || '[]') || []; } catch (e) {}
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('lanshare_gkey_')) {
+            groupKeys[k] = localStorage.getItem(k);
+          }
+        }
+      } catch (e) {}
+
+      const bundle = {
+        v: 1,
+        exported_at: new Date().toISOString(),
+        profile: {
+          display_name: myDisplayName,
+          avatar_url: myAvatarUrl || '',
+          room: cloudRoom || '',
+          client_id: cloudClientId || '',
+        },
+        e2eeId,
+        groupKeys,
+        peerKeys,
+        peerPrefs,
+        pinned,
+        dms,
+        groups,
+      };
+      const meta = {
+        display_name: myDisplayName,
+        room_code: cloudRoom || '',
+        dm_count: dms.length,
+        group_count: groups.length,
+        message_count: dms.length + grpMsgCount,
+        device_type: isMobileUA ? 'mobile' : 'desktop',
+      };
+      return { bundle, meta };
+    }
+
+    function openBackupModal() {
+      const emailEl = document.getElementById('backup-email');
+      const pinEl = document.getElementById('backup-pin');
+      const autoEl = document.getElementById('backup-auto-chk');
+      let savedEmail = '';
+      let autoOn = false;
+      try {
+        savedEmail = localStorage.getItem('lanshare_backup_email') || '';
+        autoOn = localStorage.getItem('lanshare_backup_auto') === '1';
+      } catch (e) {}
+      if (emailEl && !emailEl.value && savedEmail) emailEl.value = savedEmail;
+      if (pinEl && !pinEl.value && sessionBackupPin) pinEl.value = sessionBackupPin;
+      if (autoEl) autoEl.checked = autoOn;
+      const { meta } = _collectBackupBundle();
+      const cntEl = document.getElementById('backup-local-counts');
+      if (cntEl) cntEl.textContent = `On this device: ${meta.dm_count} DM(s) · ${meta.group_count} Group(s) · ${meta.message_count} total message(s)`;
+      document.getElementById('backup-modal')?.classList.add('open');
+      if (emailEl?.value.trim()) {
+        checkGmailBackupInfo(false);
+      } else {
+        const pill = document.getElementById('backup-db-pill');
+        if (pill) { pill.className = 'pill warn'; pill.textContent = 'Not Linked'; }
+        setTimeout(() => emailEl?.focus(), 60);
+      }
+    }
+
+    function closeBackupModal() {
+      document.getElementById('backup-modal')?.classList.remove('open');
+    }
+
+    async function checkGmailBackupInfo(userTriggered = false) {
+      const email = (document.getElementById('backup-email')?.value || '').trim().toLowerCase();
+      const pill = document.getElementById('backup-db-pill');
+      const stTxt = document.getElementById('backup-status-text');
+      if (!email || !email.includes('@')) {
+        if (userTriggered) notify('Gmail Required', 'Please enter a valid Gmail address (e.g. name@gmail.com).', 'warn');
+        return null;
+      }
+      try {
+        const r = await fetch(`/api/cloud/backup/info?email=${encodeURIComponent(email)}`);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          if (pill) { pill.className = 'pill err'; pill.textContent = 'Invalid Email'; }
+          if (stTxt) stTxt.textContent = d.detail || 'Invalid email address.';
+          return null;
+        }
+        const dbLbl = d.storage === 'neon_postgres' ? 'Neon Cloud DB' : 'Server Memory';
+        if (d.exists && d.meta) {
+          if (pill) { pill.className = 'pill ok'; pill.textContent = `Saved · ${dbLbl}`; }
+          if (stTxt) stTxt.textContent = `Last backed up ${d.meta.updated_ts || 'recently'} (${d.meta.message_count || 0} msgs, ${d.meta.group_count || 0} groups, ${d.meta.size_kb || 0} KB) under ${d.email}.`;
+          if (userTriggered) notify('Backup Found', `Found ${d.meta.message_count || 0} backed-up message(s) for ${d.email}.`, 'ok', 3500);
+        } else {
+          if (pill) { pill.className = 'pill warn'; pill.textContent = `No Backup · ${dbLbl}`; }
+          if (stTxt) stTxt.textContent = `No backup saved yet for ${d.email}. Enter a Recovery PIN and tap "Back Up Now".`;
+          if (userTriggered) notify('Ready to Back Up', `No existing backup found for ${d.email} yet.`, 'info', 3000);
+        }
+        return d;
+      } catch (e) {
+        if (userTriggered) notify('Check Failed', 'Could not reach server.', 'err');
+        return null;
+      }
+    }
+
+    async function saveGmailBackupUI(silent = false, forceOverwrite = false) {
+      const emailEl = document.getElementById('backup-email');
+      const pinEl = document.getElementById('backup-pin');
+      const email = (emailEl?.value || localStorage.getItem('lanshare_backup_email') || '').trim().toLowerCase();
+      const pin = (pinEl?.value || sessionBackupPin || '').trim();
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        if (!silent) notify('Gmail Required', 'Enter your Gmail address (e.g. name@gmail.com) first.', 'warn');
+        return false;
+      }
+      if (pin.length < 4) {
+        if (!silent) notify('Recovery PIN Required', 'Choose a Backup PIN / password of at least 4 characters.', 'warn');
+        return false;
+      }
+      const btn = document.getElementById('backup-save-btn');
+      if (btn && !silent) { btn.disabled = true; btn.textContent = 'Encrypting & Saving...'; }
+      try {
+        const { bundle, meta } = _collectBackupBundle();
+        const payload_enc = await E2EE.encryptBackupWithPin(pin, bundle);
+        const r = await fetch('/api/cloud/backup/save', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ email, backup_pin: pin, payload_enc, meta, force_overwrite: forceOverwrite }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (r.status === 403 && !forceOverwrite && !silent && (d.detail || '').includes('different PIN')) {
+          if (confirm(`${d.detail}\n\nDo you want to overwrite the existing cloud backup with your new PIN?`)) {
+            return await saveGmailBackupUI(false, true);
+          }
+          return false;
+        }
+        if (!r.ok) {
+          if (!silent) notify('Backup Failed', d.detail || 'Could not save backup.', 'err', 4500);
+          return false;
+        }
+        sessionBackupPin = pin;
+        lastAutoBackupMsgCount = meta.message_count;
+        try { localStorage.setItem('lanshare_backup_email', email); } catch (e) {}
+        if (!silent) {
+          await checkGmailBackupInfo(false);
+          const dbName = d.storage === 'neon_postgres' ? 'Neon database' : 'cloud storage';
+          notify('Chats Backed Up', `Saved ${meta.message_count} message(s) & ${meta.group_count} group(s) to ${dbName} under ${email}.`, 'ok', 4500);
+        }
+        _scheduleAutoBackupLoop();
+        return true;
+      } catch (e) {
+        if (!silent) notify('Backup Error', String(e.message || e), 'err', 4500);
+        return false;
+      } finally {
+        if (btn && !silent) { btn.disabled = false; btn.textContent = 'Back Up Now'; }
+      }
+    }
+
+    async function restoreGmailBackupUI() {
+      const email = (document.getElementById('backup-email')?.value || '').trim().toLowerCase();
+      const pin = (document.getElementById('backup-pin')?.value || '').trim();
+      if (!email || !email.includes('@')) return notify('Gmail Required', 'Enter the Gmail address your backup is saved under.', 'warn');
+      if (!pin) return notify('PIN Required', 'Enter your Backup Recovery PIN / password to decrypt.', 'warn');
+      const btn = document.getElementById('backup-restore-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Restoring...'; }
+      try {
+        const r = await fetch('/api/cloud/backup/restore', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ email, backup_pin: pin }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) return notify('Restore Failed', d.detail || 'Could not restore backup.', 'err', 4500);
+        let bundle;
+        try {
+          bundle = await E2EE.decryptBackupWithPin(pin, d.payload_enc);
+        } catch (decErr) {
+          return notify('Decryption Failed', 'Wrong Backup PIN or corrupted backup data.', 'err', 4500);
+        }
+        // Restore E2EE keys, group keys, contact prefs, pins, and profile
+        try {
+          if (bundle.e2eeId && bundle.e2eeId.privJwk && bundle.e2eeId.pubJwk) {
+            localStorage.setItem('lanshare_e2ee_id_v1', JSON.stringify(bundle.e2eeId));
+            E2EE.privKey = null; E2EE.pubKey = null; E2EE.pubJwk = null;
+            E2EE.dmKeyCache.clear(); E2EE.groupKeyCache.clear();
+            await E2EE.init();
+          }
+          if (bundle.groupKeys && typeof bundle.groupKeys === 'object') {
+            for (const [k, v] of Object.entries(bundle.groupKeys)) {
+              if (k.startsWith('lanshare_gkey_') && typeof v === 'string') localStorage.setItem(k, v);
+            }
+          }
+          if (bundle.peerPrefs && typeof bundle.peerPrefs === 'object') {
+            const cur = _readCloudPeerPrefs();
+            _saveCloudPeerPrefs({ ...cur, ...bundle.peerPrefs });
+          }
+          if (Array.isArray(bundle.pinned) && bundle.pinned.length) {
+            localStorage.setItem('lanshare_pinned_chats_v1', JSON.stringify(bundle.pinned.slice(0, 5)));
+          }
+          if (bundle.profile?.display_name) {
+            myDisplayName = bundle.profile.display_name;
+            localStorage.setItem('lanshare_cloud_name', myDisplayName);
+          }
+          if (bundle.profile?.avatar_url) {
+            myAvatarUrl = bundle.profile.avatar_url;
+            localStorage.setItem('lanshare_my_avatar_v1', myAvatarUrl);
+          }
+          localStorage.setItem('lanshare_backup_email', email);
+        } catch (e) {}
+
+        // Merge peer public keys, DMs, and Groups monotonically into active stores
+        if (bundle.peerKeys && typeof bundle.peerKeys === 'object') {
+          for (const [pid, info] of Object.entries(bundle.peerKeys)) {
+            if (info?.pub_key_jwk) _cachePeerKey(pid, info.pub_key_jwk, info.key_fingerprint || '');
+          }
+        }
+        let restoredMsgs = 0;
+        for (const m of (bundle.dms || [])) {
+          if (m?.id) {
+            cloudDmStore.set(m.id, _mergeMsgEntry(cloudDmStore.get(m.id), { ...m, _decryptedOk: true }));
+            seenMsgIds.add(m.id);
+            restoredMsgs++;
+          }
+        }
+        let restoredGroups = 0;
+        for (const g of (bundle.groups || [])) {
+          if (!g?.id) continue;
+          leftGroupsSet.delete(g.id);
+          const mergedG = _mergeServerGroup(g, new Set());
+          if (mergedG) {
+            restoredGroups++;
+            for (const m of (g.messages || [])) {
+              if (m?.id) {
+                mergedG._msgMap.set(m.id, _mergeMsgEntry(mergedG._msgMap.get(m.id), { ...m, _decryptedOk: true }));
+                seenMsgIds.add(m.id);
+                restoredMsgs++;
+              }
+            }
+          }
+        }
+        sessionBackupPin = pin;
+        _saveCloudLocalState();
+        _rebuildAllMessagesFromStores();
+        updateProfileUI();
+        lastRenderedMsgSig = '';
+        lastDeviceListSig = '';
+        renderDeviceList();
+        updateActiveHeader();
+        renderMessages(allMessages);
+        closeBackupModal();
+        notify('Backup Restored', `Restored ${restoredMsgs} message(s) & ${restoredGroups} group(s) from ${email}!`, 'ok', 5000);
+      } catch (e) {
+        notify('Restore Error', String(e.message || e), 'err', 4500);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Restore Backup'; }
+      }
+    }
+
+    async function deleteGmailBackupUI() {
+      const email = (document.getElementById('backup-email')?.value || '').trim().toLowerCase();
+      const pin = (document.getElementById('backup-pin')?.value || '').trim();
+      if (!email || !email.includes('@')) return notify('Gmail Required', 'Enter your Gmail address first.', 'warn');
+      if (!pin) return notify('PIN Required', 'Enter your Backup PIN to confirm deletion.', 'warn');
+      if (!confirm(`Permanently delete the cloud chat backup stored under ${email}?`)) return;
+      const r = await fetch('/api/cloud/backup/delete', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ email, backup_pin: pin }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return notify('Delete Failed', d.detail || 'Could not delete backup.', 'err');
+      await checkGmailBackupInfo(false);
+      notify('Backup Deleted', `Cloud backup removed for ${email}.`, 'warn', 3500);
+    }
+
+    function exportLocalBackupJson() {
+      const { bundle } = _collectBackupBundle();
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `lanshare-chat-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      notify('Exported', 'Downloaded local chat backup JSON file.', 'ok', 3000);
+    }
+
+    function toggleAutoBackupUI() {
+      const on = Boolean(document.getElementById('backup-auto-chk')?.checked);
+      try { localStorage.setItem('lanshare_backup_auto', on ? '1' : '0'); } catch (e) {}
+      _scheduleAutoBackupLoop();
+      if (on && !sessionBackupPin) {
+        notify('Auto-Backup Enabled', 'Tap "Back Up Now" once with your PIN so auto-backup can run for this session.', 'info', 4000);
+      }
+    }
+
+    function _scheduleAutoBackupLoop() {
+      clearInterval(autoBackupTimer);
+      autoBackupTimer = null;
+      let autoOn = false;
+      try { autoOn = localStorage.getItem('lanshare_backup_auto') === '1'; } catch (e) {}
+      if (!autoOn || !sessionBackupPin) return;
+      autoBackupTimer = setInterval(() => {
+        const { meta } = _collectBackupBundle();
+        if (meta.message_count > 0 && meta.message_count !== lastAutoBackupMsgCount) {
+          saveGmailBackupUI(true, false);
+        }
+      }, 120000);
     }
 
     (function init() {

@@ -248,3 +248,155 @@ def test_deleted_tombstones_and_warm_state_persistence(tmp_path: Path):
     assert m2["id"] in st2["deleted_ids"]
     assert grp["id"] in st2["deleted_groups"]
     assert any(p["ip"] == aid and p["pub_key_jwk"] == {"kty": "EC", "crv": "P-256", "x": "ax", "y": "ay"} for p in st2["peers"])
+
+
+class _FakePgStore:
+    """In-memory mock of NeonPostgresStore to verify cross-instance sync & backups."""
+
+    enabled = True
+
+    def __init__(self):
+        self.admin_state = None
+        self.rooms = {}
+        self.backups = {}
+
+    def save_admin_state(self, payload):
+        self.admin_state = json.loads(json.dumps(payload))
+
+    def load_admin_state(self):
+        return json.loads(json.dumps(self.admin_state)) if self.admin_state else None
+
+    def upsert_room(self, room):
+        self.rooms.setdefault(room["code"], {"meta": {}, "peers": {}, "groups": {}, "messages": [], "dm_threads": {}})
+        self.rooms[room["code"]]["meta"] = {
+            "locked": room.get("locked", False),
+            "frozen": room.get("frozen", False),
+            "description": room.get("description", ""),
+            "persistent": room.get("persistent", False),
+            "created_at": room.get("created_at", 0.0),
+            "created_ts": room.get("created_ts", ""),
+        }
+
+    def list_room_codes(self, limit=100):
+        return list(self.rooms.keys())[:limit]
+
+    def upsert_peer(self, room_code, client_id, peer):
+        self.rooms.setdefault(room_code, {"meta": {}, "peers": {}, "groups": {}, "messages": [], "dm_threads": {}})
+        self.rooms[room_code]["peers"][client_id] = dict(peer)
+
+    def upsert_message(self, room_code, msg):
+        self.rooms.setdefault(room_code, {"meta": {}, "peers": {}, "groups": {}, "messages": [], "dm_threads": {}})
+        self.rooms[room_code]["messages"].append(dict(msg))
+
+    def load_room_snapshot(self, room_code):
+        import time as _t
+        r = self.rooms.get(room_code)
+        if not r:
+            return None
+        return {
+            "code": room_code,
+            "meta": dict(r["meta"]),
+            "updated_at": _t.time(),
+            "peers": dict(r["peers"]),
+            "groups": {},
+            "messages": list(r["messages"]),
+            "dm_threads": {},
+            "deleted_ids": [],
+            "deleted_groups": [],
+        }
+
+    def save_chat_backup(self, email, backup_data, meta):
+        self.backups[email.lower()] = {"email": email.lower(), "backup_data": dict(backup_data), "meta": dict(meta), "updated_at": 1.0}
+        return True
+
+    def load_chat_backup(self, email):
+        return self.backups.get(email.lower())
+
+    def load_chat_backup_meta(self, email):
+        rec = self.backups.get(email.lower())
+        return {"email": rec["email"], "meta": rec["meta"], "updated_at": rec["updated_at"]} if rec else None
+
+    def delete_chat_backup(self, email):
+        return self.backups.pop(email.lower(), None) is not None
+
+
+def test_admin_announcement_and_broadcast_cross_instance_sync(tmp_path: Path):
+    pg = _FakePgStore()
+    # Two independent Vercel-style instances sharing the same Postgres database
+    admin_a = SuperAdminManager(state_file=tmp_path / "sa_a.json", pg_store=pg)
+    admin_b = SuperAdminManager(state_file=tmp_path / "sa_b.json", pg_store=pg)
+    hub_a = InMemoryCloudHub(pg_store=pg)
+    hub_b = InMemoryCloudHub(pg_store=pg)
+
+    # User joins room on Instance B
+    hub_b.join_room("TEAM99", "u1", "Bob")
+
+    # Super Admin on Instance A publishes global announcement -> Instance B picks it up live!
+    pol = admin_a.update_policies({"announcement": "Server upgrade at 9 PM", "announcement_level": "warn"})
+    assert pol["announcement_id"]
+    admin_b._pg_last_sync = 0.0  # bypass 1.2s throttle in test
+    pol_b = admin_b.public_policies()
+    assert pol_b["announcement"] == "Server upgrade at 9 PM"
+    assert pol_b["announcement_level"] == "warn"
+    assert pol_b["announcement_id"] == pol["announcement_id"]
+
+    # Super Admin on Instance A sends room broadcast (even though TEAM99 wasn't in hub_a RAM yet!)
+    delivered = hub_a.broadcast_admin_message("Attention everyone!")
+    assert "TEAM99" in delivered
+    hub_b._pg_last_sync.clear()
+    st_b = hub_b.get_room_state("TEAM99", "u1", admin_mgr=admin_b)
+    assert any(m.get("kind") == "admin_notice" and m.get("text") == "Attention everyone!" for m in st_b["messages"])
+
+
+def test_gmail_encrypted_chat_backup_save_restore_delete(tmp_path: Path):
+    pg = _FakePgStore()
+    hub = InMemoryCloudHub(pg_store=pg)
+    admin = SuperAdminManager(state_file=tmp_path / "sa_bk.json", pg_store=pg)
+    app = create_lanshare_ui_app(
+        base_dir=tmp_path / "app_bk",
+        auto_start_rx=False,
+        cloud_mode=True,
+        cloud_hub=hub,
+        admin_mgr=admin,
+    )
+    c = app.test_client()
+
+    # Invalid email rejected
+    assert c.get("/api/cloud/backup/info?email=not-an-email").status_code == 400
+    assert c.get("/api/cloud/backup/info?email=alice@gmail.com").get_json()["exists"] is False
+
+    # Save encrypted chat backup under Gmail
+    enc_payload = {"v": 1, "alg": "PBKDF2-AES256GCM", "iter": 120000, "salt": "c2FsdA==", "iv": "aXYxMjM=", "ct": "Y2lwaGVydGV4dA=="}
+    sv = c.post("/api/cloud/backup/save", json={
+        "email": "Alice@Gmail.com",
+        "backup_pin": "my-secret-pin",
+        "payload_enc": enc_payload,
+        "meta": {"display_name": "Alice", "dm_count": 5, "group_count": 2, "message_count": 14},
+    })
+    assert sv.status_code == 200
+    svj = sv.get_json()
+    assert svj["email"] == "alice@gmail.com" and svj["storage"] == "neon_postgres"
+    assert svj["meta"]["message_count"] == 14 and "pin_hash" not in svj["meta"]
+
+    # Info check exposes safe metadata only
+    info = c.get("/api/cloud/backup/info?email=alice@gmail.com").get_json()
+    assert info["exists"] is True and info["meta"]["group_count"] == 2 and "pin_hash" not in info["meta"]
+
+    # Wrong PIN rejected on restore & overwrite
+    assert c.post("/api/cloud/backup/restore", json={"email": "alice@gmail.com", "backup_pin": "wrong"}).status_code == 403
+    assert c.post("/api/cloud/backup/save", json={"email": "alice@gmail.com", "backup_pin": "newpin", "payload_enc": enc_payload}).status_code == 403
+
+    # Correct PIN restores exact encrypted bundle
+    res = c.post("/api/cloud/backup/restore", json={"email": "alice@gmail.com", "backup_pin": "my-secret-pin"})
+    assert res.status_code == 200
+    assert res.get_json()["payload_enc"]["ct"] == "Y2lwaGVydGV4dA=="
+
+    # Delete requires valid PIN and removes backup
+    assert c.post("/api/cloud/backup/delete", json={"email": "alice@gmail.com", "backup_pin": "wrong"}).status_code == 403
+    assert c.post("/api/cloud/backup/delete", json={"email": "alice@gmail.com", "backup_pin": "my-secret-pin"}).status_code == 200
+    assert c.get("/api/cloud/backup/info?email=alice@gmail.com").get_json()["exists"] is False
+
+    # Frontend invariants for Gmail backup & banner dismissal
+    html = (Path(__file__).resolve().parent.parent / "web" / "lanshare.html").read_text(encoding="utf-8")
+    for token in ("openBackupModal", "saveGmailBackupUI", "restoreGmailBackupUI", "encryptBackupWithPin", "dismissGlobalAnnouncement"):
+        assert token in html

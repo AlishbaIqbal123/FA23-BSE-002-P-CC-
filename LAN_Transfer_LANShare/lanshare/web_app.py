@@ -1502,6 +1502,70 @@ def create_lanshare_ui_app(
         return jsonify({"signals": hub.pop_rtc_signals(room, cid)})
 
     # ------------------------------------------------------------------
+    # Gmail-Linked Encrypted Chat Backup Endpoints (Neon Postgres)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/cloud/backup/info")
+    def cloud_backup_info():
+        email = request.args.get("email", "").strip()
+        try:
+            return jsonify(hub.get_chat_backup_info(email))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/backup/save")
+    def cloud_backup_save():
+        body = _jbody()
+        try:
+            res = hub.save_chat_backup(
+                email=str(body.get("email") or ""),
+                backup_pin=str(body.get("backup_pin") or ""),
+                payload_enc=body.get("payload_enc") if isinstance(body.get("payload_enc"), dict) else {},
+                meta=body.get("meta") if isinstance(body.get("meta"), dict) else {},
+                client_ip=_client_ip(),
+                force_overwrite=bool(body.get("force_overwrite", False)),
+            )
+            return jsonify(res)
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/backup/restore")
+    def cloud_backup_restore():
+        body = _jbody()
+        try:
+            res = hub.restore_chat_backup(
+                email=str(body.get("email") or ""),
+                backup_pin=str(body.get("backup_pin") or ""),
+                client_ip=_client_ip(),
+            )
+            return jsonify(res)
+        except KeyError as exc:
+            return _err(404, str(exc))
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/backup/delete")
+    def cloud_backup_delete():
+        body = _jbody()
+        try:
+            res = hub.delete_chat_backup(
+                email=str(body.get("email") or ""),
+                backup_pin=str(body.get("backup_pin") or ""),
+                client_ip=_client_ip(),
+            )
+            return jsonify(res)
+        except KeyError as exc:
+            return _err(404, str(exc))
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    # ------------------------------------------------------------------
     # Google Meet / Zoom-Style Open-Link Group Meetings
     # ------------------------------------------------------------------
 

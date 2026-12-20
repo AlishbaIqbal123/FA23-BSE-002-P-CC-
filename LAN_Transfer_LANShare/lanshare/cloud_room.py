@@ -13,10 +13,14 @@ Architecture:
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import mimetypes
 import os
 import random
+import re
+import secrets
 import tempfile
 import threading
 import time
@@ -78,8 +82,11 @@ class InMemoryCloudHub:
         self._state_file = (state_file or "").strip() or None
         self._pg: NeonPostgresStore | None = pg_store if pg_store is not None else (NeonPostgresStore() if use_pg else None)
         self._pg_last_sync: dict[str, float] = {}
+        self._pg_all_rooms_sync = 0.0
         self._rooms: dict[str, dict[str, Any]] = {}
         self._meetings: dict[str, dict[str, Any]] = {}
+        self._backups: dict[str, dict[str, Any]] = {}
+        self._backup_failures: dict[str, deque[float]] = {}
         self._files: dict[str, dict[str, Any]] = {}
         self._total_file_bytes = 0
         self._msg_timestamps: dict[str, deque[float]] = {}
@@ -91,6 +98,18 @@ class InMemoryCloudHub:
 
     def _pg_enabled(self) -> bool:
         return bool(self._pg is not None and self._pg.enabled)
+
+    def _sync_all_rooms_from_pg_locked(self, force: bool = False) -> None:
+        """Hydrate all active rooms stored in Neon Postgres across Vercel serverless instances."""
+        if not self._pg_enabled():
+            return
+        now = time.monotonic()
+        if not force and (now - self._pg_all_rooms_sync) < 2.0:
+            return
+        self._pg_all_rooms_sync = now
+        assert self._pg is not None
+        for code in self._pg.list_room_codes(limit=150):
+            self._sync_room_from_pg_locked(code, force=force)
 
     def _sync_room_from_pg_locked(self, room_code: str, force: bool = False) -> None:
         if not self._pg_enabled() or not room_code:
@@ -1941,6 +1960,7 @@ class InMemoryCloudHub:
     ) -> dict[str, Any] | None:
         code = (room_code or "").strip().upper()
         with self._lock:
+            self._sync_room_from_pg_locked(code, force=True)
             r = self._rooms.get(code)
             if not r:
                 return None
@@ -1951,11 +1971,16 @@ class InMemoryCloudHub:
             if description is not None:
                 r["description"] = description.strip()[:160]
             r["updated_at"] = time.time()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_room(r)
+            self._save_state_locked()
             return self._summarize_room_locked(r)
 
     def delete_room(self, room_code: str, admin_mgr=None) -> dict[str, Any] | None:
         code = (room_code or "").strip().upper()
         with self._lock:
+            self._sync_room_from_pg_locked(code, force=True)
             r = self._rooms.pop(code, None)
             if not r:
                 return None
@@ -1966,6 +1991,10 @@ class InMemoryCloudHub:
             for fid in [k for k, f in self._files.items() if f.get("room") == code]:
                 if self._remove_file_locked(fid):
                     removed_files += 1
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.delete_room(code)
+            self._save_state_locked()
             return {"code": code, "removed_peers": len(r["peers"]), "removed_files": removed_files}
 
     def kick_peer(self, room_code: str, client_id: str, reason: str = "Kicked by Super Admin", admin_mgr=None) -> bool:
@@ -1974,24 +2003,35 @@ class InMemoryCloudHub:
         if not code or not cid:
             return False
         with self._lock:
+            self._sync_room_from_pg_locked(code, force=True)
             r = self._rooms.get(code)
             if not r or cid not in r["peers"]:
                 return False
             r["peers"].pop(cid, None)
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.delete_peer(code, cid)
             if admin_mgr is not None:
                 admin_mgr.mark_kicked(code, cid, reason)
+            self._save_state_locked()
             return True
 
     def kick_everywhere(self, client_id: str = "", client_ip: str = "", reason: str = "Banned by Super Admin", admin_mgr=None) -> int:
         removed = 0
         with self._lock:
+            self._sync_all_rooms_from_pg_locked(force=True)
             for code, r in self._rooms.items():
                 for cid, p in list(r["peers"].items()):
                     if (client_id and cid == client_id) or (client_ip and p.get("client_ip") == client_ip):
                         r["peers"].pop(cid, None)
+                        if self._pg_enabled():
+                            assert self._pg is not None
+                            self._pg.delete_peer(code, cid)
                         removed += 1
                         if admin_mgr is not None:
                             admin_mgr.mark_kicked(code, cid, reason)
+            if removed:
+                self._save_state_locked()
         return removed
 
     def set_peer_role(self, room_code: str, client_id: str, role: str) -> bool:
@@ -1999,10 +2039,15 @@ class InMemoryCloudHub:
         if role not in ("user", "moderator"):
             return False
         with self._lock:
+            self._sync_room_from_pg_locked(code, force=True)
             r = self._rooms.get(code)
             if not r or client_id not in r["peers"]:
                 return False
             r["peers"][client_id]["role"] = role
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_peer(code, client_id, r["peers"][client_id])
+            self._save_state_locked()
             return True
 
     def broadcast_admin_message(self, text: str, room_code: str = "") -> list[str]:
@@ -2011,7 +2056,13 @@ class InMemoryCloudHub:
             raise ValueError("Broadcast message cannot be empty.")
         delivered_rooms: list[str] = []
         with self._lock:
-            targets = [room_code.strip().upper()] if room_code.strip() else list(self._rooms.keys())
+            if room_code.strip():
+                req = room_code.strip().upper()
+                self._sync_room_from_pg_locked(req, force=True)
+                targets = [req]
+            else:
+                self._sync_all_rooms_from_pg_locked(force=True)
+                targets = list(self._rooms.keys())
             for code in targets:
                 if code not in self._rooms:
                     continue
@@ -2101,12 +2152,14 @@ class InMemoryCloudHub:
 
     def list_all_rooms(self, admin_mgr=None) -> list[dict[str, Any]]:
         with self._lock:
+            self._sync_all_rooms_from_pg_locked()
             self._prune_locked(admin_mgr)
             rooms = [self._summarize_room_locked(r) for r in self._rooms.values()]
             return sorted(rooms, key=lambda x: x["updated_at"], reverse=True)
 
     def list_all_groups(self, admin_mgr=None) -> list[dict[str, Any]]:
         with self._lock:
+            self._sync_all_rooms_from_pg_locked()
             self._prune_locked(admin_mgr)
             out: list[dict[str, Any]] = []
             for code, r in self._rooms.items():
@@ -2128,6 +2181,7 @@ class InMemoryCloudHub:
     def get_room_detail(self, room_code: str, admin_mgr=None) -> dict[str, Any] | None:
         code = (room_code or "").strip().upper()
         with self._lock:
+            self._sync_room_from_pg_locked(code, force=True)
             r = self._rooms.get(code)
             if not r:
                 return None
@@ -2208,6 +2262,7 @@ class InMemoryCloudHub:
 
     def list_all_users(self, admin_mgr=None) -> list[dict[str, Any]]:
         with self._lock:
+            self._sync_all_rooms_from_pg_locked()
             self._prune_locked(admin_mgr)
             now = time.time()
             users: list[dict[str, Any]] = []
@@ -2253,6 +2308,7 @@ class InMemoryCloudHub:
 
     def get_metrics(self, admin_mgr=None) -> dict[str, Any]:
         with self._lock:
+            self._sync_all_rooms_from_pg_locked()
             self._prune_locked(admin_mgr)
             now = time.time()
             _, max_mem, _, _, _ = self._limits(admin_mgr)
@@ -2294,6 +2350,192 @@ class InMemoryCloudHub:
                 "total_bytes_relayed": self._total_bytes_relayed,
                 "active_rtc_signals": rtc_signals,
             }
+
+    # --- Gmail-Linked Encrypted Chat Backups (Neon Postgres + In-Memory Fallback) ---
+
+    @staticmethod
+    def _normalize_backup_email(email: str) -> str:
+        clean = (email or "").strip().lower()
+        if not clean or len(clean) > 160 or not re.match(r"^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$", clean):
+            raise ValueError("Please enter a valid Gmail / email address (e.g. name@gmail.com).")
+        return clean
+
+    @staticmethod
+    def _hash_backup_pin(pin: str, salt_hex: str | None = None) -> tuple[str, str]:
+        salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+        dk = hashlib.pbkdf2_hmac("sha256", (pin or "").encode("utf-8"), salt, 120_000)
+        return salt.hex(), dk.hex()
+
+    def _verify_backup_pin(self, stored_meta: dict[str, Any], pin: str) -> bool:
+        salt_hex = str(stored_meta.get("pin_salt") or "")
+        expected = str(stored_meta.get("pin_hash") or "")
+        if not salt_hex or not expected:
+            return False
+        _, actual = self._hash_backup_pin(pin, salt_hex)
+        return hmac.compare_digest(actual, expected)
+
+    def _check_backup_rate_limit_locked(self, ip: str) -> None:
+        key = ip or "unknown"
+        now = time.time()
+        q = self._backup_failures.get(key)
+        if not q:
+            return
+        while q and now - q[0] > 900.0:
+            q.popleft()
+        if len(q) >= 8:
+            raise PolicyError("Too many wrong backup PIN attempts. Please wait 15 minutes.", 429)
+
+    def _record_backup_failure_locked(self, ip: str) -> None:
+        key = ip or "unknown"
+        q = self._backup_failures.setdefault(key, deque())
+        q.append(time.time())
+
+    @staticmethod
+    def _public_backup_meta(meta: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "display_name": str(meta.get("display_name") or ""),
+            "room_code": str(meta.get("room_code") or ""),
+            "dm_count": int(meta.get("dm_count") or 0),
+            "group_count": int(meta.get("group_count") or 0),
+            "message_count": int(meta.get("message_count") or 0),
+            "size_kb": float(meta.get("size_kb") or 0.0),
+            "encrypted": bool(meta.get("encrypted", True)),
+            "updated_ts": str(meta.get("updated_ts") or ""),
+            "device_type": str(meta.get("device_type") or ""),
+            "backup_version": int(meta.get("backup_version") or 1),
+        }
+
+    def save_chat_backup(
+        self,
+        email: str,
+        backup_pin: str,
+        payload_enc: dict[str, Any],
+        meta: dict[str, Any] | None = None,
+        client_ip: str = "",
+        force_overwrite: bool = False,
+    ) -> dict[str, Any]:
+        clean_email = self._normalize_backup_email(email)
+        pin = (backup_pin or "").strip()
+        if len(pin) < 4 or len(pin) > 128:
+            raise ValueError("Backup PIN / password must be at least 4 characters.")
+        if not isinstance(payload_enc, dict) or not payload_enc.get("ct") or not payload_enc.get("iv") or not payload_enc.get("salt"):
+            raise ValueError("Encrypted backup payload (salt, iv, ct) is required.")
+        raw_len = len(str(payload_enc.get("ct") or ""))
+        if raw_len > 3_800_000:
+            raise ValueError("Chat backup payload exceeds 3.5 MB limit.")
+
+        with self._lock:
+            self._check_backup_rate_limit_locked(client_ip)
+            existing = self._pg.load_chat_backup_meta(clean_email) if self._pg_enabled() else self._backups.get(clean_email)
+            if existing and not force_overwrite:
+                existing_meta = existing.get("meta") or {}
+                if existing_meta.get("pin_hash") and not self._verify_backup_pin(existing_meta, pin):
+                    self._record_backup_failure_locked(client_ip)
+                    raise PolicyError(
+                        "A backup already exists for this Gmail with a different PIN. Enter the original PIN or confirm overwrite.",
+                        403,
+                    )
+
+            salt_hex, pin_hash = self._hash_backup_pin(pin)
+            in_meta = meta if isinstance(meta, dict) else {}
+            now = time.time()
+            full_meta = {
+                "display_name": str(in_meta.get("display_name") or "")[:40],
+                "room_code": str(in_meta.get("room_code") or "")[:16],
+                "dm_count": max(0, int(in_meta.get("dm_count") or 0)),
+                "group_count": max(0, int(in_meta.get("group_count") or 0)),
+                "message_count": max(0, int(in_meta.get("message_count") or 0)),
+                "size_kb": round(raw_len / 1024.0, 1),
+                "encrypted": True,
+                "updated_ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "device_type": str(in_meta.get("device_type") or "")[:16],
+                "backup_version": 1,
+                "pin_salt": salt_hex,
+                "pin_hash": pin_hash,
+            }
+            stored_payload = {
+                "v": int(payload_enc.get("v") or 1),
+                "alg": str(payload_enc.get("alg") or "PBKDF2-AES256GCM"),
+                "iter": int(payload_enc.get("iter") or 120000),
+                "salt": str(payload_enc["salt"]),
+                "iv": str(payload_enc["iv"]),
+                "ct": str(payload_enc["ct"]),
+            }
+            self._backups[clean_email] = {
+                "email": clean_email,
+                "backup_data": stored_payload,
+                "meta": full_meta,
+                "updated_at": now,
+            }
+            storage = "memory"
+            if self._pg_enabled():
+                assert self._pg is not None
+                if self._pg.save_chat_backup(clean_email, stored_payload, full_meta):
+                    storage = "neon_postgres"
+            self._backup_failures.pop(client_ip or "unknown", None)
+            return {
+                "ok": True,
+                "email": clean_email,
+                "storage": storage,
+                "meta": self._public_backup_meta(full_meta),
+            }
+
+    def get_chat_backup_info(self, email: str) -> dict[str, Any]:
+        clean_email = self._normalize_backup_email(email)
+        with self._lock:
+            rec = self._pg.load_chat_backup_meta(clean_email) if self._pg_enabled() else self._backups.get(clean_email)
+            storage = "neon_postgres" if self._pg_enabled() else "memory"
+            if not rec:
+                return {"ok": True, "exists": False, "email": clean_email, "storage": storage, "meta": None}
+            return {
+                "ok": True,
+                "exists": True,
+                "email": clean_email,
+                "storage": storage,
+                "meta": self._public_backup_meta(rec.get("meta") or {}),
+            }
+
+    def restore_chat_backup(self, email: str, backup_pin: str, client_ip: str = "") -> dict[str, Any]:
+        clean_email = self._normalize_backup_email(email)
+        pin = (backup_pin or "").strip()
+        if not pin:
+            raise ValueError("Backup PIN / password is required.")
+        with self._lock:
+            self._check_backup_rate_limit_locked(client_ip)
+            rec = self._pg.load_chat_backup(clean_email) if self._pg_enabled() else self._backups.get(clean_email)
+            if not rec:
+                raise KeyError("No cloud backup found for this Gmail address.")
+            if not self._verify_backup_pin(rec.get("meta") or {}, pin):
+                self._record_backup_failure_locked(client_ip)
+                raise PolicyError("Incorrect Backup PIN / password.", 403)
+            self._backup_failures.pop(client_ip or "unknown", None)
+            return {
+                "ok": True,
+                "email": clean_email,
+                "storage": "neon_postgres" if self._pg_enabled() else "memory",
+                "payload_enc": rec["backup_data"],
+                "meta": self._public_backup_meta(rec.get("meta") or {}),
+            }
+
+    def delete_chat_backup(self, email: str, backup_pin: str, client_ip: str = "") -> dict[str, Any]:
+        clean_email = self._normalize_backup_email(email)
+        pin = (backup_pin or "").strip()
+        if not pin:
+            raise ValueError("Backup PIN / password is required.")
+        with self._lock:
+            self._check_backup_rate_limit_locked(client_ip)
+            rec = self._pg.load_chat_backup_meta(clean_email) if self._pg_enabled() else self._backups.get(clean_email)
+            if not rec:
+                raise KeyError("No cloud backup found for this Gmail address.")
+            if not self._verify_backup_pin(rec.get("meta") or {}, pin):
+                self._record_backup_failure_locked(client_ip)
+                raise PolicyError("Incorrect Backup PIN / password.", 403)
+            self._backups.pop(clean_email, None)
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.delete_chat_backup(clean_email)
+            self._backup_failures.pop(client_ip or "unknown", None)
+            return {"ok": True, "email": clean_email, "deleted": True}
 
 
 _DEFAULT_CLOUD_STATE_FILE = (

@@ -144,6 +144,12 @@ class NeonPostgresStore:
                         data JSONB NOT NULL,
                         updated_at DOUBLE PRECISION NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS lanshare_chat_backups (
+                        email TEXT PRIMARY KEY,
+                        backup_data JSONB NOT NULL,
+                        meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+                        updated_at DOUBLE PRECISION NOT NULL
+                    );
                     """
                 )
             self._schema_ready = True
@@ -188,6 +194,21 @@ class NeonPostgresStore:
                     )
         except Exception:  # noqa: BLE001
             pass
+
+    def list_room_codes(self, limit: int = 100) -> list[str]:
+        if not self.enabled:
+            return []
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT code FROM lanshare_rooms ORDER BY updated_at DESC LIMIT %s",
+                        (max(1, min(limit, 500)),),
+                    )
+                    return [str(row[0]) for row in cur.fetchall() if row and row[0]]
+        except Exception:  # noqa: BLE001
+            return []
 
     def delete_room(self, room_code: str) -> None:
         if not self.enabled:
@@ -567,3 +588,88 @@ class NeonPostgresStore:
                     cur.execute("DELETE FROM lanshare_rtc_signals WHERE room_code = %s", (f"MEET:{code}",))
         except Exception:  # noqa: BLE001
             pass
+
+    # --- Gmail-Linked Encrypted Chat Backups ---
+
+    def save_chat_backup(self, email: str, backup_data: dict[str, Any], meta: dict[str, Any]) -> bool:
+        if not self.enabled or not email:
+            return False
+        key = email.strip().lower()
+        now = time.time()
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_chat_backups (email, backup_data, meta, updated_at)
+                        VALUES (%s, %s::jsonb, %s::jsonb, %s)
+                        ON CONFLICT (email) DO UPDATE
+                        SET backup_data = EXCLUDED.backup_data,
+                            meta = EXCLUDED.meta,
+                            updated_at = EXCLUDED.updated_at
+                        """,
+                        (key, json.dumps(backup_data), json.dumps(meta), now),
+                    )
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def load_chat_backup(self, email: str) -> dict[str, Any] | None:
+        if not self.enabled or not email:
+            return None
+        key = email.strip().lower()
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT backup_data, meta, updated_at FROM lanshare_chat_backups WHERE email = %s",
+                        (key,),
+                    )
+                    row = cur.fetchone()
+                    if not row:
+                        return None
+                    bdata = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+                    mdata = row[1] if isinstance(row[1], dict) else json.loads(row[1])
+                    return {
+                        "email": key,
+                        "backup_data": bdata,
+                        "meta": mdata,
+                        "updated_at": float(row[2]),
+                    }
+        except Exception:  # noqa: BLE001
+            return None
+
+    def load_chat_backup_meta(self, email: str) -> dict[str, Any] | None:
+        if not self.enabled or not email:
+            return None
+        key = email.strip().lower()
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT meta, updated_at FROM lanshare_chat_backups WHERE email = %s",
+                        (key,),
+                    )
+                    row = cur.fetchone()
+                    if not row:
+                        return None
+                    mdata = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+                    return {"email": key, "meta": mdata, "updated_at": float(row[1])}
+        except Exception:  # noqa: BLE001
+            return None
+
+    def delete_chat_backup(self, email: str) -> bool:
+        if not self.enabled or not email:
+            return False
+        key = email.strip().lower()
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM lanshare_chat_backups WHERE email = %s", (key,))
+                    return cur.rowcount > 0
+        except Exception:  # noqa: BLE001
+            return False
