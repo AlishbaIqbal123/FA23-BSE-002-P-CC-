@@ -536,6 +536,7 @@ def create_lanshare_ui_app(
         html = html.replace("/favicon.ico", f"/favicon.ico?v={ui_version}")
         allow_api = admin_portal or bool(_current_admin())
         boot_js = (
+            f"window.__LS_VERSION__={json.dumps(ui_version)};"
             f"window.__SA_PORTAL__={'true' if admin_portal else 'false'};"
             f"window.__SA_API__={json.dumps(ADMIN_API_PREFIX if allow_api else '')};"
         )
@@ -587,15 +588,19 @@ def create_lanshare_ui_app(
         return resp
 
     _SW_JS = (
-        "const CACHE='lanshare-shell-" + ui_version + "';\n"
+        "const VERSION=" + json.dumps(ui_version) + ";\n"
+        "const CACHE='lanshare-shell-' + VERSION;\n"
         "self.addEventListener('install',e=>{self.skipWaiting();"
-        "e.waitUntil(caches.open(CACHE).then(c=>c.add('/')).catch(()=>{}));});\n"
+        "e.waitUntil(caches.open(CACHE).then(c=>c.add(new Request('/',{cache:'no-store'}))).catch(()=>{}));});\n"
         "self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all("
-        "ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});\n"
+        "ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())"
+        ".then(()=>self.clients.matchAll({type:'window'}).then(cs=>cs.forEach(w=>w.postMessage({type:'LS_SW_UPDATED',version:VERSION})))));});\n"
+        "self.addEventListener('message',e=>{if(e.data&&e.data.type==='SKIP_WAITING')self.skipWaiting();});\n"
         "self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;"
         "const u=new URL(r.url);if(u.origin!==location.origin||u.pathname.startsWith('/api/')"
         "||u.pathname.startsWith('/local/')||u.pathname.startsWith('/_ops/')||u.pathname.startsWith('/portal/'))return;"
-        "e.respondWith(fetch(r).then(res=>{if(r.mode==='navigate'&&res.ok){const cp=res.clone();"
+        "const req=r.mode==='navigate'?new Request(r,{cache:'no-store'}):r;"
+        "e.respondWith(fetch(req).then(res=>{if(r.mode==='navigate'&&res.ok){const cp=res.clone();"
         "caches.open(CACHE).then(c=>c.put('/',cp));}return res;})"
         ".catch(()=>caches.match(r.mode==='navigate'?'/':r).then(m=>m||Response.error())));});\n"
     )
@@ -604,7 +609,12 @@ def create_lanshare_ui_app(
     def service_worker():
         resp = Response(_SW_JS, mimetype="application/javascript")
         resp.headers["Service-Worker-Allowed"] = "/"
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         return resp
+
+    @app.get("/api/version")
+    def app_version():
+        return jsonify({"ok": True, "version": ui_version})
 
     @app.get("/.well-known/appspecific/com.chrome.devtools.json")
     def devtools_well_known():
@@ -1613,6 +1623,9 @@ def create_lanshare_ui_app(
                 kind=str(body.get("kind") or "text"),
                 text=str(body.get("text") or ""),
                 media_url=str(body.get("media_url") or ""),
+                media_mime=str(body.get("media_mime") or ""),
+                media_dur=float(body.get("media_dur") or 0.0),
+                media_file_id=str(body.get("media_file_id") or ""),
                 bg_color=str(body.get("bg_color") or "#008069"),
                 privacy_mode=str(body.get("privacy_mode") or "all"),
                 allowed_ids=body.get("allowed_ids") if isinstance(body.get("allowed_ids"), list) else [],
@@ -1658,6 +1671,107 @@ def create_lanshare_ui_app(
         if not ok:
             return _err(404, "Status not found.")
         return jsonify({"ok": True, "deleted": status_id})
+
+    @app.post("/api/cloud/statuses/media/direct")
+    def cloud_status_media_direct():
+        if "file" not in request.files:
+            return _err(400, "No status media file uploaded.")
+        up = request.files["file"]
+        room = str(request.form.get("room") or "").strip().upper()
+        cid = str(request.form.get("client_id") or "").strip()
+        if not room or not cid:
+            return _err(400, "room and client_id are required.")
+        data = up.read()
+        mime = up.mimetype or mimetypes.guess_type(up.filename or "")[0] or "video/mp4"
+        try:
+            res = hub.store_status_media_direct(
+                room_code=room,
+                filename=up.filename or "status.mp4",
+                data=data,
+                sender_id=cid,
+                mime=mime,
+                client_ip=_client_ip(),
+                admin_mgr=admin,
+                is_admin=bool(_current_admin()),
+            )
+            return jsonify(res)
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/statuses/media/init")
+    def cloud_status_media_init():
+        body = _jbody()
+        try:
+            res = hub.init_status_media(
+                room_code=str(body.get("room") or ""),
+                filename=str(body.get("filename") or "status.mp4"),
+                size_bytes=int(body.get("size_bytes") or 0),
+                total_chunks=int(body.get("total_chunks") or 1),
+                sender_id=str(body.get("client_id") or ""),
+                mime=str(body.get("mime") or "video/mp4"),
+                client_ip=_client_ip(),
+                admin_mgr=admin,
+                is_admin=bool(_current_admin()),
+            )
+            return jsonify(res)
+        except PolicyError as exc:
+            return _err(exc.status_code, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.post("/api/cloud/statuses/media/complete/<file_id>")
+    def cloud_status_media_complete(file_id: str):
+        try:
+            res = hub.finalize_status_media(file_id)
+            return jsonify(res)
+        except KeyError as exc:
+            return _err(404, str(exc))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.get("/api/cloud/status-media/<file_id>")
+    def cloud_status_media_serve(file_id: str):
+        f = hub.get_file(file_id)
+        if not f or not f.get("is_status_media"):
+            return _err(404, "Status media expired or not found.")
+        raw = b"".join(f["chunks"].get(idx, b"") for idx in range(int(f.get("total_chunks", 1))))
+        total = len(raw)
+        mime = f.get("mime") or mimetypes.guess_type(f.get("filename") or "")[0] or "video/mp4"
+        range_hdr = request.headers.get("Range", "").strip()
+        if range_hdr.startswith("bytes=") and total > 0:
+            try:
+                spec = range_hdr[6:].split(",")[0].strip()
+                start_s, end_s = spec.split("-", 1)
+                start = int(start_s) if start_s else 0
+                end = int(end_s) if end_s else (total - 1)
+                start = max(0, min(start, total - 1))
+                end = max(start, min(end, total - 1))
+                chunk = raw[start:end + 1]
+                return Response(
+                    chunk,
+                    status=206,
+                    mimetype=mime,
+                    headers={
+                        "Content-Range": f"bytes {start}-{end}/{total}",
+                        "Accept-Ranges": "bytes",
+                        "Content-Length": str(len(chunk)),
+                        "Cache-Control": "private, max-age=3600",
+                    },
+                )
+            except ValueError:
+                pass
+        return Response(
+            raw,
+            status=200,
+            mimetype=mime,
+            headers={
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(total),
+                "Cache-Control": "private, max-age=3600",
+            },
+        )
 
     # ------------------------------------------------------------------
     # Google Meet / Zoom-Style Open-Link Group Meetings

@@ -797,3 +797,105 @@ def test_real_whatsapp_read_receipts_and_strict_chronological_order(tmp_path: Pa
     assert "Use Chrome/Edge/Safari on desktop or Chrome on Android." not in html
     for css_tok in (".msg-ticks.sending", ".msg-ticks.sent", ".msg-ticks.delivered", ".msg-ticks.seen", ".msg-select-bar", ".msg-row.msg-selected"):
         assert css_tok in css
+
+
+def test_video_status_upload_range_streaming_and_pwa_auto_update(tmp_path: Path):
+    """Verify 24h video statuses (direct & chunked), HTTP Range 206 streaming, privacy,
+    cleanup on delete, and seamless PWA self-update via /api/version + /sw.js."""
+    c, _hub, _admin = _make_env(tmp_path)
+
+    aid = c.post("/api/cloud/join", json={"room": "VSTAT", "display_name": "Alice"}).get_json()["client_id"]
+    bid = c.post("/api/cloud/join", json={"room": "VSTAT", "display_name": "Bob"}).get_json()["client_id"]
+    cid = c.post("/api/cloud/join", json={"room": "VSTAT", "display_name": "Charlie"}).get_json()["client_id"]
+
+    # 1. Direct video status upload + private post (only Bob can see)
+    fake_mp4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + (b"VIDEO_FRAME_" * 200)
+    up_res = c.post(
+        "/api/cloud/statuses/media/direct",
+        data={"room": "VSTAT", "client_id": aid, "file": (io.BytesIO(fake_mp4), "clip.mp4", "video/mp4")},
+        content_type="multipart/form-data",
+    )
+    assert up_res.status_code == 200
+    up_data = up_res.get_json()
+    assert up_data["media_url"].startswith("/api/cloud/status-media/")
+
+    st_res = c.post("/api/cloud/statuses", json={
+        "room": "VSTAT",
+        "client_id": aid,
+        "display_name": "Alice",
+        "kind": "video",
+        "text": "Watch this clip!",
+        "media_url": up_data["media_url"],
+        "media_file_id": up_data["file_id"],
+        "media_mime": "video/mp4",
+        "media_dur": 8.5,
+        "privacy_mode": "only",
+        "allowed_ids": [bid],
+    })
+    assert st_res.status_code == 200
+    st = st_res.get_json()["status"]
+    assert st["kind"] == "video" and st["media_url"] == up_data["media_url"]
+
+    # Bob sees it, Charlie does NOT
+    bob_sts = c.get(f"/api/cloud/statuses?room=VSTAT&client_id={bid}").get_json()["statuses"]
+    ch_sts = c.get(f"/api/cloud/statuses?room=VSTAT&client_id={cid}").get_json()["statuses"]
+    assert len(bob_sts) == 1 and bob_sts[0]["kind"] == "video"
+    assert ch_sts == []
+
+    # Video streams cleanly with full 200 AND HTTP 206 Range support (for mobile Safari/Chrome playback)
+    full_resp = c.get(up_data["media_url"])
+    assert full_resp.status_code == 200 and full_resp.data == fake_mp4
+    assert full_resp.headers.get("Accept-Ranges") == "bytes"
+
+    rng_resp = c.get(up_data["media_url"], headers={"Range": "bytes=0-31"})
+    assert rng_resp.status_code == 206
+    assert rng_resp.data == fake_mp4[:32]
+    assert rng_resp.headers.get("Content-Range") == f"bytes 0-31/{len(fake_mp4)}"
+
+    # Deleting the video status also removes the stored video binary
+    del_res = c.delete(f"/api/cloud/statuses/{st['id']}", json={"room": "VSTAT", "client_id": aid})
+    assert del_res.status_code == 200
+    assert c.get(up_data["media_url"]).status_code == 404
+
+    # 2. Chunked video status upload (init -> chunks -> complete)
+    ch0, ch1 = b"MP4_PART_ZERO_" * 100, b"MP4_PART_ONE__" * 100
+    init_r = c.post("/api/cloud/statuses/media/init", json={
+        "room": "VSTAT", "client_id": aid, "filename": "big.mp4",
+        "size_bytes": len(ch0) + len(ch1), "total_chunks": 2, "mime": "video/mp4",
+    })
+    assert init_r.status_code == 200
+    fid = init_r.get_json()["file_id"]
+    assert c.post(f"/api/cloud/upload/chunk/{fid}/0", data=ch0).status_code == 200
+    assert c.post(f"/api/cloud/upload/chunk/{fid}/1", data=ch1).status_code == 200
+    comp_r = c.post(f"/api/cloud/statuses/media/complete/{fid}")
+    assert comp_r.status_code == 200
+    assert c.get(comp_r.get_json()["media_url"]).data == ch0 + ch1
+
+    # 3. PWA auto-update endpoints & Service Worker headers
+    ver_r = c.get("/api/version")
+    assert ver_r.status_code == 200
+    ver = ver_r.get_json()["version"]
+    assert isinstance(ver, str) and len(ver) >= 6
+    idx_html = c.get("/").get_data(as_text=True)
+    assert f"window.__LS_VERSION__={json.dumps(ver)};" in idx_html
+    sw_r = c.get("/sw.js")
+    assert sw_r.status_code == 200
+    assert "no-store" in sw_r.headers.get("Cache-Control", "").lower()
+    sw_txt = sw_r.get_data(as_text=True)
+    assert "LS_SW_UPDATED" in sw_txt and "SKIP_WAITING" in sw_txt and "skipWaiting()" in sw_txt
+
+    web_dir = Path(__file__).resolve().parent.parent / "web"
+    html = (web_dir / "lanshare.html").read_text(encoding="utf-8")
+    css = (web_dir / "lanshare.css").read_text(encoding="utf-8")
+    assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()
+    for token in (
+        'accept="image/*,video/*"',
+        'id="st-video-preview"',
+        'id="sv-video"',
+        "unmuteStatusVideo",
+        "_uploadStatusVideoFile",
+        "_checkAppAutoUpdate",
+        "updateViaCache: 'none'",
+    ):
+        assert token in html
+    assert ".sv-video" in css and ".sv-unmute-btn" in css

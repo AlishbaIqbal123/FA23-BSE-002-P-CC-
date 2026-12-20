@@ -39,7 +39,7 @@ STATUS_TTL_SECONDS = 86400.0  # 24 hours (WhatsApp Status lifetime)
 
 
 def sanitize_status_media_url(raw: Any) -> str:
-    """Allow safe compressed image data URLs (up to ~650 KB) for 24-hour Status uploads."""
+    """Allow safe compressed image data URLs OR internal status-media endpoints for 24h photo/video Statuses."""
     s = str(raw or "").strip()
     if not s or len(s) > 700_000:
         return ""
@@ -51,6 +51,8 @@ def sanitize_status_media_url(raw: Any) -> str:
         "data:image/webp;base64,",
         "data:image/gif;base64,",
     )):
+        return s
+    if re.match(r"^/api/cloud/status-media/[A-Za-z0-9_-]{6,32}$", s):
         return s
     return ""
 
@@ -296,14 +298,14 @@ class InMemoryCloudHub:
 
         expired_files = [
             fid for fid, f in self._files.items()
-            if now - f["updated_at"] > ttl
+            if now - f["updated_at"] > (STATUS_TTL_SECONDS if f.get("is_status_media") else ttl)
         ]
         for fid in expired_files:
             self._remove_file_locked(fid)
             removed_count += 1
         if self._pg_enabled() and hasattr(self._pg, "prune_expired_files"):
             assert self._pg is not None
-            self._pg.prune_expired_files(now - max(float(ttl), 3600.0))
+            self._pg.prune_expired_files(now - max(float(ttl), STATUS_TTL_SECONDS))
 
         while self._total_file_bytes > max_mem and self._files:
             oldest_fid = min(self._files, key=lambda k: self._files[k]["updated_at"])
@@ -1777,6 +1779,158 @@ class InMemoryCloudHub:
             msg["is_admin"] = bool(is_admin)
             return {"ok": True, "file_id": fid, "message": msg}
 
+    def store_status_media_direct(
+        self,
+        room_code: str,
+        filename: str,
+        data: bytes,
+        sender_id: str,
+        mime: str = "video/mp4",
+        client_ip: str = "",
+        admin_mgr=None,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
+        """Store a status video/photo binary (persisted to Neon Postgres) without posting a chat message."""
+        max_status_bytes = 32 * 1024 * 1024
+        if not is_admin and admin_mgr is not None:
+            pol = admin_mgr.get_policies()
+            if pol.get("maintenance_mode"):
+                raise PolicyError(pol.get("maintenance_message") or "Maintenance mode is active.", 503)
+            ban = admin_mgr.check_banned(sender_id, client_ip)
+            if ban:
+                raise PolicyError(f"You are banned: {ban.get('reason', 'Access denied')}", 403)
+            mute = admin_mgr.is_muted(sender_id)
+            if mute:
+                raise PolicyError(f"You are muted: {mute.get('reason', 'Muted by Super Admin')}", 403)
+        if not data or len(data) > max_status_bytes:
+            raise ValueError("Status media must be between 1 byte and 32 MB.")
+        code = (room_code or "").strip().upper()[:12]
+        if not code:
+            raise ValueError("Room code is required.")
+        clean_name = os.path.basename(filename or "status.mp4") or "status.mp4"
+        resolved_mime = (mime or "").strip() or mimetypes.guess_type(clean_name)[0] or "video/mp4"
+        fid = "sm_" + uuid.uuid4().hex[:14]
+        now = time.time()
+        with self._lock:
+            self._prune_locked(admin_mgr)
+            self._files[fid] = {
+                "id": fid,
+                "room": code,
+                "is_status_media": True,
+                "e2ee_file": False,
+                "filename": clean_name,
+                "size_bytes": len(data),
+                "total_chunks": 1,
+                "mime": resolved_mime,
+                "sender_id": sender_id,
+                "sender_name": sender_id,
+                "client_ip": client_ip,
+                "chunks": {0: data},
+                "stored_bytes": len(data),
+                "complete": True,
+                "created_at": now,
+                "created_ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "updated_at": now,
+            }
+            self._persist_file_meta_locked(self._files[fid])
+            if self._pg_enabled() and hasattr(self._pg, "put_file_chunk"):
+                assert self._pg is not None
+                self._pg.put_file_chunk(fid, 0, data)
+            self._total_file_bytes += len(data)
+            return {
+                "ok": True,
+                "file_id": fid,
+                "media_url": f"/api/cloud/status-media/{fid}",
+                "mime": resolved_mime,
+                "size_bytes": len(data),
+            }
+
+    def init_status_media(
+        self,
+        room_code: str,
+        filename: str,
+        size_bytes: int,
+        total_chunks: int,
+        sender_id: str,
+        mime: str = "video/mp4",
+        client_ip: str = "",
+        admin_mgr=None,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
+        """Initialize chunked status video upload (for videos > 3.2 MB up to 32 MB)."""
+        max_status_bytes = 32 * 1024 * 1024
+        if not is_admin and admin_mgr is not None:
+            pol = admin_mgr.get_policies()
+            if pol.get("maintenance_mode"):
+                raise PolicyError(pol.get("maintenance_message") or "Maintenance mode is active.", 503)
+            ban = admin_mgr.check_banned(sender_id, client_ip)
+            if ban:
+                raise PolicyError(f"You are banned: {ban.get('reason', 'Access denied')}", 403)
+            mute = admin_mgr.is_muted(sender_id)
+            if mute:
+                raise PolicyError(f"You are muted: {mute.get('reason', 'Muted by Super Admin')}", 403)
+        if size_bytes <= 0 or size_bytes > max_status_bytes:
+            raise ValueError("Status video exceeds 32 MB limit.")
+        if total_chunks < 1 or total_chunks > 100:
+            raise ValueError("Invalid chunk count.")
+        code = (room_code or "").strip().upper()[:12]
+        if not code:
+            raise ValueError("Room code is required.")
+        clean_name = os.path.basename(filename or "status.mp4") or "status.mp4"
+        resolved_mime = (mime or "").strip() or mimetypes.guess_type(clean_name)[0] or "video/mp4"
+        fid = "sm_" + uuid.uuid4().hex[:14]
+        now = time.time()
+        with self._lock:
+            self._prune_locked(admin_mgr)
+            self._files[fid] = {
+                "id": fid,
+                "room": code,
+                "is_status_media": True,
+                "e2ee_file": False,
+                "filename": clean_name,
+                "size_bytes": int(size_bytes),
+                "total_chunks": int(total_chunks),
+                "mime": resolved_mime,
+                "sender_id": sender_id,
+                "sender_name": sender_id,
+                "client_ip": client_ip,
+                "chunks": {},
+                "stored_bytes": 0,
+                "complete": False,
+                "created_at": now,
+                "created_ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "updated_at": now,
+            }
+            self._persist_file_meta_locked(self._files[fid])
+            return {"ok": True, "file_id": fid, "total_chunks": int(total_chunks), "mime": resolved_mime}
+
+    def finalize_status_media(self, file_id: str) -> dict[str, Any]:
+        """Finalize a chunked status video upload across serverless instances without creating a chat message."""
+        with self._lock:
+            f = self._files.get(file_id)
+            if not f or len(f.get("chunks", {})) < int(f.get("total_chunks", 1)):
+                pg_f = self._load_file_from_pg_locked(file_id, include_chunks=True)
+                if pg_f:
+                    if f:
+                        for idx, cbytes in (f.get("chunks") or {}).items():
+                            pg_f["chunks"].setdefault(idx, cbytes)
+                        pg_f["stored_bytes"] = sum(len(b) for b in pg_f["chunks"].values())
+                    f = pg_f
+            if not f:
+                raise KeyError("Status media upload not found.")
+            if len(f["chunks"]) != int(f["total_chunks"]):
+                raise ValueError("Not all status video chunks uploaded yet.")
+            f["complete"] = True
+            f["updated_at"] = time.time()
+            self._persist_file_meta_locked(f)
+            return {
+                "ok": True,
+                "file_id": file_id,
+                "media_url": f"/api/cloud/status-media/{file_id}",
+                "mime": f.get("mime") or "video/mp4",
+                "size_bytes": int(f.get("stored_bytes") or 0),
+            }
+
     def get_file(self, file_id: str) -> dict[str, Any] | None:
         with self._lock:
             f = self._files.get(file_id)
@@ -2840,6 +2994,9 @@ class InMemoryCloudHub:
             "kind": st.get("kind", "text"),
             "text": st.get("text", ""),
             "media_url": st.get("media_url", ""),
+            "media_mime": st.get("media_mime", ""),
+            "media_dur": float(st.get("media_dur", 0.0) or 0.0),
+            "media_file_id": st.get("media_file_id", ""),
             "bg_color": st.get("bg_color", "#008069"),
             "created_at": float(st.get("created_at", 0.0)),
             "created_ts": st.get("created_ts", ""),
@@ -2887,6 +3044,9 @@ class InMemoryCloudHub:
         kind: str = "text",
         text: str = "",
         media_url: str = "",
+        media_mime: str = "",
+        media_dur: float = 0.0,
+        media_file_id: str = "",
         bg_color: str = "#008069",
         privacy_mode: str = "all",
         allowed_ids: list[str] | None = None,
@@ -2905,11 +3065,20 @@ class InMemoryCloudHub:
             mode = "all"
         clean_text = (text or "").strip()[:500]
         clean_media = sanitize_status_media_url(media_url) if media_url else ""
-        clean_kind = "image" if (kind == "image" or clean_media) else "text"
-        if clean_kind == "image" and not clean_media:
-            raise ValueError("Valid compressed image is required for photo status.")
+        raw_kind = (kind or "text").strip().lower()
+        if raw_kind == "video":
+            clean_kind = "video"
+        elif raw_kind == "image" or clean_media:
+            clean_kind = "image"
+        else:
+            clean_kind = "text"
+        if clean_kind in ("image", "video") and not clean_media:
+            raise ValueError("Valid media is required for photo or video status.")
         if clean_kind == "text" and not clean_text:
             raise ValueError("Status text cannot be empty.")
+        clean_mime = str(media_mime or "").strip()[:80]
+        clean_file_id = str(media_file_id or "").strip()[:32]
+        clean_dur = max(0.0, min(300.0, float(media_dur or 0.0)))
         clean_bg = str(bg_color or "#008069").strip()[:40]
         if not re.match(r"^[#a-zA-Z0-9(),.\s%-]+$", clean_bg):
             clean_bg = "#008069"
@@ -2943,6 +3112,9 @@ class InMemoryCloudHub:
                 "kind": clean_kind,
                 "text": clean_text,
                 "media_url": clean_media,
+                "media_mime": clean_mime,
+                "media_dur": clean_dur,
+                "media_file_id": clean_file_id,
                 "bg_color": clean_bg,
                 "privacy_mode": mode,
                 "allowed_ids": allowed_clean if mode == "only" else [],
@@ -3012,6 +3184,12 @@ class InMemoryCloudHub:
             if not is_super_admin and st.get("owner_id") != aid:
                 raise PolicyError("You can only delete your own status.", 403)
             bucket.pop(status_id, None)
+            mfid = str(st.get("media_file_id") or "").strip()
+            if mfid:
+                self._remove_file_locked(mfid)
+                if self._pg_enabled() and hasattr(self._pg, "delete_file"):
+                    assert self._pg is not None
+                    self._pg.delete_file(mfid)
             if self._pg_enabled() and hasattr(self._pg, "delete_status"):
                 assert self._pg is not None
                 self._pg.delete_status(status_id)

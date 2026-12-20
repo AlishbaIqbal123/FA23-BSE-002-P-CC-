@@ -534,7 +534,7 @@
       </button>
       <div class="sc-mode-switch">
         <button type="button" id="st-tab-text" class="sc-mode-btn active" onclick="setStatusComposerKind('text')">Text</button>
-        <button type="button" id="st-tab-image" class="sc-mode-btn" onclick="setStatusComposerKind('image')">Photo</button>
+        <button type="button" id="st-tab-image" class="sc-mode-btn" onclick="setStatusComposerKind('image')">Photo / Video</button>
       </div>
       <button type="button" class="sc-priv-pill" onclick="toggleStatusPrivacySheet()" title="Choose who can see your status">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -557,21 +557,23 @@
       </div>
     </div>
 
-    <!-- Photo Status Full-Screen Canvas -->
+    <!-- Photo / Video Status Full-Screen Canvas -->
     <div id="st-pane-image" class="sc-canvas sc-photo-canvas" style="display:none;">
-      <input id="st-photo-file" type="file" accept="image/*" style="display:none;" onchange="handleStatusPhotoFile(this.files[0])" />
-      <div id="st-photo-drop" class="sc-photo-stage" onclick="document.getElementById('st-photo-file').click()">
+      <input id="st-photo-file" type="file" accept="image/*,video/*" style="display:none;" onchange="handleStatusPhotoFile(this.files[0])" />
+      <div id="st-photo-drop" class="sc-photo-stage" onclick="if(!stComposerVideoUrl) document.getElementById('st-photo-file').click()">
         <img id="st-photo-preview" class="sc-photo-img" alt="Status photo preview" style="display:none;" />
+        <video id="st-video-preview" class="sc-photo-img" controls playsinline muted autoplay loop style="display:none;"></video>
+        <div id="st-media-badge" class="sc-media-badge" style="display:none;"></div>
         <div id="st-photo-placeholder" class="sc-photo-empty">
           <div class="sc-photo-cam-ico">
             <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
           </div>
-          <div style="font-weight:700;font-size:1.05rem;color:#fff;">Tap to select a photo</div>
-          <div style="font-size:0.8rem;color:rgba(255,255,255,0.72);">Visible for 24 hours with your chosen privacy</div>
+          <div style="font-weight:700;font-size:1.05rem;color:#fff;">Tap to select a photo or video</div>
+          <div style="font-size:0.8rem;color:rgba(255,255,255,0.72);">Photos &amp; videos (up to 30 MB) stay live for 24 hours</div>
         </div>
       </div>
       <div class="sc-caption-wrap">
-        <button type="button" class="sc-icon-btn" title="Choose another photo" onclick="document.getElementById('st-photo-file').click()">
+        <button type="button" class="sc-icon-btn" title="Choose another photo or video" onclick="document.getElementById('st-photo-file').click()">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
         </button>
         <input id="st-photo-caption" class="sc-caption-input" maxlength="240" placeholder="Add a caption..." />
@@ -631,6 +633,8 @@
       <div id="sv-stage" class="sv-stage" onclick="handleStatusStageTap(event)">
         <div id="sv-text-card" class="sv-text-card" style="display:none;"></div>
         <img id="sv-img" class="sv-img" alt="Status media" style="display:none;" />
+        <video id="sv-video" class="sv-video" playsinline autoplay style="display:none;"></video>
+        <button type="button" id="sv-unmute-btn" class="sv-unmute-btn" style="display:none;" onclick="unmuteStatusVideo(event)">&#128263; Tap for Sound</button>
         <div id="sv-caption" class="sv-caption" style="display:none;"></div>
       </div>
 
@@ -7553,8 +7557,71 @@
       showInstallBanner(false);
       try { localStorage.setItem('lanshare_install_dismissed', '1'); } catch (e) {}
     }
+    /* ---- Automatic PWA Self-Update (No Reinstall Needed After Deploy) ---- */
+    let _swRefreshing = false;
+    function _applySeamlessPwaUpdate(newVer) {
+      if (_swRefreshing) return;
+      if (rtcPc || activeMeetCode) return; // Never interrupt an active call/meeting
+      try {
+        const lastApplied = sessionStorage.getItem('lanshare_auto_updated_ver') || '';
+        if (newVer && lastApplied === newVer) return;
+        if (newVer) sessionStorage.setItem('lanshare_auto_updated_ver', newVer);
+      } catch (e) {}
+      _swRefreshing = true;
+      (async () => {
+        try {
+          if ('caches' in window) {
+            const ks = await caches.keys();
+            await Promise.all(ks.map(k => caches.delete(k)));
+          }
+        } catch (e) {}
+        location.reload();
+      })();
+    }
+
+    async function _checkAppAutoUpdate() {
+      if (!window.__LS_VERSION__ || _swRefreshing) return;
+      try {
+        const r = await fetch(`/api/version?t=${Date.now()}`, { cache: 'no-store' });
+        if (!r.ok) return;
+        const d = await r.json().catch(() => ({}));
+        if (d.version && d.version !== window.__LS_VERSION__) {
+          _applySeamlessPwaUpdate(d.version);
+        }
+      } catch (e) {}
+    }
+
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        _checkAppAutoUpdate();
+      });
+      navigator.serviceWorker.addEventListener('message', (ev) => {
+        if (ev.data && ev.data.type === 'LS_SW_UPDATED' && ev.data.version && ev.data.version !== window.__LS_VERSION__) {
+          _applySeamlessPwaUpdate(ev.data.version);
+        }
+      });
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
+          const triggerSwUpdate = () => {
+            reg.update().catch(() => {});
+            if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          };
+          triggerSwUpdate();
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              triggerSwUpdate();
+              _checkAppAutoUpdate();
+            }
+          });
+          setInterval(() => {
+            if (document.visibilityState === 'visible') {
+              triggerSwUpdate();
+              _checkAppAutoUpdate();
+            }
+          }, 60000);
+        }).catch(() => {});
+        setTimeout(_checkAppAutoUpdate, 2500);
+      });
     }
     if (isIOS && !isStandalone()) {
       let dismissedIos = false;
@@ -10046,13 +10113,16 @@
               : (st.privacy_mode === 'except' ? `Except ${(st.excluded_ids || []).length}` : 'Everyone');
             const thumb = st.kind === 'image' && st.media_url
               ? `<img src="${esc(st.media_url)}" alt="" class="sm-thumb-img" />`
-              : `<span class="sp-text-thumb" style="background:${esc(st.bg_color || '#008069')};">${esc((st.text || 'T').slice(0, 14))}</span>`;
+              : (st.kind === 'video'
+                ? `<span class="sp-text-thumb" style="background:#0b141a;font-size:1.15rem;">&#127916;</span>`
+                : `<span class="sp-text-thumb" style="background:${esc(st.bg_color || '#008069')};">${esc((st.text || 'T').slice(0, 14))}</span>`);
+            const defaultLbl = st.kind === 'video' ? `Video Status${st.media_dur ? ' (' + Math.round(st.media_dur) + 's)' : ''}` : 'Photo Status';
             return `
               <div class="sp-my-row">
                 <div class="row" style="gap:10px;min-width:0;flex:1;cursor:pointer;" onclick="openStatusViewerForOwner('${esc(cloudClientId)}')">
                   ${thumb}
                   <div style="min-width:0;flex:1;">
-                    <div style="font-weight:700;font-size:0.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(st.text || 'Photo Status')}</div>
+                    <div style="font-weight:700;font-size:0.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(st.text || defaultLbl)}</div>
                     <div class="metric-sub" style="font-size:0.72rem;">${esc(st.ts || 'Today')} · ${esc(privLbl)} · &#128065; ${Number(st.view_count || 0)} view(s)</div>
                   </div>
                 </div>
@@ -10121,11 +10191,33 @@
       sheet.classList.toggle('open', next);
     }
 
+    let stComposerVideoFile = null;
+    let stComposerVideoUrl = '';
+    let stComposerVideoDur = 0;
+
+    function _resetStatusComposerMedia() {
+      stComposerPhotoUrl = '';
+      stComposerVideoFile = null;
+      stComposerVideoDur = 0;
+      if (stComposerVideoUrl) {
+        try { URL.revokeObjectURL(stComposerVideoUrl); } catch (e) {}
+        stComposerVideoUrl = '';
+      }
+      const prevImg = document.getElementById('st-photo-preview');
+      const prevVid = document.getElementById('st-video-preview');
+      const badge = document.getElementById('st-media-badge');
+      const ph = document.getElementById('st-photo-placeholder');
+      if (prevImg) { prevImg.style.display = 'none'; prevImg.removeAttribute('src'); }
+      if (prevVid) { prevVid.pause(); prevVid.style.display = 'none'; prevVid.removeAttribute('src'); prevVid.load(); }
+      if (badge) { badge.style.display = 'none'; badge.textContent = ''; }
+      if (ph) ph.style.display = 'flex';
+    }
+
     function openStatusCreateModal() {
       if (!isCloudMode) {
         return notify('Cloud Status', '24-hour WhatsApp Status is available in Cloud Web Mode.', 'info', 3500);
       }
-      stComposerPhotoUrl = '';
+      _resetStatusComposerMedia();
       setStatusComposerKind('text');
       const txtEl = document.getElementById('st-text-input');
       if (txtEl) txtEl.value = '';
@@ -10133,10 +10225,6 @@
       if (capEl) capEl.value = '';
       const fileEl = document.getElementById('st-photo-file');
       if (fileEl) fileEl.value = '';
-      const prevImg = document.getElementById('st-photo-preview');
-      const ph = document.getElementById('st-photo-placeholder');
-      if (prevImg) { prevImg.style.display = 'none'; prevImg.removeAttribute('src'); }
-      if (ph) ph.style.display = 'flex';
       setStatusPrivacyMode('all');
       toggleStatusPrivacySheet(false);
       _pushNavState('status_create');
@@ -10146,17 +10234,19 @@
 
     function closeStatusCreateModal() {
       toggleStatusPrivacySheet(false);
+      _resetStatusComposerMedia();
       document.getElementById('status-create-modal')?.classList.remove('open');
     }
 
     function setStatusComposerKind(kind) {
-      stComposerKind = kind === 'image' ? 'image' : 'text';
-      document.getElementById('st-tab-text')?.classList.toggle('active', stComposerKind === 'text');
-      document.getElementById('st-tab-image')?.classList.toggle('active', stComposerKind === 'image');
+      const isMedia = (kind === 'image' || kind === 'video');
+      stComposerKind = (kind === 'video') ? 'video' : (isMedia ? (stComposerVideoFile ? 'video' : 'image') : 'text');
+      document.getElementById('st-tab-text')?.classList.toggle('active', !isMedia);
+      document.getElementById('st-tab-image')?.classList.toggle('active', isMedia);
       const tp = document.getElementById('st-pane-text');
       const ip = document.getElementById('st-pane-image');
-      if (tp) tp.style.display = stComposerKind === 'text' ? 'flex' : 'none';
-      if (ip) ip.style.display = stComposerKind === 'image' ? 'flex' : 'none';
+      if (tp) tp.style.display = !isMedia ? 'flex' : 'none';
+      if (ip) ip.style.display = isMedia ? 'flex' : 'none';
     }
 
     function pickStatusBg(color, btnEl) {
@@ -10171,18 +10261,104 @@
 
     async function handleStatusPhotoFile(file) {
       if (!file) return;
-      if (!String(file.type || '').startsWith('image/')) {
-        return notify('Invalid Image', 'Please choose an image file (JPG, PNG, WebP, GIF).', 'warn');
+      const mime = String(file.type || inferFileMime(file.name, file.type) || '').toLowerCase();
+      const isVid = mime.startsWith('video/') || /\.(mp4|webm|mov|m4v|3gp|mkv|ogv)$/i.test(file.name || '');
+      const isImg = mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name || '');
+      if (!isImg && !isVid) {
+        return notify('Unsupported File', 'Choose a photo (JPG, PNG, WebP, GIF) or video (MP4, WebM, MOV).', 'warn');
       }
+      _resetStatusComposerMedia();
+      const prevImg = document.getElementById('st-photo-preview');
+      const prevVid = document.getElementById('st-video-preview');
+      const badge = document.getElementById('st-media-badge');
+      const ph = document.getElementById('st-photo-placeholder');
+
+      if (isVid) {
+        if (file.size > 30 * 1024 * 1024) {
+          return notify('Video Too Large', 'Please choose a status video up to 30 MB.', 'warn', 4500);
+        }
+        stComposerKind = 'video';
+        stComposerVideoFile = file;
+        stComposerVideoUrl = URL.createObjectURL(file);
+        if (prevVid) {
+          prevVid.src = stComposerVideoUrl;
+          prevVid.style.display = 'block';
+          prevVid.onloadedmetadata = () => {
+            stComposerVideoDur = Number(prevVid.duration || 0);
+            if (badge) {
+              const mb = (file.size / (1024 * 1024)).toFixed(1);
+              badge.textContent = `Video · ${Math.max(1, Math.round(stComposerVideoDur))}s · ${mb} MB`;
+              badge.style.display = 'inline-flex';
+            }
+          };
+          prevVid.play().catch(() => {});
+        }
+        if (badge) {
+          badge.textContent = `Video · ${(file.size / (1024 * 1024)).toFixed(1)} MB`;
+          badge.style.display = 'inline-flex';
+        }
+        if (ph) ph.style.display = 'none';
+        return;
+      }
+
       try {
+        stComposerKind = 'image';
         stComposerPhotoUrl = await _compressStatusImage(file);
-        const prevImg = document.getElementById('st-photo-preview');
-        const ph = document.getElementById('st-photo-placeholder');
         if (prevImg) { prevImg.src = stComposerPhotoUrl; prevImg.style.display = 'block'; }
         if (ph) ph.style.display = 'none';
       } catch (e) {
         notify('Photo Error', String(e.message || e), 'err');
       }
+    }
+
+    async function _uploadStatusVideoFile(file) {
+      const mime = file.type || inferFileMime(file.name, file.type) || 'video/mp4';
+      if (file.size <= 3.2 * 1024 * 1024) {
+        const fd = new FormData();
+        fd.append('file', file, file.name || 'status.mp4');
+        fd.append('room', cloudRoom);
+        fd.append('client_id', cloudClientId);
+        const r = await fetch('/api/cloud/statuses/media/direct', { method: 'POST', body: fd });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.media_url) throw new Error(d.detail || 'Could not upload status video.');
+        return d;
+      }
+      const CHUNK_SIZE = 1536 * 1024; // 1.5 MB chunks for videos up to 30 MB
+      const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+      const initR = await fetch('/api/cloud/statuses/media/init', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          room: cloudRoom,
+          client_id: cloudClientId,
+          filename: file.name || 'status.mp4',
+          size_bytes: file.size,
+          total_chunks: totalChunks,
+          mime,
+        }),
+      });
+      const initD = await initR.json().catch(() => ({}));
+      if (!initR.ok || !initD.file_id) throw new Error(initD.detail || 'Video upload init failed.');
+      const fid = initD.file_id;
+      const badge = document.getElementById('st-media-badge');
+      for (let idx = 0; idx < totalChunks; idx++) {
+        const start = idx * CHUNK_SIZE;
+        const slice = file.slice(start, Math.min(file.size, start + CHUNK_SIZE));
+        const up = await fetch(`/api/cloud/upload/chunk/${encodeURIComponent(fid)}/${idx}`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/octet-stream'},
+          body: slice,
+        });
+        if (!up.ok) throw new Error(`Video upload chunk ${idx + 1}/${totalChunks} failed.`);
+        if (badge) {
+          badge.textContent = `Uploading video... ${Math.round(((idx + 1) / totalChunks) * 100)}%`;
+          badge.style.display = 'inline-flex';
+        }
+      }
+      const compR = await fetch(`/api/cloud/statuses/media/complete/${encodeURIComponent(fid)}`, { method: 'POST' });
+      const compD = await compR.json().catch(() => ({}));
+      if (!compR.ok || !compD.media_url) throw new Error(compD.detail || 'Video upload finalize failed.');
+      return compD;
     }
 
     function setStatusPrivacyMode(mode) {
@@ -10235,7 +10411,10 @@
         return notify('Enter Status', 'Type something to share as your status.', 'warn');
       }
       if (stComposerKind === 'image' && !stComposerPhotoUrl) {
-        return notify('Choose Photo', 'Select a photo to upload as your status.', 'warn');
+        return notify('Choose Media', 'Select a photo or video to upload as your status.', 'warn');
+      }
+      if (stComposerKind === 'video' && !stComposerVideoFile) {
+        return notify('Choose Video', 'Select a video to upload as your status.', 'warn');
       }
       const pickedIds = Array.from(document.querySelectorAll('.st-aud-chk:checked')).map(el => el.value);
       if (stComposerPrivacy === 'only' && !pickedIds.length) {
@@ -10245,6 +10424,16 @@
       const btn = document.getElementById('st-post-btn');
       if (btn) { btn.disabled = true; btn.style.opacity = '0.6'; }
       try {
+        let finalMediaUrl = stComposerKind === 'image' ? stComposerPhotoUrl : '';
+        let finalMediaFileId = '';
+        let finalMediaMime = '';
+        if (stComposerKind === 'video' && stComposerVideoFile) {
+          notify('Uploading Video Status', 'Uploading your status video...', 'info', 3000);
+          const upRes = await _uploadStatusVideoFile(stComposerVideoFile);
+          finalMediaUrl = upRes.media_url;
+          finalMediaFileId = upRes.file_id || '';
+          finalMediaMime = upRes.mime || stComposerVideoFile.type || 'video/mp4';
+        }
         const r = await fetch('/api/cloud/statuses', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
@@ -10255,7 +10444,10 @@
             avatar_url: myAvatarUrl,
             kind: stComposerKind,
             text,
-            media_url: stComposerKind === 'image' ? stComposerPhotoUrl : '',
+            media_url: finalMediaUrl,
+            media_file_id: finalMediaFileId,
+            media_mime: finalMediaMime,
+            media_dur: stComposerKind === 'video' ? stComposerVideoDur : 0,
             bg_color: stComposerBg,
             privacy_mode: stComposerPrivacy,
             allowed_ids: stComposerPrivacy === 'only' ? pickedIds : [],
@@ -10271,6 +10463,8 @@
         }
         closeStatusCreateModal();
         notify('Status Posted', 'Your status is live for 24 hours with your selected privacy.', 'ok', 3500);
+      } catch (e) {
+        notify('Status Upload Error', String(e.message || e || 'Could not upload status.'), 'err', 4500);
       } finally {
         if (btn) { btn.disabled = false; btn.style.opacity = '1'; }
       }
@@ -10294,22 +10488,46 @@
       svTimer = null;
       svActiveList = [];
       svViewersOpen = false;
+      const vidEl = document.getElementById('sv-video');
+      if (vidEl) { vidEl.pause(); vidEl.style.display = 'none'; vidEl.removeAttribute('src'); vidEl.load(); }
+      const unm = document.getElementById('sv-unmute-btn');
+      if (unm) unm.style.display = 'none';
       document.getElementById('status-viewer-overlay')?.classList.remove('open');
     }
 
     function pauseStatusTimer(pause) {
       svPaused = Boolean(pause);
+      const vidEl = document.getElementById('sv-video');
+      const curSt = svActiveList[svActiveIdx];
       if (svPaused) {
         clearTimeout(svTimer);
         svTimer = null;
+        if (curSt?.kind === 'video' && vidEl) { try { vidEl.pause(); } catch (e) {} }
       } else if (svActiveList.length) {
-        _armStatusAutoAdvance();
+        if (curSt?.kind === 'video' && vidEl) {
+          vidEl.play().catch(() => {});
+        } else {
+          _armStatusAutoAdvance();
+        }
       }
+    }
+
+    function unmuteStatusVideo(ev) {
+      if (ev) ev.stopPropagation();
+      const vidEl = document.getElementById('sv-video');
+      const unm = document.getElementById('sv-unmute-btn');
+      if (vidEl) {
+        vidEl.muted = false;
+        vidEl.play().catch(() => {});
+      }
+      if (unm) unm.style.display = 'none';
     }
 
     function _armStatusAutoAdvance() {
       clearTimeout(svTimer);
       if (svPaused || svViewersOpen || !svActiveList.length) return;
+      const curSt = svActiveList[svActiveIdx];
+      if (curSt && curSt.kind === 'video') return; // Video advances onended instead of fixed 6.5s
       svTimer = setTimeout(() => stepStatusViewer(1), 6500);
     }
 
@@ -10370,8 +10588,32 @@
 
       const txtCard = document.getElementById('sv-text-card');
       const imgEl = document.getElementById('sv-img');
+      const vidEl = document.getElementById('sv-video');
+      const unmBtn = document.getElementById('sv-unmute-btn');
       const capEl = document.getElementById('sv-caption');
-      if (st.kind === 'image' && st.media_url) {
+      if (unmBtn) unmBtn.style.display = 'none';
+      if (st.kind === 'video' && st.media_url) {
+        if (txtCard) txtCard.style.display = 'none';
+        if (imgEl) { imgEl.style.display = 'none'; imgEl.removeAttribute('src'); }
+        if (vidEl) {
+          vidEl.style.display = 'block';
+          vidEl.src = st.media_url;
+          vidEl.muted = false;
+          vidEl.currentTime = 0;
+          vidEl.onended = () => { if (!svPaused && !svViewersOpen) stepStatusViewer(1); };
+          vidEl.play().catch(() => {
+            // Mobile autoplay policy may require muted start — start muted immediately & show Tap for Sound
+            vidEl.muted = true;
+            vidEl.play().catch(() => {});
+            if (unmBtn) unmBtn.style.display = 'inline-flex';
+          });
+        }
+        if (capEl) {
+          capEl.textContent = st.text || '';
+          capEl.style.display = st.text ? 'block' : 'none';
+        }
+      } else if (st.kind === 'image' && st.media_url) {
+        if (vidEl) { vidEl.pause(); vidEl.style.display = 'none'; vidEl.removeAttribute('src'); }
         if (txtCard) txtCard.style.display = 'none';
         if (imgEl) { imgEl.src = st.media_url; imgEl.style.display = 'block'; }
         if (capEl) {
@@ -10379,6 +10621,7 @@
           capEl.style.display = st.text ? 'block' : 'none';
         }
       } else {
+        if (vidEl) { vidEl.pause(); vidEl.style.display = 'none'; vidEl.removeAttribute('src'); }
         if (imgEl) { imgEl.style.display = 'none'; imgEl.removeAttribute('src'); }
         if (capEl) capEl.style.display = 'none';
         if (txtCard) {
