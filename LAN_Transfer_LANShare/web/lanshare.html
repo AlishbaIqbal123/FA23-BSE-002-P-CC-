@@ -2443,14 +2443,19 @@
 
     async function _decryptMediaBlob(m) {
       if (!m || !m.download_url) throw new Error('File link unavailable.');
-      const r = await fetch(m.download_url);
-      if (!r.ok) throw new Error('File expired or removed.');
+      await E2EE.init();
+      const r = await fetch(m.download_url, { cache: 'no-store' });
+      if (!r.ok) {
+        const msg = r.status === 404 ? 'File expired or not found on server (404).' : `Download failed (HTTP ${r.status}).`;
+        throw new Error(msg);
+      }
       const cipherBuf = await r.arrayBuffer();
       let aesKey = null;
       if (m.conv_type === 'group' || m.group_id) {
-        const g = cloudGroups.find(x => x.id === (m.group_id || m.conv_id));
+        const gid = m.group_id || m.conv_id;
+        const g = (cloudGroups || []).find(x => x.id === gid) || cloudGroupStore.get(gid) || null;
         const kv = m.file_key_version || m.e2ee?.key_version || g?.key_version || 1;
-        const gk = await E2EE.unwrapGroupKey(g?.id || m.group_id, kv, g?.my_key);
+        const gk = await E2EE.unwrapGroupKey(g?.id || gid, kv, g?.my_key);
         aesKey = gk?.key || null;
       } else {
         const otherId = m.sender_id === cloudClientId ? (m.recipient_id || '') : m.sender_id;
@@ -2486,8 +2491,14 @@
           decryptedMediaCache.delete(m.id);
           return '';
         }
-        // 2. Fetch encrypted blob, decrypt locally on device, and persist into device vault
-        const blob = await _decryptMediaBlob(m);
+        // 2. Fetch encrypted blob (with 1 automatic fast retry for transient serverless hiccups), decrypt & cache locally
+        let blob = null;
+        try {
+          blob = await _decryptMediaBlob(m);
+        } catch (firstErr) {
+          await new Promise(res => setTimeout(res, 450));
+          blob = await _decryptMediaBlob(m);
+        }
         LocalMediaDB.put(m.id, blob, blob.type, m.file_name || '').catch(() => {});
         const url = URL.createObjectURL(blob);
         decryptedMediaCache.set(m.id, { url, mime: blob.type, status: 'ready' });
@@ -2495,7 +2506,7 @@
         renderMessages(allMessages);
         return url;
       } catch (e) {
-        decryptedMediaCache.set(m.id, { url: '', mime: '', status: 'error' });
+        decryptedMediaCache.set(m.id, { url: '', mime: '', status: 'error', err: String(e?.message || e || 'Decrypt failed') });
         lastRenderedMsgSig = '';
         renderMessages(allMessages);
         return '';
@@ -5110,7 +5121,7 @@
         };
         metaEnv = await _encryptPayloadForTarget(target, chunkFilePatch);
       }
-      const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB binary chunks (< 4.5 MB Vercel limit)
+      const CHUNK_SIZE = 1536 * 1024; // 1.5 MB binary chunks (well under Vercel 4.5 MB limit & snappy in Neon BYTEA)
       const totalChunks = Math.max(1, Math.ceil(uploadBlob.size / CHUNK_SIZE));
       const initRes = await fetch('/api/cloud/upload/init', {
         method: 'POST',

@@ -621,3 +621,105 @@ def test_dedup_groups_meet_ring_and_instant_local_invariants(tmp_path: Path):
     # Bottom profile footer moved to top beside logo; wallpaper & backup live in Settings
     for removed_clutter in ('id="wallpaper-rail-btn"', 'id="backup-rail-btn"', 'id="backup-hdr-btn"', 'class="list-footer"'):
         assert removed_clutter not in html
+
+
+def test_cross_instance_serverless_encrypted_file_and_chunked_download():
+    """Verify encrypted direct & multi-chunk file uploads persist to Neon Postgres
+    and download cleanly with exact ciphertext from a brand-new serverless instance."""
+    class _PgFileStore:
+        enabled = True
+        def __init__(self):
+            self.rooms = {}
+            self.peers = {}
+            self.groups = {}
+            self.msgs = {}
+            self.file_meta = {}
+            self.file_chunks = {}
+        def upsert_room(self, r): self.rooms[r["code"]] = r
+        def upsert_peer(self, rc, cid, p): self.peers[(rc, cid)] = p
+        def upsert_group(self, g): self.groups[g["id"]] = g
+        def delete_group(self, rc, gid): self.groups.pop(gid, None)
+        def upsert_message(self, rc, m): self.msgs[m["id"]] = m
+        def delete_message(self, rc, mid): self.msgs.pop(mid, None)
+        def clear_conv_messages(self, rc, cid): pass
+        def upsert_file_meta(self, fid, rc, meta, complete):
+            d = dict(meta)
+            d["complete"] = bool(complete)
+            self.file_meta[fid] = d
+        def put_file_chunk(self, fid, idx, data):
+            self.file_chunks.setdefault(fid, {})[int(idx)] = bytes(data)
+        def load_file_meta(self, fid):
+            m = self.file_meta.get(fid)
+            return dict(m) if m else None
+        def load_file_chunks(self, fid):
+            return dict(self.file_chunks.get(fid, {}))
+        def delete_file(self, fid):
+            self.file_meta.pop(fid, None)
+            self.file_chunks.pop(fid, None)
+        def prune_expired_files(self, cutoff): pass
+        def load_room_snapshot(self, rc):
+            if rc not in self.rooms:
+                return None
+            return {
+                "code": rc,
+                "meta": {},
+                "updated_at": __import__("time").time(),
+                "peers": {cid: p for (r, cid), p in self.peers.items() if r == rc},
+                "groups": {gid: g for gid, g in self.groups.items() if g.get("room") == rc},
+                "messages": list(self.msgs.values()),
+                "deleted_ids": [],
+                "deleted_groups": [],
+                "removed_groups": {},
+            }
+
+    pg = _PgFileStore()
+    hub_a = InMemoryCloudHub(pg_store=pg)
+    hub_b = InMemoryCloudHub(pg_store=pg)
+    hub_c = InMemoryCloudHub(pg_store=pg)
+
+    ja = hub_a.join_room("FILE1", "Alice")
+    jb = hub_a.join_room("FILE1", "Bob")
+    aid, bid = ja["client_id"], jb["client_id"]
+
+    # 1. Direct encrypted file uploaded on Instance A -> downloaded on cold Instance C
+    cipher_img = b"\x01\x02\x03ENCRYPTED_PNG_BYTES\xff\xfe" * 128
+    res_dir = hub_a.add_direct_file(
+        room_code="FILE1",
+        filename="encrypted.bin",
+        data=cipher_img,
+        sender_id=aid,
+        sender_name="Alice",
+        recipient_id=bid,
+        e2ee_file=True,
+        e2ee={"v": 1, "iv": "abc123", "ct": "meta_ct"},
+    )
+    fid1 = res_dir["file_id"]
+    assert fid1 not in hub_c._files  # cold instance has empty RAM
+    dl1 = hub_c.get_file(fid1)
+    assert dl1 is not None and dl1["complete"] is True
+    assert dl1["chunks"][0] == cipher_img
+
+    # 2. Multi-chunk encrypted video: init + chunk 0 on Instance A, chunk 1 + finalize on Instance B, download on Instance C
+    part0 = b"CHUNK_ZERO_CIPHERTEXT_" * 500
+    part1 = b"CHUNK_ONE_CIPHERTEXT__" * 400
+    init_res = hub_a.init_file(
+        room_code="FILE1",
+        filename="encrypted.bin",
+        size_bytes=len(part0) + len(part1),
+        total_chunks=2,
+        sender_id=aid,
+        sender_name="Alice",
+        recipient_id=bid,
+        e2ee_file=True,
+        e2ee={"v": 1, "iv": "vidiv", "ct": "vid_meta_ct"},
+    )
+    fid2 = init_res["file_id"]
+    hub_a.put_chunk(fid2, 0, part0)
+    hub_b.put_chunk(fid2, 1, part1)
+    fin = hub_b.finalize_file(fid2, e2ee={"v": 1, "iv": "vidiv", "ct": "vid_meta_ct"})
+    assert fin["ok"] is True
+
+    assert fid2 not in hub_c._files
+    dl2 = hub_c.get_file(fid2)
+    assert dl2 is not None and dl2["complete"] is True
+    assert dl2["chunks"][0] + dl2["chunks"][1] == part0 + part1

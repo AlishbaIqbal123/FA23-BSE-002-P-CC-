@@ -67,6 +67,7 @@ class NeonPostgresStore:
         self._conn = None
         self._schema_ready = False
         self._last_rtc_prune_ts = 0.0
+        self._last_file_prune_ts = 0.0
         self._psycopg = None
         if self._dsn:
             try:
@@ -177,6 +178,21 @@ class NeonPostgresStore:
                         expires_at DOUBLE PRECISION NOT NULL
                     );
                     CREATE INDEX IF NOT EXISTS idx_ls_statuses_room_exp ON lanshare_statuses (room_code, expires_at);
+                    CREATE TABLE IF NOT EXISTS lanshare_file_meta (
+                        file_id TEXT PRIMARY KEY,
+                        room_code TEXT NOT NULL,
+                        data JSONB NOT NULL,
+                        complete BOOLEAN NOT NULL DEFAULT FALSE,
+                        updated_at DOUBLE PRECISION NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_ls_file_meta_upd ON lanshare_file_meta (updated_at);
+                    CREATE TABLE IF NOT EXISTS lanshare_file_chunks (
+                        file_id TEXT NOT NULL,
+                        chunk_idx INTEGER NOT NULL,
+                        payload BYTEA NOT NULL,
+                        created_at DOUBLE PRECISION NOT NULL,
+                        PRIMARY KEY (file_id, chunk_idx)
+                    );
                     """
                 )
             self._schema_ready = True
@@ -642,6 +658,121 @@ class NeonPostgresStore:
                 with conn.cursor() as cur:
                     cur.execute("DELETE FROM lanshare_meetings WHERE code = %s", (code,))
                     cur.execute("DELETE FROM lanshare_rtc_signals WHERE room_code = %s", (f"MEET:{code}",))
+        except Exception:  # noqa: BLE001
+            pass
+
+    # --- Cross-Instance Encrypted File & Chunk Storage (BYTEA, TTL-pruned) ---
+
+    def upsert_file_meta(self, file_id: str, room_code: str, meta: dict[str, Any], complete: bool) -> None:
+        if not self.enabled or not file_id:
+            return
+        now = time.time()
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_file_meta (file_id, room_code, data, complete, updated_at)
+                        VALUES (%s, %s, %s::jsonb, %s, %s)
+                        ON CONFLICT (file_id) DO UPDATE
+                        SET data = EXCLUDED.data, complete = EXCLUDED.complete, updated_at = EXCLUDED.updated_at
+                        """,
+                        (file_id, room_code or "", json.dumps(meta), bool(complete), now),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def put_file_chunk(self, file_id: str, chunk_idx: int, data: bytes) -> None:
+        if not self.enabled or not file_id:
+            return
+        now = time.time()
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO lanshare_file_chunks (file_id, chunk_idx, payload, created_at)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (file_id, chunk_idx) DO UPDATE
+                        SET payload = EXCLUDED.payload, created_at = EXCLUDED.created_at
+                        """,
+                        (file_id, int(chunk_idx), bytes(data), now),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def load_file_meta(self, file_id: str) -> dict[str, Any] | None:
+        if not self.enabled or not file_id:
+            return None
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT data, complete, updated_at FROM lanshare_file_meta WHERE file_id = %s",
+                        (file_id,),
+                    )
+                    row = cur.fetchone()
+                    if not row:
+                        return None
+                    meta = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+                    meta["complete"] = bool(row[1])
+                    meta["updated_at"] = float(row[2])
+                    return meta
+        except Exception:  # noqa: BLE001
+            return None
+
+    def load_file_chunks(self, file_id: str) -> dict[int, bytes]:
+        if not self.enabled or not file_id:
+            return {}
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT chunk_idx, payload FROM lanshare_file_chunks WHERE file_id = %s ORDER BY chunk_idx ASC",
+                        (file_id,),
+                    )
+                    out: dict[int, bytes] = {}
+                    for idx, raw in cur.fetchall():
+                        out[int(idx)] = bytes(raw) if raw is not None else b""
+                    return out
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def delete_file(self, file_id: str) -> None:
+        if not self.enabled or not file_id:
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM lanshare_file_chunks WHERE file_id = %s", (file_id,))
+                    cur.execute("DELETE FROM lanshare_file_meta WHERE file_id = %s", (file_id,))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def prune_expired_files(self, cutoff_ts: float) -> None:
+        if not self.enabled:
+            return
+        now = time.time()
+        if now - self._last_file_prune_ts < 60.0:
+            return
+        self._last_file_prune_ts = now
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        DELETE FROM lanshare_file_chunks
+                        WHERE file_id IN (SELECT file_id FROM lanshare_file_meta WHERE updated_at < %s)
+                        """,
+                        (cutoff_ts,),
+                    )
+                    cur.execute("DELETE FROM lanshare_file_meta WHERE updated_at < %s", (cutoff_ts,))
         except Exception:  # noqa: BLE001
             pass
 

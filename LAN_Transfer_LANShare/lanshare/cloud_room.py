@@ -301,6 +301,9 @@ class InMemoryCloudHub:
         for fid in expired_files:
             self._remove_file_locked(fid)
             removed_count += 1
+        if self._pg_enabled() and hasattr(self._pg, "prune_expired_files"):
+            assert self._pg is not None
+            self._pg.prune_expired_files(now - max(float(ttl), 3600.0))
 
         while self._total_file_bytes > max_mem and self._files:
             oldest_fid = min(self._files, key=lambda k: self._files[k]["updated_at"])
@@ -1459,12 +1462,39 @@ class InMemoryCloudHub:
                 "created_ts": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "updated_at": now,
             }
+            self._persist_file_meta_locked(self._files[fid])
             return {"file_id": fid, "total_chunks": total_chunks}
+
+    def _file_meta_for_pg(self, f: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in f.items() if k != "chunks"}
+
+    def _persist_file_meta_locked(self, f: dict[str, Any]) -> None:
+        if self._pg_enabled() and hasattr(self._pg, "upsert_file_meta"):
+            assert self._pg is not None
+            self._pg.upsert_file_meta(f["id"], f.get("room", ""), self._file_meta_for_pg(f), bool(f.get("complete")))
+
+    def _load_file_from_pg_locked(self, file_id: str, include_chunks: bool = True) -> dict[str, Any] | None:
+        if not self._pg_enabled() or not hasattr(self._pg, "load_file_meta"):
+            return None
+        assert self._pg is not None
+        meta = self._pg.load_file_meta(file_id)
+        if not meta:
+            return None
+        chunks = self._pg.load_file_chunks(file_id) if (include_chunks and hasattr(self._pg, "load_file_chunks")) else {}
+        stored = sum(len(b) for b in chunks.values()) if include_chunks else int(meta.get("stored_bytes") or 0)
+        entry = dict(meta)
+        entry["chunks"] = chunks
+        if include_chunks:
+            entry["stored_bytes"] = stored
+        self._files[file_id] = entry
+        return entry
 
     def put_chunk(self, file_id: str, chunk_idx: int, data: bytes, admin_mgr=None) -> dict[str, Any]:
         _, max_mem, _, _, _ = self._limits(admin_mgr)
         with self._lock:
             f = self._files.get(file_id)
+            if not f:
+                f = self._load_file_from_pg_locked(file_id, include_chunks=False)
             if not f:
                 raise KeyError("Upload session expired or not found.")
             if chunk_idx < 0 or chunk_idx >= f["total_chunks"]:
@@ -1478,6 +1508,9 @@ class InMemoryCloudHub:
             f["stored_bytes"] += delta
             self._total_file_bytes += delta
             f["updated_at"] = time.time()
+            if self._pg_enabled() and hasattr(self._pg, "put_file_chunk"):
+                assert self._pg is not None
+                self._pg.put_file_chunk(file_id, chunk_idx, data)
             received = len(f["chunks"])
             complete = received == f["total_chunks"]
             f["complete"] = complete
@@ -1501,12 +1534,22 @@ class InMemoryCloudHub:
     ) -> dict[str, Any]:
         with self._lock:
             f = self._files.get(file_id)
+            if not f or len(f.get("chunks", {})) < int(f.get("total_chunks", 1)):
+                # Load any chunks uploaded across other serverless instances from Neon Postgres
+                pg_f = self._load_file_from_pg_locked(file_id, include_chunks=True)
+                if pg_f:
+                    if f:
+                        for idx, cbytes in (f.get("chunks") or {}).items():
+                            pg_f["chunks"].setdefault(idx, cbytes)
+                        pg_f["stored_bytes"] = sum(len(b) for b in pg_f["chunks"].values())
+                    f = pg_f
             if not f:
                 raise KeyError("File not found.")
             if len(f["chunks"]) != f["total_chunks"]:
                 raise ValueError("Not all chunks uploaded yet.")
             f["complete"] = True
             f["updated_at"] = time.time()
+            self._persist_file_meta_locked(f)
             self._total_files_ever += 1
             self._total_bytes_relayed += f["stored_bytes"]
             room = self._get_or_create_room_locked(f["room"])
@@ -1614,6 +1657,11 @@ class InMemoryCloudHub:
                 "created_ts": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "updated_at": now,
             }
+            # Persist encrypted binary + meta to Neon Postgres so ANY serverless instance can serve downloads!
+            self._persist_file_meta_locked(self._files[fid])
+            if self._pg_enabled() and hasattr(self._pg, "put_file_chunk"):
+                assert self._pg is not None
+                self._pg.put_file_chunk(fid, 0, data)
             self._total_file_bytes += len(data)
             self._total_files_ever += 1
             self._total_bytes_relayed += len(data)
@@ -1654,8 +1702,13 @@ class InMemoryCloudHub:
     def get_file(self, file_id: str) -> dict[str, Any] | None:
         with self._lock:
             f = self._files.get(file_id)
-            if not f or not f.get("complete"):
-                return None
+            if not f or not f.get("complete") or len(f.get("chunks", {})) < int(f.get("total_chunks", 1)):
+                # Serverless cache miss: hydrate encrypted bytes from Neon Postgres
+                pg_f = self._load_file_from_pg_locked(file_id, include_chunks=True)
+                if pg_f and pg_f.get("complete") and len(pg_f.get("chunks", {})) >= int(pg_f.get("total_chunks", 1)):
+                    f = pg_f
+                else:
+                    return None
             f["updated_at"] = time.time()
             return f
 
@@ -2193,13 +2246,16 @@ class InMemoryCloudHub:
 
     def delete_file(self, file_id: str) -> dict[str, Any] | None:
         with self._lock:
-            info = self._files.get(file_id)
+            info = self._files.get(file_id) or self._load_file_from_pg_locked(file_id, include_chunks=False)
             if not info:
                 return None
             room_code = info.get("room", "")
             filename = info.get("filename", "")
             freed = info.get("stored_bytes", 0)
             self._remove_file_locked(file_id)
+            if self._pg_enabled() and hasattr(self._pg, "delete_file"):
+                assert self._pg is not None
+                self._pg.delete_file(file_id)
             r = self._rooms.get(room_code)
             if r:
                 for m in r["messages"]:
