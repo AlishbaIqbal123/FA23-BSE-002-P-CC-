@@ -969,3 +969,60 @@ def test_fast_sync_receipt_timestamps_voice_played_and_status_hold(tmp_path: Pat
     ):
         assert token in html
     assert ".sv-prog-seg.active.paused" in css and ".mi-section" in css
+
+
+def test_wifi_display_name_and_mobile_screen_presenter_invariants(tmp_path: Path):
+    """Verify shared Wi-Fi display name persistence across peers, local Wi-Fi SSID status key,
+    and explicit Mobile Live Screen Presenter (never silently opening the rear camera)."""
+    c, _hub, _admin = _make_env(tmp_path)
+
+    # 1. Join a cloud Wi-Fi room -> default room_display_name is empty
+    j1 = c.post("/api/cloud/join", json={"room": "WIFI-D724", "display_name": "PhoneA"}).get_json()
+    assert j1["room"] == "WIFI-D724"
+    assert j1.get("room_display_name", "") == ""
+
+    # 2. Rename Wi-Fi to real SSID -> persists for all peers on the same Wi-Fi
+    ren = c.post("/api/cloud/room/name", json={"room": "WIFI-D724", "display_name": "Home_Fiber_5G"})
+    assert ren.status_code == 200
+    assert ren.get_json()["room_display_name"] == "Home_Fiber_5G"
+
+    # Second device joining sees the real Wi-Fi name immediately
+    j2 = c.post("/api/cloud/join", json={"room": "WIFI-D724", "display_name": "LaptopB"}).get_json()
+    assert j2["room_display_name"] == "Home_Fiber_5G"
+
+    # Status poll also returns room_display_name
+    st = c.get(f"/api/cloud/status?room=WIFI-D724&client_id={j1['client_id']}").get_json()
+    assert st["room_display_name"] == "Home_Fiber_5G"
+
+    # Clearing resets back to default
+    clr = c.post("/api/cloud/room/name", json={"room": "WIFI-D724", "display_name": ""})
+    assert clr.status_code == 200 and clr.get_json()["room_display_name"] == ""
+
+    # 3. Local status endpoint exposes wifi_ssid key (string, auto-detected on Windows desktop)
+    loc = c.get("/local/lanshare/status")
+    assert loc.status_code == 200
+    assert isinstance(loc.get_json().get("wifi_ssid"), str)
+
+    # 4. Frontend invariants: Wi-Fi rename UI + explicit Mobile Screen Presenter chooser
+    web_dir = Path(__file__).resolve().parent.parent / "web"
+    html = (web_dir / "lanshare.html").read_text(encoding="utf-8")
+    css = (web_dir / "lanshare.css").read_text(encoding="utf-8")
+    assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()
+    for token in (
+        "renameCloudRoomPrompt",
+        "/api/cloud/room/name",
+        'id="mobile-screen-modal"',
+        'id="presenter-overlay"',
+        'id="presenter-canvas"',
+        'id="call-presenter-btn"',
+        'id="meet-presenter-btn"',
+        "_promptMobileScreenChoice",
+        "resolveMobileScreenChoice",
+        "_startMobilePresenterStream",
+        "openMobilePresenterBoard",
+        "minimizeMobilePresenterBoard",
+        "_stopMobilePresenterBoard",
+        "captureStream",
+    ):
+        assert token in html
+    assert ".presenter-overlay" in css and ".wifi-label-wrap" in css

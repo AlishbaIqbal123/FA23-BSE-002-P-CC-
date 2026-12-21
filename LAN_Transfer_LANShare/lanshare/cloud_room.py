@@ -169,6 +169,7 @@ class InMemoryCloudHub:
             "locked": bool(meta.get("locked", False)),
             "frozen": bool(meta.get("frozen", False)),
             "description": meta.get("description", ""),
+            "display_name": meta.get("display_name", ""),
             "persistent": bool(meta.get("persistent", False)),
             "created_at": float(meta.get("created_at", time.time())),
             "created_ts": meta.get("created_ts", ""),
@@ -435,7 +436,31 @@ class InMemoryCloudHub:
                 assert self._pg is not None
                 self._pg.upsert_room(room)
                 self._pg.upsert_peer(room["code"], cid, room["peers"][cid])
-            return {"room": room["code"], "client_id": cid, "display_name": clean_name, "avatar_url": clean_avatar, "about": clean_about}
+            return {
+                "room": room["code"],
+                "room_display_name": room.get("display_name", ""),
+                "client_id": cid,
+                "display_name": clean_name,
+                "avatar_url": clean_avatar,
+                "about": clean_about,
+            }
+
+    def set_room_display_name(self, room_code: str, display_name: str) -> str:
+        """Set a shared Wi-Fi / network display name for this room (synced to every device on the same Wi-Fi)."""
+        code = (room_code or "").strip().upper()[:12]
+        if not code:
+            return ""
+        clean = (display_name or "").strip()[:48]
+        with self._lock:
+            self._sync_room_from_pg_locked(code, force=(code not in self._rooms))
+            room = self._get_or_create_room_locked(code)
+            room["display_name"] = clean
+            room["updated_at"] = time.time()
+            self._save_state_locked()
+            if self._pg_enabled():
+                assert self._pg is not None
+                self._pg.upsert_room(room)
+            return clean
 
     def update_peer_key(
         self,
@@ -716,6 +741,7 @@ class InMemoryCloudHub:
 
             return {
                 "room": room["code"],
+                "room_display_name": room.get("display_name", ""),
                 "server_time": now,
                 "room_locked": bool(room.get("locked", False)),
                 "room_frozen": bool(room.get("frozen", False)),

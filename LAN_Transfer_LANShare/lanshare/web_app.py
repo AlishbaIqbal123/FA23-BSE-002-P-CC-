@@ -1029,6 +1029,16 @@ def create_lanshare_ui_app(
         hub.update_peer_key(room, cid, pub_key_jwk, fp)
         return jsonify({"ok": True})
 
+    @app.post("/api/cloud/room/name")
+    def cloud_room_display_name():
+        body = _jbody()
+        room = str(body.get("room") or "").strip().upper()
+        name = str(body.get("display_name") or "").strip()[:48]
+        if not room:
+            return _err(400, "Room code is required.")
+        saved = hub.set_room_display_name(room, name)
+        return jsonify({"ok": True, "room": room, "room_display_name": saved})
+
     @app.post("/api/cloud/profile")
     def cloud_profile():
         body = _jbody()
@@ -2592,6 +2602,36 @@ def create_lanshare_ui_app(
             "network_alert": _compute_alert(mode, net),
         })
 
+    _wifi_ssid_cache: dict[str, Any] = {"ts": 0.0, "ssid": ""}
+
+    def _detect_windows_wifi_ssid() -> str:
+        if in_cloud or os.name != "nt":
+            return ""
+        now_m = time.monotonic()
+        if now_m - float(_wifi_ssid_cache["ts"]) < 15.0:
+            return str(_wifi_ssid_cache["ssid"])
+        ssid = ""
+        try:
+            res = subprocess.run(
+                ["netsh", "wlan", "show", "interfaces"],
+                capture_output=True,
+                text=True,
+                timeout=2.5,
+                check=False,
+            )
+            for line in (res.stdout or "").splitlines():
+                stripped = line.strip()
+                if stripped.startswith("SSID") and not stripped.startswith("BSSID") and ":" in stripped:
+                    val = stripped.split(":", 1)[1].strip()
+                    if val:
+                        ssid = val[:48]
+                        break
+        except Exception:  # noqa: BLE001
+            ssid = ""
+        _wifi_ssid_cache["ts"] = now_m
+        _wifi_ssid_cache["ssid"] = ssid
+        return ssid
+
     @app.get("/local/lanshare/status")
     def status():
         if not in_cloud and time.monotonic() - net_cache["ts"] > 8.0 and not net_cache["refreshing"]:
@@ -2613,6 +2653,7 @@ def create_lanshare_ui_app(
         ]
         return jsonify({
             "cloud_mode": in_cloud,
+            "wifi_ssid": _detect_windows_wifi_ssid(),
             "ui_version": ui_version,
             "ui_port": request.host.split(":")[-1] if ":" in request.host else "8446",
             "role": role_state["role"],

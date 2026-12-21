@@ -218,6 +218,7 @@ class NeonPostgresStore:
             "locked": bool(room.get("locked", False)),
             "frozen": bool(room.get("frozen", False)),
             "description": room.get("description", ""),
+            "display_name": room.get("display_name", ""),
             "persistent": bool(room.get("persistent", False)),
             "created_at": float(room.get("created_at", time.time())),
             "created_ts": room.get("created_ts", ""),

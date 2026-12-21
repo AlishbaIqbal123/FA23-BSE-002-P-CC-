@@ -91,6 +91,7 @@
         </div>
       </div>
       <div class="row" style="gap:6px;flex-wrap:nowrap;">
+        <button id="meet-presenter-btn" class="btn sm" style="display:none;background:#34b7f1;color:#0b141a;font-weight:700;" title="Open Live Slide &amp; Whiteboard Presenter" onclick="openMobilePresenterBoard()">Board</button>
         <button class="btn sm" style="background:#00a884;color:#fff;" title="Copy Join Link (anyone with link can join)" onclick="copyMeetJoinLink(activeMeetCode)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
           <span class="meet-btn-txt">Copy Link</span>
@@ -188,6 +189,7 @@
         <div id="call-status-lbl" style="font-size:0.78rem;color:#8696a0;">Connecting...</div>
       </div>
       <div class="row" style="gap:8px;">
+        <button id="call-presenter-btn" class="btn sm" style="display:none;background:#34b7f1;color:#0b141a;font-weight:700;" title="Open Live Slide &amp; Whiteboard Presenter" onclick="openMobilePresenterBoard()">Board</button>
         <button id="call-unmute-btn" class="btn sm" style="display:none;background:#00a884;color:#fff;" onclick="enableRemoteAudio()">Enable Audio</button>
         <button class="btn secondary sm" title="Create &amp; Copy Shareable Meeting Link for External Guests" onclick="upgradeCallToMeetingLink()">+ Meet Link</button>
         <button class="btn secondary sm" onclick="endCall(true)">End Call</button>
@@ -970,6 +972,65 @@
     </div>
   </div>
 
+  <!-- Mobile Screen Share Picker (Shown ONLY when Android/iOS browser blocks native getDisplayMedia) -->
+  <div id="mobile-screen-modal" class="modal-backdrop" onclick="if(event.target===this) resolveMobileScreenChoice(null)">
+    <div class="modal-card" style="width:min(450px,95vw);">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Mobile Screen Share</div>
+          <div class="metric-sub">Android Chrome / Chrome PWAs &amp; iOS Safari block OS-level screen capture of other apps. Choose how to share from your phone:</div>
+        </div>
+        <button type="button" class="icon-btn" onclick="resolveMobileScreenChoice(null)">&#10005;</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button type="button" class="gd-choice-btn" onclick="resolveMobileScreenChoice('presenter')">
+          <div class="gd-choice-title">Live Slide / Screenshot &amp; Whiteboard Presenter</div>
+          <div class="metric-sub" style="font-size:0.76rem;">Share any screenshot, photo, or slide from your phone and draw/annotate live into the other person&apos;s screen (no camera used).</div>
+        </button>
+        <button type="button" class="gd-choice-btn warn" onclick="resolveMobileScreenChoice('rear_cam')">
+          <div class="gd-choice-title">Share Rear Camera (Live Desk / Document View)</div>
+          <div class="metric-sub" style="font-size:0.76rem;">Explicitly stream your phone&apos;s back camera as the shared view.</div>
+        </button>
+      </div>
+      <div class="metric-sub" style="font-size:0.72rem;border-top:1px solid var(--border);padding-top:8px;">
+        Tip: For full OS screen capture of other apps, use a desktop browser (Chrome, Edge, Firefox, Safari).
+      </div>
+      <div class="row" style="justify-content:flex-end;">
+        <button type="button" class="btn secondary sm" onclick="resolveMobileScreenChoice(null)">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Mobile Screen / Slide & Whiteboard Presenter Overlay (Streams via canvas.captureStream) -->
+  <div id="presenter-overlay" class="presenter-overlay" role="dialog" aria-modal="true" aria-label="Live Screen Presenter">
+    <div class="presenter-top">
+      <div class="row" style="gap:8px;min-width:0;">
+        <span class="pill ok" style="font-size:0.72rem;">LIVE SCREEN</span>
+        <span style="font-weight:700;font-size:0.9rem;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Slide &amp; Whiteboard Presenter</span>
+      </div>
+      <div class="row" style="gap:6px;">
+        <input id="presenter-img-input" type="file" accept="image/*" style="display:none;" onchange="loadPresenterImageFile(this.files[0])" />
+        <button type="button" class="btn sm" onclick="document.getElementById('presenter-img-input').click()">Pick Screenshot / Photo</button>
+        <button type="button" class="btn secondary sm" onclick="minimizeMobilePresenterBoard()">Hide Board</button>
+      </div>
+    </div>
+    <div class="presenter-stage">
+      <canvas id="presenter-canvas" width="1280" height="720" class="presenter-canvas"></canvas>
+    </div>
+    <div class="presenter-tools">
+      <div class="row" style="gap:6px;">
+        <button type="button" class="pr-dot active" style="background:#00e5a0;" onclick="setPresenterPen('#00e5a0', this)" title="Green Pen"></button>
+        <button type="button" class="pr-dot" style="background:#ff4d6d;" onclick="setPresenterPen('#ff4d6d', this)" title="Red Pen"></button>
+        <button type="button" class="pr-dot" style="background:#ffd166;" onclick="setPresenterPen('#ffd166', this)" title="Yellow Highlighter"></button>
+        <button type="button" class="pr-dot" style="background:#ffffff;" onclick="setPresenterPen('#ffffff', this)" title="White Pen"></button>
+      </div>
+      <div class="row" style="gap:6px;">
+        <button type="button" class="btn secondary sm" onclick="clearPresenterDrawings()">Clear Drawings</button>
+        <button type="button" class="btn secondary sm" onclick="clearPresenterAll()">Blank Board</button>
+      </div>
+    </div>
+  </div>
+
   <!-- WhatsApp-Style Message Info Modal (Delivered / Seen / Played Timestamps) -->
   <div id="msg-info-modal" class="modal-backdrop" onclick="if(event.target===this) closeMsgInfoModal()">
     <div class="modal-card" style="width:min(460px,95vw);padding:0;overflow:hidden;">
@@ -1121,7 +1182,11 @@
       </div>
 
       <div id="cloud-room-bar" class="cloud-room-bar">
-        <span style="font-weight:700;">Network: <code id="cloud-room-code">--</code></span>
+        <span class="wifi-label-wrap" onclick="renameCloudRoomPrompt()" title="Tap to set your real Wi-Fi name (shown to everyone on this Wi-Fi)">
+          <span style="font-weight:700;">Wi-Fi:</span>
+          <code id="cloud-room-code">--</code>
+          <span class="wifi-edit-ico" aria-label="Rename Wi-Fi">&#9998;</span>
+        </span>
         <div class="row" style="gap:4px;">
           <button class="btn secondary sm" onclick="openMeetLauncherModal()" title="Start or Join a Meeting">Meet</button>
           <button class="btn secondary sm" onclick="copyCloudRoomLink()">Invite</button>
@@ -1958,6 +2023,7 @@
     let pollMs = 1000;
     let isCloudMode = false;
     let cloudRoom = '';
+    let cloudRoomDisplayName = '';
     let cloudClientId = '';
     let pendingBrowserFiles = [];
     const isMobileUA = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
@@ -6129,8 +6195,8 @@
           setListFilter('all');
         }
         document.getElementById('cloud-room-bar')?.classList.add('active');
-        if (document.getElementById('cloud-room-code')) document.getElementById('cloud-room-code').textContent = cloudRoom;
-        if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `${cloudRoom} · Syncing`;
+        cloudRoomDisplayName = localStorage.getItem('lanshare_room_label_' + cloudRoom) || '';
+        _renderCloudRoomLabel();
         _loadCloudLocalState();
         knownPeers = _buildCloudKnownPeersList();
         renderDeviceList();
@@ -6315,7 +6381,16 @@
         if (overrideRoom) localStorage.setItem('lanshare_custom_room', cloudRoom);
       } catch (e) {}
       document.getElementById('cloud-room-bar')?.classList.add('active');
-      if (document.getElementById('cloud-room-code')) document.getElementById('cloud-room-code').textContent = cloudRoom;
+      if (typeof d.room_display_name === 'string') {
+        cloudRoomDisplayName = d.room_display_name;
+        try {
+          if (cloudRoomDisplayName) localStorage.setItem('lanshare_room_label_' + cloudRoom, cloudRoomDisplayName);
+          else localStorage.removeItem('lanshare_room_label_' + cloudRoom);
+        } catch (e) {}
+      } else {
+        try { cloudRoomDisplayName = localStorage.getItem('lanshare_room_label_' + cloudRoom) || ''; } catch (e) {}
+      }
+      _renderCloudRoomLabel();
       const rxPillJoin = document.getElementById('rx-pill');
       if (rxPillJoin) { rxPillJoin.className = 'pill ok'; rxPillJoin.textContent = E2EE.available ? 'E2EE Online' : 'Online'; }
       if (overrideRoom) {
@@ -6335,6 +6410,49 @@
       const url = `${location.origin}/?room=${encodeURIComponent(cloudRoom)}`;
       navigator.clipboard?.writeText(url).catch(() => {});
       notify('Invite Link Copied', `Share ${url} with any device.`, 'ok', 3500);
+    }
+
+    function _renderCloudRoomLabel() {
+      const label = (cloudRoomDisplayName || '').trim() || cloudRoom || '--';
+      const codeEl = document.getElementById('cloud-room-code');
+      if (codeEl) {
+        codeEl.textContent = label;
+        codeEl.title = cloudRoomDisplayName ? `${cloudRoomDisplayName} (${cloudRoom}) — tap to rename` : `${cloudRoom} — tap to set your Wi-Fi name`;
+      }
+      const sideEl = document.getElementById('side-ip');
+      if (sideEl && isCloudMode) {
+        sideEl.textContent = `${label}${E2EE.fingerprint ? ' · E2EE' : ''}`;
+      }
+    }
+
+    async function renameCloudRoomPrompt() {
+      if (!cloudRoom) return;
+      const cur = cloudRoomDisplayName || '';
+      const next = prompt(
+        `Set the Wi-Fi name shown to everyone on this network (${cloudRoom}):\n(Browsers hide router SSIDs for privacy — setting it once syncs it to all devices on this Wi-Fi. Leave blank to reset.)`,
+        cur
+      );
+      if (next === null) return;
+      const clean = next.trim().slice(0, 48);
+      try {
+        const r = await fetch('/api/cloud/room/name', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ room: cloudRoom, display_name: clean }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (r.ok) {
+          cloudRoomDisplayName = d.room_display_name || '';
+          try {
+            if (cloudRoomDisplayName) localStorage.setItem('lanshare_room_label_' + cloudRoom, cloudRoomDisplayName);
+            else localStorage.removeItem('lanshare_room_label_' + cloudRoom);
+          } catch (e) {}
+          _renderCloudRoomLabel();
+          notify('Wi-Fi Name Updated', cloudRoomDisplayName ? `Network now shown as "${cloudRoomDisplayName}" on all devices.` : `Reset to ${cloudRoom}.`, 'ok', 3000);
+        }
+      } catch (e) {
+        notify('Rename Failed', 'Could not update network name.', 'err');
+      }
     }
 
     async function switchCloudRoomPrompt() {
@@ -6444,6 +6562,14 @@
           if (Array.isArray(cd.rtc_signals) && cd.rtc_signals.length) {
             handleRtcSignals(cd.rtc_signals).catch(() => {});
           }
+          if (typeof cd.room_display_name === 'string' && cd.room_display_name !== cloudRoomDisplayName) {
+            cloudRoomDisplayName = cd.room_display_name;
+            try {
+              if (cloudRoomDisplayName) localStorage.setItem('lanshare_room_label_' + cloudRoom, cloudRoomDisplayName);
+              else localStorage.removeItem('lanshare_room_label_' + cloudRoom);
+            } catch (e) {}
+          }
+          _renderCloudRoomLabel();
           if (cd.policies) applyGlobalPolicies(cd.policies);
           if (!cr.ok) {
             const reason = cd.reason || cd.detail || 'Access restricted by Super Admin.';
@@ -6629,7 +6755,14 @@
           updateProfileUI();
         }
         myLocalIp = d.ip || '127.0.0.1';
-        if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `${myLocalIp}:9443`;
+        const localSsid = (d.wifi_ssid || '').trim();
+        if (document.getElementById('side-ip')) {
+          document.getElementById('side-ip').textContent = localSsid ? `${localSsid} · ${myLocalIp}` : `${myLocalIp}:9443`;
+        }
+        if (localSsid && selectedMode === 'wifi') {
+          const wPill = document.getElementById('welcome-mode-pill');
+          if (wPill) wPill.textContent = `Wi-Fi: ${localSsid}`;
+        }
         if (document.getElementById('rx-ip')) document.getElementById('rx-ip').textContent = myLocalIp;
         if (document.getElementById('welcome-ip-pill')) document.getElementById('welcome-ip-pill').textContent = myLocalIp;
         if (document.getElementById('save-dir') && d.save_dir) document.getElementById('save-dir').value = d.save_dir;
@@ -7171,9 +7304,183 @@
       return rtcMicStream;
     }
 
+    /* ---- Mobile Live Screen / Slide & Whiteboard Presenter (canvas.captureStream) ---- */
+    let _mobileScreenResolve = null;
+    let _presenterActive = false;
+    let _presenterStream = null;
+    let _presenterBgImg = null;
+    let _presenterPenColor = '#00e5a0';
+    let _presenterStrokes = [];
+    let _presenterDrawing = false;
+    let _presenterBound = false;
+
+    function _promptMobileScreenChoice() {
+      return new Promise((resolve) => {
+        _mobileScreenResolve = resolve;
+        _pushNavState('modal');
+        document.getElementById('mobile-screen-modal')?.classList.add('open');
+      });
+    }
+
+    function resolveMobileScreenChoice(choice) {
+      document.getElementById('mobile-screen-modal')?.classList.remove('open');
+      const fn = _mobileScreenResolve;
+      _mobileScreenResolve = null;
+      if (fn) fn(choice || null);
+    }
+
+    function _redrawPresenterCanvas() {
+      const cvs = document.getElementById('presenter-canvas');
+      if (!cvs) return;
+      const ctx = cvs.getContext('2d');
+      if (!ctx) return;
+      ctx.fillStyle = '#0b141a';
+      ctx.fillRect(0, 0, cvs.width, cvs.height);
+      if (_presenterBgImg) {
+        const iw = _presenterBgImg.naturalWidth || _presenterBgImg.width || 1;
+        const ih = _presenterBgImg.naturalHeight || _presenterBgImg.height || 1;
+        const scale = Math.min(cvs.width / iw, cvs.height / ih);
+        const dw = iw * scale;
+        const dh = ih * scale;
+        ctx.drawImage(_presenterBgImg, (cvs.width - dw) / 2, (cvs.height - dh) / 2, dw, dh);
+      } else {
+        ctx.fillStyle = '#1f2c34';
+        ctx.strokeStyle = 'rgba(0,168,132,0.35)';
+        ctx.lineWidth = 3;
+        ctx.fillRect(140, 120, cvs.width - 280, cvs.height - 240);
+        ctx.strokeRect(140, 120, cvs.width - 280, cvs.height - 240);
+        ctx.fillStyle = '#e9edef';
+        ctx.font = 'bold 42px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Live Mobile Screen Presenter', cvs.width / 2, cvs.height / 2 - 20);
+        ctx.fillStyle = '#8696a0';
+        ctx.font = '26px sans-serif';
+        ctx.fillText('Tap "Pick Screenshot / Photo" above or draw anywhere with your finger', cvs.width / 2, cvs.height / 2 + 34);
+      }
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const st of _presenterStrokes) {
+        if (!st.pts || st.pts.length < 2) continue;
+        ctx.strokeStyle = st.color || '#00e5a0';
+        ctx.lineWidth = st.width || 6;
+        ctx.beginPath();
+        ctx.moveTo(st.pts[0].x, st.pts[0].y);
+        for (let i = 1; i < st.pts.length; i++) ctx.lineTo(st.pts[i].x, st.pts[i].y);
+        ctx.stroke();
+      }
+    }
+
+    function _bindPresenterCanvasEvents() {
+      if (_presenterBound) return;
+      const cvs = document.getElementById('presenter-canvas');
+      if (!cvs) return;
+      _presenterBound = true;
+      const toPt = (ev) => {
+        const rect = cvs.getBoundingClientRect();
+        return {
+          x: ((ev.clientX - rect.left) / Math.max(1, rect.width)) * cvs.width,
+          y: ((ev.clientY - rect.top) / Math.max(1, rect.height)) * cvs.height,
+        };
+      };
+      cvs.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        _presenterDrawing = true;
+        const p = toPt(ev);
+        _presenterStrokes.push({ color: _presenterPenColor, width: 7, pts: [p, { x: p.x + 0.5, y: p.y + 0.5 }] });
+        _redrawPresenterCanvas();
+      });
+      cvs.addEventListener('pointermove', (ev) => {
+        if (!_presenterDrawing) return;
+        ev.preventDefault();
+        const cur = _presenterStrokes[_presenterStrokes.length - 1];
+        if (cur) {
+          cur.pts.push(toPt(ev));
+          _redrawPresenterCanvas();
+        }
+      });
+      const stopDraw = () => { _presenterDrawing = false; };
+      cvs.addEventListener('pointerup', stopDraw);
+      cvs.addEventListener('pointercancel', stopDraw);
+      cvs.addEventListener('pointerleave', stopDraw);
+    }
+
+    function setPresenterPen(color, btnEl) {
+      _presenterPenColor = color || '#00e5a0';
+      document.querySelectorAll('.pr-dot').forEach(b => b.classList.remove('active'));
+      if (btnEl) btnEl.classList.add('active');
+    }
+
+    function loadPresenterImageFile(file) {
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        _presenterBgImg = img;
+        _presenterStrokes = [];
+        _redrawPresenterCanvas();
+        URL.revokeObjectURL(url);
+      };
+      img.src = url;
+    }
+
+    function clearPresenterDrawings() {
+      _presenterStrokes = [];
+      _redrawPresenterCanvas();
+    }
+
+    function clearPresenterAll() {
+      _presenterBgImg = null;
+      _presenterStrokes = [];
+      _redrawPresenterCanvas();
+    }
+
+    function _syncPresenterButtons() {
+      const show = _presenterActive ? 'inline-flex' : 'none';
+      const cb = document.getElementById('call-presenter-btn');
+      const mb = document.getElementById('meet-presenter-btn');
+      if (cb) cb.style.display = show;
+      if (mb) mb.style.display = show;
+    }
+
+    function openMobilePresenterBoard() {
+      _bindPresenterCanvasEvents();
+      _redrawPresenterCanvas();
+      document.getElementById('presenter-overlay')?.classList.add('open');
+      _syncPresenterButtons();
+      _pushNavState('presenter');
+    }
+
+    function minimizeMobilePresenterBoard() {
+      document.getElementById('presenter-overlay')?.classList.remove('open');
+      _syncPresenterButtons();
+    }
+
+    function _stopMobilePresenterBoard() {
+      _presenterActive = false;
+      document.getElementById('presenter-overlay')?.classList.remove('open');
+      if (_presenterStream) {
+        _presenterStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+        _presenterStream = null;
+      }
+      _syncPresenterButtons();
+    }
+
+    function _startMobilePresenterStream() {
+      const cvs = document.getElementById('presenter-canvas');
+      if (!cvs || typeof cvs.captureStream !== 'function') {
+        throw new Error('Live Presenter canvas streaming is not supported in this browser.');
+      }
+      _bindPresenterCanvasEvents();
+      _redrawPresenterCanvas();
+      _presenterStream = cvs.captureStream(20);
+      _presenterActive = true;
+      openMobilePresenterBoard();
+      _syncPresenterButtons();
+      return _presenterStream;
+    }
+
     async function _acquireScreenStream() {
-      // Universal screen share:
-      // 1) Desktop Chrome/Edge/Firefox/Safari + any mobile browser exposing getDisplayMedia
+      // 1) Native OS Screen Share (Desktop Chrome/Edge/Firefox/Safari + any mobile browser exposing getDisplayMedia)
       if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
         try {
           return {
@@ -7193,45 +7500,38 @@
           };
         }
       }
-      // 2) Android Chrome / installed Android PWA & iOS Safari do NOT expose OS getDisplayMedia() to web apps.
-      // Release any active front camera track first so Android's 1-camera hardware limit doesn't throw NotReadableError!
-      if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
-        try {
-          if (isMobileUA) {
-            if (rtcLocalStream) {
-              rtcLocalStream.getVideoTracks().forEach(t => { try { t.stop(); } catch (e) {} });
-              rtcLocalStream = null;
-              rtcCamOn = false;
-            }
-            if (meetLocalCamStream) {
-              meetLocalCamStream.getVideoTracks().forEach(t => { try { t.stop(); } catch (e) {} });
-              meetLocalCamStream = null;
-              meetCamOn = false;
-            }
-          }
-          let stream = null;
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: { ideal: 'environment' } },
-              audio: false,
-            });
-          } catch (eRear) {
-            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-          }
-          notify(
-            'Mobile Presenter Mode',
-            'Android/iOS Chrome web apps restrict OS screen capture — sharing live rear camera view instead.',
-            'info',
-            5500
-          );
-          return { stream, mode: 'rear_fallback' };
-        } catch (eCam) {
-          throw new Error(
-            'Android/iOS Chrome web apps block OS screen capture (browser limit). Allow camera permission for Mobile Presenter mode, or use a desktop browser for full screen capture.'
-          );
-        }
+      // 2) Mobile browsers (Android Chrome / Chrome PWA / iOS Safari) do NOT expose OS getDisplayMedia().
+      // NEVER silently hijack the back camera — ask the user explicitly to use Live Slide/Whiteboard Presenter OR Rear Camera!
+      const choice = await _promptMobileScreenChoice();
+      if (!choice) {
+        throw new Error('Screen share cancelled.');
       }
-      throw new Error('Screen sharing requires HTTPS (or localhost) and a browser with camera/display capture support.');
+      if (choice === 'presenter') {
+        const stream = _startMobilePresenterStream();
+        return { stream, mode: 'presenter' };
+      }
+      if (choice === 'rear_cam' && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+        if (isMobileUA) {
+          if (rtcLocalStream) {
+            rtcLocalStream.getVideoTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+            rtcLocalStream = null;
+            rtcCamOn = false;
+          }
+          if (meetLocalCamStream) {
+            meetLocalCamStream.getVideoTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+            meetLocalCamStream = null;
+            meetCamOn = false;
+          }
+        }
+        let stream = null;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+        } catch (eRear) {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+        return { stream, mode: 'rear_fallback' };
+      }
+      throw new Error('Screen sharing requires a desktop browser or Mobile Live Presenter.');
     }
 
     async function startCall(opts = false) {
@@ -7439,6 +7739,7 @@
       if (rtcPc) { try { rtcPc.close(); } catch (e) {} rtcPc = null; }
       if (rtcLocalStream) { rtcLocalStream.getTracks().forEach(t => t.stop()); rtcLocalStream = null; }
       if (rtcScreenStream) { rtcScreenStream.getTracks().forEach(t => t.stop()); rtcScreenStream = null; }
+      _stopMobilePresenterBoard();
       if (rtcMicStream) { rtcMicStream.getTracks().forEach(t => t.stop()); rtcMicStream = null; }
       rtcCamSender = null;
       rtcScreenSender = null;
@@ -7592,6 +7893,7 @@
           rtcScreenStream.getTracks().forEach(t => t.stop());
           rtcScreenStream = null;
         }
+        _stopMobilePresenterBoard();
         rtcScreenOn = false;
         _refreshCallStage();
         await _sendInstantTrackState({ stopped_screen: true });
@@ -8780,6 +9082,14 @@
     }
 
     function _handleHardwareBackPop() {
+      if (document.getElementById('presenter-overlay')?.classList.contains('open')) {
+        minimizeMobilePresenterBoard();
+        return;
+      }
+      if (document.getElementById('mobile-screen-modal')?.classList.contains('open')) {
+        resolveMobileScreenChoice(null);
+        return;
+      }
       if (document.getElementById('media-lightbox')?.classList.contains('open')) {
         closeMediaLightbox();
         return;
@@ -9824,6 +10134,7 @@
       } else {
         meetScreenOn = false;
         if (meetLocalScreenStream) { meetLocalScreenStream.getTracks().forEach(t => t.stop()); meetLocalScreenStream = null; }
+      _stopMobilePresenterBoard();
         await _renegotiateAllMeetPeers();
       }
       _syncMeetControlButtons();
@@ -9850,6 +10161,7 @@
       if (meetLocalCamStream) { meetLocalCamStream.getTracks().forEach(t => t.stop()); meetLocalCamStream = null; }
       if (meetLocalMicStream) { meetLocalMicStream.getTracks().forEach(t => t.stop()); meetLocalMicStream = null; }
       if (meetLocalScreenStream) { meetLocalScreenStream.getTracks().forEach(t => t.stop()); meetLocalScreenStream = null; }
+      _stopMobilePresenterBoard();
       activeMeetCode = '';
       activeMeetInfo = null;
       meetParticipants = [];
