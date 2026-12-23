@@ -10,6 +10,7 @@ import io
 import json
 import mimetypes
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -31,7 +32,9 @@ if str(ROOT) not in sys.path:
 from flask import Flask, Response, jsonify, make_response, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
-from lanshare.cloud_room import CLOUD_HUB, InMemoryCloudHub, PolicyError, sanitize_avatar_url
+from lanshare.cloud_room import (
+    CLOUD_HUB, InMemoryCloudHub, PolicyError, sanitize_avatar_url, sanitize_client_id, wifi_room_for_ip,
+)
 from lanshare.super_admin import ADMIN_API_PREFIX, ADMIN_PORTAL_PATH, SUPER_ADMIN, SuperAdminManager
 from lanshare.engine import (
     LanShareReceiver, append_message, delete_message, edit_message,
@@ -56,6 +59,42 @@ def ui_asset_hash(wdir: Path | None = None) -> str:
         if p.exists():
             h.update(p.read_bytes())
     return h.hexdigest()[:10]
+
+
+_B64_RE = re.compile(r"^[A-Za-z0-9+/=\s]+$")
+
+
+def _clean_voice_b64(raw: Any) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if not _B64_RE.match(s):
+        return ""
+    return re.sub(r"\s+", "", s)
+
+
+def _clean_reply_to(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    return {
+        "id": sanitize_client_id(raw.get("id") or ""),
+        "sender": str(raw.get("sender") or "")[:60],
+        "text": str(raw.get("text") or "")[:300],
+    }
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    try:
+        return float(val) if val not in (None, "") else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    try:
+        return int(val) if val not in (None, "") else default
+    except (TypeError, ValueError):
+        return default
 
 
 def _err(status: int, detail: str):
@@ -724,11 +763,14 @@ def create_lanshare_ui_app(
     def admin_overview():
         metrics = hub.get_metrics(admin_mgr=admin)
         bans = admin.list_bans()
+        adm_ip = _client_ip()
         return jsonify({
             "ok": True,
             "mode": "cloud" if in_cloud else "local",
             "uptime_seconds": admin.uptime_seconds,
             "admin_user": admin.username,
+            "admin_ip": adm_ip,
+            "admin_wifi_room": wifi_room_for_ip(adm_ip) if adm_ip else "",
             "metrics": {**metrics, "ban_count": len(bans)},
             "policies": admin.get_policies(),
             "capabilities": admin.capabilities(),
@@ -748,7 +790,14 @@ def create_lanshare_ui_app(
     @app.get(f"{ADMIN_API_PREFIX}/rooms")
     @_require_super_admin
     def admin_list_rooms():
-        return jsonify({"ok": True, "rooms": hub.list_all_rooms(admin_mgr=admin)})
+        adm_ip = _client_ip()
+        adm_wifi = wifi_room_for_ip(adm_ip) if adm_ip else ""
+        return jsonify({
+            "ok": True,
+            "admin_ip": adm_ip,
+            "admin_wifi_room": adm_wifi,
+            "rooms": hub.list_all_rooms(admin_mgr=admin, admin_room=adm_wifi, admin_ip=adm_ip),
+        })
 
     @app.post(f"{ADMIN_API_PREFIX}/rooms/create")
     @_require_super_admin
@@ -759,6 +808,7 @@ def create_lanshare_ui_app(
             locked=bool(body.get("locked", False)),
             frozen=bool(body.get("frozen", False)),
             description=str(body.get("description") or ""),
+            display_name=str(body.get("display_name") or ""),
         )
         admin.log_audit(
             "room.create",
@@ -785,13 +835,14 @@ def create_lanshare_ui_app(
             locked=body.get("locked") if "locked" in body else None,
             frozen=body.get("frozen") if "frozen" in body else None,
             description=body.get("description") if "description" in body else None,
+            display_name=body.get("display_name") if "display_name" in body else None,
         )
         if not room:
             return _err(404, f"Room {room_code.upper()} not found.")
         admin.log_audit(
             "room.flags",
             room["code"],
-            f"locked={room['locked']} frozen={room['frozen']}",
+            f"locked={room['locked']} frozen={room['frozen']}" + (f" name={room.get('display_name')}" if "display_name" in body else ""),
             actor_ip=_client_ip(),
         )
         return jsonify({"ok": True, "room": room})
@@ -800,7 +851,7 @@ def create_lanshare_ui_app(
     @_require_super_admin
     def admin_room_clear(room_code: str):
         code = room_code.strip().upper()
-        hub.clear_messages(code)
+        hub.clear_messages(code, is_admin=True)
         admin.log_audit("room.clear_chat", code, "Cleared room chat history", actor_ip=_client_ip())
         return jsonify({"ok": True, "room": code})
 
@@ -822,7 +873,7 @@ def create_lanshare_ui_app(
     @_require_super_admin
     def admin_delete_message(room_code: str, msg_id: str):
         code = room_code.strip().upper()
-        if not hub.delete_message(code, msg_id):
+        if not hub.delete_message(code, msg_id, is_admin=True):
             return _err(404, "Message not found.")
         admin.log_audit("message.delete", f"{code}/{msg_id}", "Deleted message", actor_ip=_client_ip())
         return jsonify({"ok": True})
@@ -899,7 +950,7 @@ def create_lanshare_ui_app(
         ttype = str(body.get("type") or "cid").strip().lower()
         tval = str(body.get("value") or "").strip()
         reason = str(body.get("reason") or "Banned by Super Admin").strip()
-        duration = int(body.get("duration_minutes") or 0)
+        duration = _safe_int(body.get("duration_minutes"), 0)
         if not tval:
             return _err(400, "Ban target value is required.")
         try:
@@ -978,7 +1029,7 @@ def create_lanshare_ui_app(
     @app.get(f"{ADMIN_API_PREFIX}/audit")
     @_require_super_admin
     def admin_get_audit():
-        limit = int(request.args.get("limit") or 100)
+        limit = _safe_int(request.args.get("limit"), 100)
         q = request.args.get("q", "")
         return jsonify({"ok": True, "entries": admin.get_audit(limit=limit, query=q)})
 
@@ -997,12 +1048,19 @@ def create_lanshare_ui_app(
         body = _jbody()
         req_room = str(body.get("room") or "").strip().upper()
         pub_ip = _client_ip()
-        if not req_room and pub_ip:
-            req_room = "WIFI-" + hashlib.sha256(pub_ip.encode("utf-8")).hexdigest()[:4].upper()
+        det_wifi = wifi_room_for_ip(pub_ip) if pub_ip else ""
+        auto_detected = False
+        if not req_room:
+            org_room = str(admin.get_policies().get("default_org_room") or "").strip().upper()
+            if org_room:
+                req_room = org_room
+            elif det_wifi:
+                req_room = det_wifi
+                auto_detected = True
         try:
             res = hub.join_room(
                 room_code=req_room,
-                client_id=str(body.get("client_id") or ""),
+                client_id=sanitize_client_id(body.get("client_id") or ""),
                 display_name=str(body.get("display_name") or "Device"),
                 device_type=str(body.get("device_type") or "desktop"),
                 client_ip=pub_ip,
@@ -1013,9 +1071,31 @@ def create_lanshare_ui_app(
                 admin_mgr=admin,
                 is_admin=bool(_current_admin()),
             )
+            res["detected_wifi_room"] = det_wifi
+            res["detected_wifi_display_name"] = hub.get_room_display_name(det_wifi) if det_wifi else ""
+            res["client_ip"] = pub_ip
+            res["auto_detected"] = auto_detected
             return jsonify(res)
         except PolicyError as exc:
             return _err(exc.status_code, str(exc))
+
+    @app.get("/api/cloud/rooms/available")
+    def cloud_rooms_available():
+        cur_room = request.args.get("room", "").strip().upper()
+        pub_ip = _client_ip()
+        det_wifi = wifi_room_for_ip(pub_ip) if pub_ip else ""
+        pol = admin.public_policies()
+        rooms = hub.list_available_rooms(current_room=cur_room, detected_room=det_wifi, admin_mgr=admin)
+        return jsonify({
+            "ok": True,
+            "current_room": cur_room,
+            "detected_wifi_room": det_wifi,
+            "detected_wifi_display_name": hub.get_room_display_name(det_wifi) if det_wifi else "",
+            "client_ip": pub_ip,
+            "default_org_room": pol.get("default_org_room", ""),
+            "default_org_name": pol.get("default_org_name", ""),
+            "rooms": rooms,
+        })
 
     @app.post("/api/cloud/keys")
     def cloud_update_keys():
@@ -1053,7 +1133,7 @@ def create_lanshare_ui_app(
         avatar_val = sanitize_avatar_url(body.get("avatar_url")) if has_avatar else None
         has_about = "about" in body
         about_val = (str(body.get("about") or "").strip()[:140] or "Available on LANShare") if has_about else None
-        hub.rename_peer(room, cid, name, avatar_url=avatar_val, about=about_val)
+        hub.rename_peer(room, cid, name, avatar_url=avatar_val, about=about_val, client_ip=_client_ip(), admin_mgr=admin)
         return jsonify({
             "ok": True,
             "display_name": name,
@@ -1089,10 +1169,15 @@ def create_lanshare_ui_app(
                     "groups": [],
                     "rtc_signals": [],
                 }), 403
+        pub_ip = _client_ip()
+        det_wifi = wifi_room_for_ip(pub_ip) if pub_ip else ""
         state = hub.get_room_state(room, cid, admin_mgr=admin)
         state["cloud_mode"] = True
         state["ui_version"] = ui_version
         state["policies"] = admin.public_policies()
+        state["detected_wifi_room"] = det_wifi
+        state["detected_wifi_display_name"] = hub.get_room_display_name(det_wifi) if det_wifi else ""
+        state["client_ip"] = pub_ip
         state["rtc_signals"] = hub.pop_rtc_signals(room, cid) if cid else []
         return jsonify(state)
 
@@ -1103,8 +1188,8 @@ def create_lanshare_ui_app(
         cid = str(body.get("client_id") or "").strip()
         sname = str(body.get("sender_name") or "Device").strip()
         text = str(body.get("text") or "").strip()
-        voice = str(body.get("voice_b64") or "").strip()
-        recipient_id = str(body.get("recipient_id") or "").strip()
+        voice = _clean_voice_b64(body.get("voice_b64") or "")
+        recipient_id = sanitize_client_id(body.get("recipient_id") or "")
         group_id = str(body.get("group_id") or "").strip()
         e2ee = body.get("e2ee") if isinstance(body.get("e2ee"), dict) else None
         has_ct = bool(e2ee and e2ee.get("ct"))
@@ -1122,19 +1207,19 @@ def create_lanshare_ui_app(
             extra_meta = {"call_mode": str(body.get("call_mode") or "video")}
         elif kind == "meet":
             extra_meta = {
-                "meet_code": str(body.get("meet_code") or "").strip().upper()[:16],
+                "meet_code": re.sub(r"[^A-Za-z0-9\-]", "", str(body.get("meet_code") or "").strip().upper())[:16],
                 "meet_title": str(body.get("meet_title") or "Group Meeting").strip()[:80],
             }
         try:
             entry = hub.add_message(
                 room_code=room,
-                sender_id=cid,
+                sender_id=sanitize_client_id(cid),
                 sender_name=sname,
                 text=text,
                 voice_b64=voice,
                 voice_mime=str(body.get("voice_mime") or "audio/webm"),
-                voice_sec=float(body.get("voice_sec") or 0.0),
-                reply_to=body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None,
+                voice_sec=_safe_float(body.get("voice_sec"), 0.0),
+                reply_to=_clean_reply_to(body.get("reply_to")),
                 kind=kind,
                 file_meta=extra_meta,
                 recipient_id=recipient_id,
@@ -1512,6 +1597,35 @@ def create_lanshare_ui_app(
         except ValueError as exc:
             return _err(400, str(exc))
 
+    @app.get("/api/cloud/download/<file_id>/info")
+    def cloud_download_info(file_id: str):
+        meta = hub.get_file_meta(file_id)
+        if not meta:
+            return _err(404, "File expired or not found.")
+        return jsonify({
+            "ok": True,
+            "file_id": file_id,
+            "filename": meta.get("filename", "file.bin"),
+            "mime": meta.get("mime", "application/octet-stream"),
+            "size_bytes": int(meta.get("stored_bytes") or meta.get("size_bytes") or 0),
+            "total_chunks": int(meta.get("total_chunks") or 1),
+            "e2ee_file": bool(meta.get("e2ee_file", False)),
+        })
+
+    @app.get("/api/cloud/download/<file_id>/chunk/<int:chunk_idx>")
+    def cloud_download_chunk(file_id: str, chunk_idx: int):
+        data = hub.get_file_chunk(file_id, chunk_idx)
+        if data is None:
+            return _err(404, "Chunk expired or not found.")
+        return Response(
+            data,
+            mimetype="application/octet-stream",
+            headers={
+                "Content-Length": str(len(data)),
+                "Cache-Control": "private, max-age=300",
+            },
+        )
+
     @app.get("/api/cloud/download/<file_id>")
     def cloud_download(file_id: str):
         f = hub.get_file(file_id)
@@ -1524,7 +1638,7 @@ def create_lanshare_ui_app(
                 if chunk:
                     yield chunk
 
-        fname = f["filename"].replace('"', "")
+        fname = f["filename"].replace('"', "").replace("\r", "").replace("\n", "")
         inline = request.args.get("inline") == "1"
         mime = f.get("mime") or "application/octet-stream"
         if not f.get("e2ee_file") and mime == "application/octet-stream":
@@ -1660,7 +1774,7 @@ def create_lanshare_ui_app(
                 text=str(body.get("text") or ""),
                 media_url=str(body.get("media_url") or ""),
                 media_mime=str(body.get("media_mime") or ""),
-                media_dur=float(body.get("media_dur") or 0.0),
+                media_dur=_safe_float(body.get("media_dur"), 0.0),
                 media_file_id=str(body.get("media_file_id") or ""),
                 bg_color=str(body.get("bg_color") or "#008069"),
                 privacy_mode=str(body.get("privacy_mode") or "all"),
@@ -1945,6 +2059,9 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/mode")
     def set_mode():
+        guard = _require_local_host()
+        if guard:
+            return guard
         body = _jbody()
         mode = str(body.get("mode") or "")
         if mode not in ("lan", "wifi"):
@@ -1967,6 +2084,7 @@ def create_lanshare_ui_app(
         net = net_cache["net"]
         return jsonify({
             "selected_mode": mode,
+            "wifi_ssid": _detect_windows_wifi_ssid(force=force),
             "network": net,
             "network_alert": _compute_alert(mode, net),
         })
@@ -1978,9 +2096,22 @@ def create_lanshare_ui_app(
         net = net_cache["net"]
         return jsonify({
             "selected_mode": mode,
+            "wifi_ssid": _detect_windows_wifi_ssid(force=True),
             "network": net,
             "network_alert": _compute_alert(mode, net),
         })
+
+    @app.get("/local/lanshare/wifi/available")
+    def local_wifi_available():
+        force = request.args.get("refresh", "") in ("1", "true", "yes")
+        cur_ssid = _detect_windows_wifi_ssid(force=force)
+        networks = _list_windows_wifi_networks()
+        if cur_ssid and not any(n["ssid"].lower() == cur_ssid.lower() for n in networks):
+            networks.insert(0, {"ssid": cur_ssid, "signal": "", "connected": True})
+        else:
+            for n in networks:
+                n["connected"] = bool(cur_ssid and n["ssid"].lower() == cur_ssid.lower())
+        return jsonify({"ok": True, "current_ssid": cur_ssid, "networks": networks})
 
     @app.post("/local/lanshare/test-peer")
     def test_peer():
@@ -2192,6 +2323,13 @@ def create_lanshare_ui_app(
         fname = secure_filename(up.filename or "upload.bin") or "upload.bin"
         rx.save_dir.mkdir(parents=True, exist_ok=True)
         dest = rx.save_dir / fname
+        if dest.exists():
+            stem, suf = dest.stem, dest.suffix
+            n = 2
+            while (rx.save_dir / f"{stem}_{n}{suf}").exists():
+                n += 1
+            fname = f"{stem}_{n}{suf}"
+            dest = rx.save_dir / fname
         up.save(str(dest))
         size_b = dest.stat().st_size if dest.exists() else 0
         guessed_mime = up.mimetype or "application/octet-stream"
@@ -2264,6 +2402,9 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/send")
     def start_send():
+        guard = _require_local_host()
+        if guard:
+            return guard
         body = _jbody()
         resolved_targets, err_resp = _parse_targets(
             str(body.get("target_ip") or ""),
@@ -2398,7 +2539,7 @@ def create_lanshare_ui_app(
     def chat_send():
         body = _jbody()
         clean_text = str(body.get("text") or "").strip()
-        clean_voice = str(body.get("voice_b64") or "").strip()
+        clean_voice = _clean_voice_b64(body.get("voice_b64") or "")
         if not clean_text and not clean_voice:
             return _err(400, "Message text or voice note cannot be empty.")
         if len(clean_voice) > 4_000_000:
@@ -2407,7 +2548,7 @@ def create_lanshare_ui_app(
             str(body.get("target_ip") or ""),
             body.get("target_ips") or [],
             body.get("targets") or [],
-            int(body.get("port") or LANSHARE_TCP_PORT),
+            _safe_int(body.get("port"), LANSHARE_TCP_PORT),
         )
         if err_resp:
             return err_resp
@@ -2425,8 +2566,8 @@ def create_lanshare_ui_app(
             sender_name=profile_state["display_name"],
             voice_b64=clean_voice,
             voice_mime=str(body.get("voice_mime") or "audio/webm"),
-            voice_sec=float(body.get("voice_sec") or 0.0),
-            reply_to=body.get("reply_to") if isinstance(body.get("reply_to"), dict) else None,
+            voice_sec=_safe_float(body.get("voice_sec"), 0.0),
+            reply_to=_clean_reply_to(body.get("reply_to")),
         )
         return jsonify({
             "ok": entry["ok"],
@@ -2437,11 +2578,17 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/chat/clear")
     def chat_clear():
+        guard = _require_local_host()
+        if guard:
+            return guard
         rx.clear_messages()
         return jsonify({"ok": True})
 
     @app.post("/local/lanshare/chat/edit")
     def chat_edit():
+        guard = _require_local_host()
+        if guard:
+            return guard
         body = _jbody()
         mid = str(body.get("id") or "")
         text = str(body.get("text") or "")
@@ -2451,7 +2598,7 @@ def create_lanshare_ui_app(
         if not edit_message(msg_file, mid, text):
             return _err(404, "Message not found.")
         if targets:
-            tlist = [(str(t.get("ip", "")).strip(), int(t.get("port") or LANSHARE_TCP_PORT))
+            tlist = [(str(t.get("ip", "")).strip(), _safe_int(t.get("port"), LANSHARE_TCP_PORT))
                      for t in targets if str(t.get("ip", "")).strip()]
             if tlist:
                 send_chat_control(tlist, "edit", mid, text.strip())
@@ -2459,6 +2606,9 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/chat/delete")
     def chat_delete():
+        guard = _require_local_host()
+        if guard:
+            return guard
         body = _jbody()
         mid = str(body.get("id") or "")
         for_everyone = bool(body.get("for_everyone", False))
@@ -2466,7 +2616,7 @@ def create_lanshare_ui_app(
         if not delete_message(msg_file, mid):
             return _err(404, "Message not found.")
         if for_everyone and targets:
-            tlist = [(str(t.get("ip", "")).strip(), int(t.get("port") or LANSHARE_TCP_PORT))
+            tlist = [(str(t.get("ip", "")).strip(), _safe_int(t.get("port"), LANSHARE_TCP_PORT))
                      for t in targets if str(t.get("ip", "")).strip()]
             if tlist:
                 send_chat_control(tlist, "delete", mid)
@@ -2474,6 +2624,9 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/role")
     def set_role():
+        guard = _require_local_host()
+        if guard:
+            return guard
         body = _jbody()
         r = str(body.get("role") or "")
         if r not in ("both", "server", "client"):
@@ -2488,6 +2641,9 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/profile")
     def set_profile():
+        guard = _require_local_host()
+        if guard:
+            return guard
         body = _jbody()
         clean = str(body.get("display_name") or "").strip()[:40]
         if not clean:
@@ -2512,6 +2668,9 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/peer/state")
     def set_peer_state():
+        guard = _require_local_host()
+        if guard:
+            return guard
         body = _jbody()
         ip = str(body.get("ip") or "").strip()
         if not ip:
@@ -2519,7 +2678,7 @@ def create_lanshare_ui_app(
         with peers_lock:
             cur = saved_peers.get(ip, {
                 "ip": ip,
-                "port": int(body.get("port") or LANSHARE_TCP_PORT),
+                "port": _safe_int(body.get("port"), LANSHARE_TCP_PORT),
                 "hostname": str(body.get("hostname") or ip),
                 "transport": net_cache.get("selected_mode", "wifi"),
                 "last_seen": time.strftime("%H:%M"),
@@ -2541,6 +2700,9 @@ def create_lanshare_ui_app(
 
     @app.post("/local/lanshare/lock-pin")
     def set_lock_pin():
+        guard = _require_local_host()
+        if guard:
+            return guard
         body = _jbody()
         pin = str(body.get("pin") or "").strip()[:12]
         if not pin:
@@ -2550,7 +2712,11 @@ def create_lanshare_ui_app(
             try:
                 profile_file.parent.mkdir(parents=True, exist_ok=True)
                 profile_file.write_text(
-                    json.dumps({"display_name": profile_state["display_name"], "lock_pin": pin}),
+                    json.dumps({
+                        "display_name": profile_state["display_name"],
+                        "lock_pin": pin,
+                        "avatar_url": profile_state.get("avatar_url", ""),
+                    }),
                     encoding="utf-8",
                 )
             except OSError:
@@ -2603,12 +2769,13 @@ def create_lanshare_ui_app(
         })
 
     _wifi_ssid_cache: dict[str, Any] = {"ts": 0.0, "ssid": ""}
+    _NO_WIN_FLAG = 0x08000000 if os.name == "nt" else 0
 
-    def _detect_windows_wifi_ssid() -> str:
+    def _detect_windows_wifi_ssid(force: bool = False) -> str:
         if in_cloud or os.name != "nt":
             return ""
         now_m = time.monotonic()
-        if now_m - float(_wifi_ssid_cache["ts"]) < 15.0:
+        if not force and (now_m - float(_wifi_ssid_cache["ts"])) < 4.0:
             return str(_wifi_ssid_cache["ssid"])
         ssid = ""
         try:
@@ -2618,6 +2785,7 @@ def create_lanshare_ui_app(
                 text=True,
                 timeout=2.5,
                 check=False,
+                creationflags=_NO_WIN_FLAG,
             )
             for line in (res.stdout or "").splitlines():
                 stripped = line.strip()
@@ -2628,9 +2796,60 @@ def create_lanshare_ui_app(
                         break
         except Exception:  # noqa: BLE001
             ssid = ""
+        if not ssid:
+            try:
+                ps = subprocess.run(
+                    [
+                        "powershell", "-NoProfile", "-NonInteractive", "-Command",
+                        "(Get-NetConnectionProfile | Where-Object { $_.IPv4Connectivity -ne 'Disconnected' } | Select-Object -First 1 -ExpandProperty Name)",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=3.0,
+                    check=False,
+                    creationflags=_NO_WIN_FLAG,
+                )
+                val = (ps.stdout or "").strip().splitlines()[0].strip() if (ps.stdout or "").strip() else ""
+                if val and val.lower() not in ("unidentified network", "network"):
+                    ssid = val[:48]
+            except Exception:  # noqa: BLE001
+                pass
         _wifi_ssid_cache["ts"] = now_m
         _wifi_ssid_cache["ssid"] = ssid
         return ssid
+
+    def _list_windows_wifi_networks() -> list[dict[str, Any]]:
+        if in_cloud or os.name != "nt":
+            return []
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        try:
+            res = subprocess.run(
+                ["netsh", "wlan", "show", "networks", "mode=bssid"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+                creationflags=_NO_WIN_FLAG,
+            )
+            cur_ssid = ""
+            cur_sig = ""
+            for line in (res.stdout or "").splitlines():
+                s = line.strip()
+                if s.startswith("SSID ") and ":" in s:
+                    if cur_ssid and cur_ssid.lower() not in seen:
+                        seen.add(cur_ssid.lower())
+                        out.append({"ssid": cur_ssid[:48], "signal": cur_sig, "connected": False})
+                    cur_ssid = s.split(":", 1)[1].strip()
+                    cur_sig = ""
+                elif s.startswith("Signal") and ":" in s and not cur_sig:
+                    cur_sig = s.split(":", 1)[1].strip()
+            if cur_ssid and cur_ssid.lower() not in seen:
+                seen.add(cur_ssid.lower())
+                out.append({"ssid": cur_ssid[:48], "signal": cur_sig, "connected": False})
+        except Exception:  # noqa: BLE001
+            pass
+        return out
 
     @app.get("/local/lanshare/status")
     def status():

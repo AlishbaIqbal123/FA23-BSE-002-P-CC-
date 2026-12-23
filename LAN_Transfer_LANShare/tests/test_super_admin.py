@@ -254,3 +254,73 @@ def test_webrtc_dual_stream_and_track_state_signaling(tmp_path: Path):
     assert "startCall({ cam: true, screen: false })" in html
     assert "_collectLocalTrackMeta" in html and "_resolveRemoteVideoRole" in html and "_sendInstantTrackState" in html
     assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()
+
+
+def test_wifi_autodetect_available_rooms_and_admin_rename(tmp_path: Path):
+    state_file = str(tmp_path / "hub_state.json")
+    hub = InMemoryCloudHub(state_file=state_file)
+    admin = SuperAdminManager(state_file=tmp_path / "sa_state.json")
+    app = create_lanshare_ui_app(
+        base_dir=tmp_path / "app",
+        auto_start_rx=False,
+        cloud_mode=True,
+        cloud_hub=hub,
+        admin_mgr=admin,
+    )
+    c = app.test_client()
+    ap = ADMIN_API_PREFIX
+
+    # 1. Join from University IP -> auto-detects WIFI room A
+    uni_ip = "203.0.113.10"
+    home_ip = "198.51.100.55"
+    j_uni = c.post("/api/cloud/join", json={"display_name": "Phone"}, headers={"X-Forwarded-For": uni_ip}).get_json()
+    uni_room = j_uni["room"]
+    cid = j_uni["client_id"]
+    assert uni_room.startswith("WIFI-")
+    assert j_uni["detected_wifi_room"] == uni_room
+    assert j_uni["auto_detected"] is True
+
+    # 2. Admin logs in and renames the room via flags endpoint
+    tok = c.post(f"{ap}/login", json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD}).get_json()["token"]
+    auth_h = {"Authorization": f"Bearer {tok}"}
+    ren = c.post(f"{ap}/rooms/{uni_room}/flags", json={"display_name": "Uni Wi-Fi"}, headers=auth_h)
+    assert ren.status_code == 200
+    assert ren.get_json()["room"]["display_name"] == "Uni Wi-Fi"
+
+    # Verify persistence of display_name across hub state file reload
+    hub_reloaded = InMemoryCloudHub(state_file=state_file)
+    assert hub_reloaded.get_room_display_name(uni_room) == "Uni Wi-Fi"
+
+    # 3. User moves to Home IP while still polling old uni_room -> status reports new detected_wifi_room
+    st = c.get(f"/api/cloud/status?room={uni_room}&client_id={cid}", headers={"X-Forwarded-For": home_ip}).get_json()
+    home_room = st["detected_wifi_room"]
+    assert home_room.startswith("WIFI-")
+    assert home_room != uni_room
+    assert st["room_display_name"] == "Uni Wi-Fi"
+
+    # 4. Available Wi-Fi rooms endpoint lists both active rooms and marks detected Wi-Fi
+    avail = c.get(f"/api/cloud/rooms/available?room={uni_room}", headers={"X-Forwarded-For": home_ip}).get_json()
+    assert avail["ok"] is True
+    assert avail["detected_wifi_room"] == home_room
+    codes = {r["code"]: r for r in avail["rooms"]}
+    assert uni_room in codes and codes[uni_room]["display_name"] == "Uni Wi-Fi"
+    assert home_room in codes and codes[home_room]["is_detected_wifi"] is True
+
+    # 5. Admin clears room name
+    clr = c.post(f"{ap}/rooms/{uni_room}/flags", json={"display_name": ""}, headers=auth_h)
+    assert clr.status_code == 200
+    assert clr.get_json()["room"]["display_name"] == ""
+
+    # 6. Frontend UI includes Wi-Fi Switcher modal, Admin Rename modal, and auto-detect flags
+    html = (Path(__file__).resolve().parent.parent / "web" / "lanshare.html").read_text(encoding="utf-8")
+    for token in (
+        "wifi-switch-modal",
+        "sa-rename-modal",
+        "openWifiSwitchModal",
+        "loadAvailableWifiRooms",
+        "saSubmitRenameRoom",
+        "_formatWifiDisplayLabel",
+        "cloudRoomHydratedOnly",
+    ):
+        assert token in html
+    assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()

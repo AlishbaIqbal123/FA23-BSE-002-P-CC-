@@ -346,9 +346,86 @@
           <div id="sa-rm-title" class="card-title">Inspect Room</div>
           <div id="sa-rm-sub" class="metric-sub">--</div>
         </div>
-        <button class="icon-btn" onclick="closeSaRoomModal()">&#10005;</button>
+        <div class="row" style="gap:6px;">
+          <button id="sa-rm-rename-btn" class="btn secondary sm" onclick="saRenameFromInspector()">Rename</button>
+          <button class="icon-btn" onclick="closeSaRoomModal()">&#10005;</button>
+        </div>
       </div>
       <div id="sa-rm-body" style="display:flex;flex-direction:column;gap:12px;"></div>
+    </div>
+  </div>
+
+  <!-- Super Admin Rename Room Modal -->
+  <div id="sa-rename-modal" class="modal-backdrop" onclick="if(event.target===this) closeSaRenameModal()">
+    <div class="modal-card" style="width:min(440px,94vw);">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Rename Room / Wi-Fi Network</div>
+          <div id="sa-rename-code-lbl" class="metric-sub">Room --</div>
+        </div>
+        <button class="icon-btn" onclick="closeSaRenameModal()">&#10005;</button>
+      </div>
+      <input id="sa-rename-input" maxlength="48" placeholder="Friendly Wi-Fi / Organization name (e.g. Home Wi-Fi)" onkeydown="if(event.key==='Enter') saSubmitRenameRoom(false)" />
+      <div class="metric-sub">Syncs immediately to every connected device in this room. Leave blank or click Clear to reset to the room code.</div>
+      <div class="row" style="justify-content:space-between;margin-top:6px;">
+        <button class="btn secondary sm" onclick="saSubmitRenameRoom(true)">Clear Name</button>
+        <div class="row" style="gap:6px;">
+          <button class="btn secondary" onclick="closeSaRenameModal()">Cancel</button>
+          <button class="btn" onclick="saSubmitRenameRoom(false)">Save Name</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Switch & Manage Wi-Fi Network Modal -->
+  <div id="wifi-switch-modal" class="modal-backdrop" onclick="if(event.target===this) closeWifiSwitchModal()">
+    <div class="modal-card" style="width:min(500px,95vw);">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Wi-Fi Networks &amp; Switch</div>
+          <div id="wifi-modal-sub" class="metric-sub">Detecting your current network...</div>
+        </div>
+        <div class="row" style="gap:6px;">
+          <button class="btn secondary sm" onclick="loadAvailableWifiRooms(true)">Refresh</button>
+          <button class="icon-btn" onclick="closeWifiSwitchModal()">&#10005;</button>
+        </div>
+      </div>
+
+      <div id="wifi-autodetect-banner" class="alert info" style="display:none;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div id="wifi-autodetect-text" style="font-size:0.8rem;flex:1;min-width:160px;"></div>
+        <button class="btn sm" onclick="switchToAutoDetectedWifi()">Use My Current Wi-Fi</button>
+      </div>
+
+      <div class="wifi-modal-section">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="font-weight:700;font-size:0.84rem;">Current Network &amp; Rename</div>
+          <code id="wifi-modal-cur-code" style="font-size:0.75rem;">--</code>
+        </div>
+        <div class="row" style="gap:6px;">
+          <input id="wifi-rename-input" style="flex:1;" maxlength="48" placeholder="Set friendly Wi-Fi name (e.g. Home Wi-Fi)" onkeydown="if(event.key==='Enter') saveWifiRenameFromModal(false)" />
+          <button class="btn sm" onclick="saveWifiRenameFromModal(false)">Save</button>
+          <button class="btn secondary sm" onclick="saveWifiRenameFromModal(true)" title="Clear custom Wi-Fi name">Reset</button>
+        </div>
+        <div class="metric-sub" style="font-size:0.72rem;">Browsers hide router Wi-Fi names for privacy. Naming your network once syncs it to everyone on this Wi-Fi.</div>
+      </div>
+
+      <div class="wifi-modal-section">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <div style="font-weight:700;font-size:0.84rem;">Active / Available Wi-Fi Networks</div>
+          <span id="wifi-avail-count" class="metric-sub">Loading...</span>
+        </div>
+        <div id="wifi-avail-list" class="wifi-room-list">
+          <div class="metric-sub">Scanning active networks...</div>
+        </div>
+      </div>
+
+      <div class="wifi-modal-section">
+        <div style="font-weight:700;font-size:0.84rem;">Join by Room / Invite Code</div>
+        <div class="row" style="gap:6px;">
+          <input id="wifi-custom-code-input" style="flex:1;text-transform:uppercase;" maxlength="12" placeholder="Enter room code (e.g. WIFI-AB12 or TEAM1)" onkeydown="if(event.key==='Enter') joinCustomWifiCodeFromModal()" />
+          <button class="btn secondary sm" onclick="joinCustomWifiCodeFromModal()">Join</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -1182,7 +1259,7 @@
       </div>
 
       <div id="cloud-room-bar" class="cloud-room-bar">
-        <span class="wifi-label-wrap" onclick="renameCloudRoomPrompt()" title="Tap to set your real Wi-Fi name (shown to everyone on this Wi-Fi)">
+        <span class="wifi-label-wrap" onclick="openWifiSwitchModal(true)" title="Tap to view or rename your Wi-Fi network">
           <span style="font-weight:700;">Wi-Fi:</span>
           <code id="cloud-room-code">--</code>
           <span class="wifi-edit-ico" aria-label="Rename Wi-Fi">&#9998;</span>
@@ -1190,7 +1267,7 @@
         <div class="row" style="gap:4px;">
           <button class="btn secondary sm" onclick="openMeetLauncherModal()" title="Start or Join a Meeting">Meet</button>
           <button class="btn secondary sm" onclick="copyCloudRoomLink()">Invite</button>
-          <button class="btn secondary sm" onclick="switchCloudRoomPrompt()">Switch</button>
+          <button class="btn secondary sm" onclick="openWifiSwitchModal(false)">Switch</button>
         </div>
       </div>
 
@@ -1440,6 +1517,10 @@
           <!-- Room Frozen / Locked Notice (Cloud Mode) -->
           <div id="chat-frozen-banner" class="alert warn" style="display:none;margin:10px 18px 0;">
             <span id="chat-frozen-text">This room is currently frozen (read-only) by Super Admin.</span>
+          </div>
+          <!-- Local Network / LAN Cable Alert Banner -->
+          <div id="chat-net-alert-banner" class="alert warn" style="display:none;margin:10px 18px 0;">
+            <span id="chat-net-alert-text"></span>
           </div>
 
           <!-- Messages Stream with Strictly Local-Only Wallpaper Layer -->
@@ -1813,11 +1894,18 @@
 
           <!-- Sub-tab 2: Rooms Manager -->
           <div id="sa-tab-rooms" class="sa-panel">
+            <div id="sa-my-net-bar" class="alert info" style="display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="min-width:0;flex:1;">
+                <strong>Your Current Network:</strong> <span id="sa-my-net-text">Detecting...</span>
+              </div>
+              <button class="btn secondary sm" onclick="saSwitchTab('policies')">Configure Org Room</button>
+            </div>
             <div class="card">
               <div class="card-title">Create Managed Room</div>
               <div class="row">
-                <input id="sa-new-room-code" style="width:150px;" placeholder="Code (auto if blank)" maxlength="12" />
-                <input id="sa-new-room-desc" style="flex:1;min-width:180px;" placeholder="Description (optional)" maxlength="160" />
+                <input id="sa-new-room-code" style="width:140px;" placeholder="Code (auto if blank)" maxlength="12" />
+                <input id="sa-new-room-name" style="width:180px;" placeholder="Display Name (e.g. Office Wi-Fi)" maxlength="48" />
+                <input id="sa-new-room-desc" style="flex:1;min-width:160px;" placeholder="Description (optional)" maxlength="160" />
                 <label class="row" style="font-size:0.8rem;gap:4px;"><input id="sa-new-room-locked" type="checkbox" /> Locked</label>
                 <label class="row" style="font-size:0.8rem;gap:4px;"><input id="sa-new-room-frozen" type="checkbox" /> Frozen</label>
                 <button class="btn sm" onclick="saCreateRoom()">Create Room</button>
@@ -1952,7 +2040,14 @@
                 <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;font-weight:600;">Message Rate Limit (per min/user)
                   <input id="sa-pol-rate" type="number" min="5" max="600" />
                 </label>
+                <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;font-weight:600;">Organization Default Room (Multi-Building Auto-Join)
+                  <input id="sa-pol-org-room" placeholder="e.g. CAMPUS-HQ (blank = IP-based Wi-Fi room)" maxlength="12" />
+                </label>
+                <label style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;font-weight:600;">Organization Display Name
+                  <input id="sa-pol-org-name" placeholder="e.g. Acme Corp Main Wi-Fi" maxlength="48" />
+                </label>
               </div>
+              <div class="metric-sub" style="margin-top:4px;">When Organization Default Room is set, all users across different buildings, routers, or dual-stack IPv4/IPv6 connections automatically land in the same verified organizational room without entering codes or scanning QR codes.</div>
             </div>
 
             <div class="card">
@@ -2186,6 +2281,7 @@
           }
         } catch (e) {}
         if (!myKeyEnv || !myKeyEnv.iv || !myKeyEnv.ct || !myKeyEnv.from_pub) return null;
+        if (myKeyEnv.key_version && Number(myKeyEnv.key_version) !== Number(keyVersion || 1)) return null;
         try {
           const wrapKey = await this.deriveSharedAesKey(myKeyEnv.from_pub, `grp-wrap:${cloudClientId}`);
           if (!wrapKey) return null;
@@ -2264,6 +2360,16 @@
         const key = await this._deriveBackupKey(pin, salt, Number(enc.iter || 120000));
         const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
         return JSON.parse(new TextDecoder().decode(pt));
+      },
+
+      async deriveBackupAuthToken(email, pin) {
+        const cleanEmail = String(email || '').trim().toLowerCase();
+        const data = new TextEncoder().encode(`lanshare-backup-auth-v1:${cleanEmail}:${String(pin || '')}`);
+        if (crypto?.subtle) {
+          const dig = await crypto.subtle.digest('SHA-256', data);
+          return Array.from(new Uint8Array(dig)).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+        return String(pin || '');
       },
     };
 
@@ -2569,15 +2675,89 @@
       return '';
     }
 
-    async function _decryptMediaBlob(m) {
-      if (!m || !m.download_url) throw new Error('File link unavailable.');
-      await E2EE.init();
-      const r = await fetch(m.download_url, { cache: 'no-store' });
+    function _evictDecryptedMedia(id) {
+      const entry = decryptedMediaCache.get(id);
+      if (entry && entry.url && entry.url.startsWith('blob:')) {
+        try { URL.revokeObjectURL(entry.url); } catch (e) {}
+      }
+      decryptedMediaCache.delete(id);
+    }
+
+    function _extractCloudFileId(url) {
+      const m = String(url || '').match(/^\/api\/cloud\/download\/([A-Za-z0-9._-]+)/);
+      return m ? m[1] : '';
+    }
+
+    async function _fetchCloudFileBuffer(downloadUrl) {
+      const fid = _extractCloudFileId(downloadUrl);
+      if (fid) {
+        try {
+          const infoRes = await fetch(`/api/cloud/download/${encodeURIComponent(fid)}/info`, { cache: 'no-store' });
+          if (infoRes.ok) {
+            const info = await infoRes.json();
+            const totalChunks = Number(info.total_chunks || 1);
+            const sizeBytes = Number(info.size_bytes || 0);
+            if (totalChunks > 1 || sizeBytes > 3500000) {
+              const parts = new Array(totalChunks);
+              const queue = Array.from({ length: totalChunks }, (_, i) => i);
+              let totalLen = 0;
+              async function dlWorker() {
+                while (queue.length) {
+                  const idx = queue.shift();
+                  const cr = await fetch(`/api/cloud/download/${encodeURIComponent(fid)}/chunk/${idx}`, { cache: 'no-store' });
+                  if (!cr.ok) throw new Error(cr.status === 404 ? 'File chunk expired or not found (404).' : `Chunk download failed (HTTP ${cr.status}).`);
+                  const buf = new Uint8Array(await cr.arrayBuffer());
+                  parts[idx] = buf;
+                  totalLen += buf.byteLength;
+                }
+              }
+              await Promise.all(Array.from({ length: Math.min(3, totalChunks) }, dlWorker));
+              const out = new Uint8Array(totalLen);
+              let off = 0;
+              for (const p of parts) {
+                out.set(p, off);
+                off += p.byteLength;
+              }
+              return out.buffer;
+            }
+          }
+        } catch (e) {
+          if (String(e?.message || '').includes('404')) throw e;
+        }
+      }
+      const r = await fetch(downloadUrl, { cache: 'no-store' });
       if (!r.ok) {
         const msg = r.status === 404 ? 'File expired or not found on server (404).' : `Download failed (HTTP ${r.status}).`;
         throw new Error(msg);
       }
-      const cipherBuf = await r.arrayBuffer();
+      return await r.arrayBuffer();
+    }
+
+    async function downloadPlainCloudFile(msgId, fallbackUrl = '', fallbackName = 'download') {
+      const m = msgId ? findMsgById(msgId) : null;
+      const dlUrl = m?.download_url || fallbackUrl;
+      const fname = m?.file_name || fallbackName || 'download';
+      const mime = inferFileMime(fname, m?.file_mime || '');
+      if (!dlUrl || !isSafeLocalUrl(dlUrl)) return notify('Download Error', 'File link unavailable.', 'err');
+      try {
+        notify('Downloading File', `Downloading ${fname}...`, 'info', 2500);
+        const buf = await _fetchCloudFileBuffer(dlUrl);
+        const blob = new Blob([buf], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fname;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      } catch (e) {
+        notify('Download Error', String(e?.message || e), 'err', 4000);
+      }
+    }
+
+    async function _decryptMediaBlob(m) {
+      if (!m || !m.download_url) throw new Error('File link unavailable.');
+      await E2EE.init();
+      const cipherBuf = await _fetchCloudFileBuffer(m.download_url);
       let aesKey = null;
       if (m.conv_type === 'group' || m.group_id) {
         const gid = m.group_id || m.conv_id;
@@ -2830,6 +3010,27 @@
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function jsAttr(s) {
+      return String(s ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '&quot;')
+        .replace(/\r/g, '\\r')
+        .replace(/\n/g, '\\n')
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/&/g, '&amp;');
+    }
+
+    function isSafeB64(s) {
+      return typeof s === 'string' && s.length > 0 && /^[A-Za-z0-9+/=\s]+$/.test(s);
+    }
+
+    function isSafeLocalUrl(u) {
+      const s = String(u || '').trim();
+      return Boolean(s && (s.startsWith('/') || s.startsWith('blob:') || s.startsWith('data:')));
     }
 
     function initials(name) {
@@ -3403,7 +3604,7 @@
       }
       if (removedIds.length) {
         markCloudMsgsDeleted(removedIds);
-        removedIds.forEach(rid => { decryptedMediaCache.delete(rid); LocalMediaDB.del(rid).catch(() => {}); });
+        removedIds.forEach(rid => { _evictDecryptedMedia(rid); LocalMediaDB.del(rid).catch(() => {}); });
       }
       unreadByConv.delete(gid);
     }
@@ -3464,7 +3665,7 @@
             }
           }
           markCloudMsgsDeleted(removedIds);
-          removedIds.forEach(rid => { decryptedMediaCache.delete(rid); LocalMediaDB.del(rid).catch(() => {}); });
+          removedIds.forEach(rid => { _evictDecryptedMedia(rid); LocalMediaDB.del(rid).catch(() => {}); });
           await fetch('/api/cloud/chat/clear', {
             method: 'POST',
             headers: {'Content-Type':'application/json'},
@@ -3959,15 +4160,16 @@
         }
         const tm = lm ? lm.ts : (p.isGroup ? 'Group' : (isOffline ? (p.last_seen || 'Offline') : (isCloudMode ? 'Online' : (p.transport === 'lan' ? 'LAN' : 'Wi-Fi'))));
         const safeId = esc(p.ip);
+        const jsId = jsAttr(p.ip);
         return `
           <div class="chat-row ${on ? 'selected' : ''}${isBulk ? ' bulk-selected' : ''}"
                data-chat-id="${safeId}"
-               onpointerdown="onChatRowPointerDown(event, '${safeId}')"
+               onpointerdown="onChatRowPointerDown(event, '${jsId}')"
                onpointermove="onChatRowPointerMove(event)"
                onpointerup="onChatRowPointerUp()"
                onpointercancel="onChatRowPointerUp()"
-               oncontextmenu="onChatRowContextMenu(event, '${safeId}')"
-               onclick="onChatRowClick(event, '${safeId}')">
+               oncontextmenu="onChatRowContextMenu(event, '${jsId}')"
+               onclick="onChatRowClick(event, '${jsId}')">
             <div class="chat-row-avatar">
               <span class="avatar-circle${p.isGroup ? ' grp' : ''}">${p.isGroup ? esc(initials(p.hostname)) : avatarInnerHtml(p.hostname, p.avatar_url)}</span>
               ${isBulk ? '<span class="chat-sel-check">&#10003;</span>' : ((p.manual || isOffline || p.isGroup) ? '' : '<span class="online-dot"></span>')}
@@ -4439,15 +4641,16 @@
       const senderTopHtml = (isGroupChat && !isOut)
         ? `<div class="msg-sender-lbl" style="color:${_senderColor(m.sender_id)};">${who}</div>`
         : '';
+      const jsMid = jsAttr(m.id);
       const replyHtml = m.reply_to
-        ? `<div class="reply-quote" onclick="scrollToMessage('${esc(m.reply_to.id || '')}')">
+        ? `<div class="reply-quote" onclick="scrollToMessage('${jsAttr(m.reply_to.id || '')}')">
              <div class="reply-quote-who">${esc(m.reply_to.sender || 'Message')}</div>
              <div class="reply-quote-txt">${esc(m.reply_to.text || '')}</div>
            </div>`
         : '';
       const mime = /^audio\/[a-z0-9.+-]+$/i.test(m.voice_mime || '') ? m.voice_mime : 'audio/webm';
-      const audioHtml = m.voice_b64
-        ? `<audio controls preload="metadata" class="voice-audio" onplay="markVoiceMsgPlayed('${esc(m.id)}')" src="data:${mime};base64,${m.voice_b64}"></audio>`
+      const audioHtml = isSafeB64(m.voice_b64)
+        ? `<audio controls preload="metadata" class="voice-audio" onplay="markVoiceMsgPlayed('${jsMid}')" src="data:${mime};base64,${m.voice_b64}"></audio>`
         : '';
       let bodyHtml = esc(m.text) + audioHtml;
       if (m.kind === 'admin_notice') {
@@ -4476,8 +4679,8 @@
               </div>
             </div>
             <div class="row" style="gap:6px;margin-top:8px;">
-              <button class="btn sm" style="flex:1;justify-content:center;" onclick="openMeetLobbyByCode('${esc(mc)}')">Join Meeting</button>
-              <button class="btn secondary sm" onclick="copyMeetJoinLink('${esc(mc)}')">Copy Link</button>
+              <button class="btn sm" style="flex:1;justify-content:center;" onclick="openMeetLobbyByCode('${jsAttr(mc)}')">Join Meeting</button>
+              <button class="btn secondary sm" onclick="copyMeetJoinLink('${jsAttr(mc)}')">Copy Link</button>
             </div>
           </div>`;
       } else if (m.kind === 'call') {
@@ -4501,15 +4704,19 @@
         const isEncFile = Boolean(m.e2ee_file && m.file_iv);
         const captionTxt = extractFileCaption(m);
         const mediaSrc = _inlineMediaUrl(m);
-        const dlHref = m.file_b64
+        const safeDlUrl = isSafeLocalUrl(m.download_url) ? m.download_url : '';
+        const dlHref = isSafeB64(m.file_b64)
           ? `data:${esc(fmime)};base64,${m.file_b64}`
-          : (m.download_url ? esc(m.download_url) : '');
+          : (safeDlUrl ? esc(safeDlUrl) : '');
+        const useChunkedPlainDl = Boolean(!isEncFile && !m.file_b64 && _extractCloudFileId(safeDlUrl) && totalBytes > 3500000);
         const dlBtnHtml = isEncFile
-          ? `<button class="file-dl-btn" style="border:none;cursor:pointer;" onclick="downloadEncryptedCloudFile('${esc(m.id)}')">Decrypt &amp; Download</button>`
-          : (dlHref ? `<a class="file-dl-btn" href="${dlHref}" download="${esc(fname)}">Download</a>` : '');
-        const imgMatch = fcnt === 1 && isImageFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(m.download_url)));
-        const vidMatch = fcnt === 1 && isVideoFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(m.download_url)));
-        const audMatch = fcnt === 1 && isAudioFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(m.download_url)));
+          ? `<button class="file-dl-btn" style="border:none;cursor:pointer;" onclick="downloadEncryptedCloudFile('${jsMid}')">Decrypt &amp; Download</button>`
+          : (useChunkedPlainDl
+            ? `<button class="file-dl-btn" style="border:none;cursor:pointer;" onclick="downloadPlainCloudFile('${jsMid}')">Download</button>`
+            : (dlHref ? `<a class="file-dl-btn" href="${dlHref}" download="${esc(fname)}">Download</a>` : ''));
+        const imgMatch = fcnt === 1 && isImageFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(safeDlUrl)));
+        const vidMatch = fcnt === 1 && isVideoFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(safeDlUrl)));
+        const audMatch = fcnt === 1 && isAudioFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(safeDlUrl)));
 
         if (imgMatch) {
           isMediaBubble = true;
@@ -4520,19 +4727,21 @@
           const stampHtml = `<span class="wa-media-stamp">${esc(m.ts || '')}${lockTag}${check}</span>`;
           if (mediaSrc) {
             bodyHtml = `
-              <div class="wa-media-wrap" onclick="openMediaLightbox('${esc(m.id)}')">
+              <div class="wa-media-wrap" onclick="openMediaLightbox('${jsMid}')">
                 <img class="wa-media-img" src="${esc(mediaSrc)}" alt="${esc(fname)}" loading="lazy" />
                 ${captionTxt ? '' : stampHtml}
                 ${isEncFile
-                  ? `<button class="wa-media-dl-fab" title="Decrypt &amp; Download ${esc(fname)}" onclick="event.stopPropagation(); downloadEncryptedCloudFile('${esc(m.id)}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>`
-                  : (dlHref ? `<a class="wa-media-dl-fab" href="${dlHref}" download="${esc(fname)}" title="Download ${esc(fname)}" onclick="event.stopPropagation()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>` : '')}
+                  ? `<button class="wa-media-dl-fab" title="Decrypt &amp; Download ${esc(fname)}" onclick="event.stopPropagation(); downloadEncryptedCloudFile('${jsMid}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>`
+                  : (useChunkedPlainDl
+                    ? `<button class="wa-media-dl-fab" title="Download ${esc(fname)}" onclick="event.stopPropagation(); downloadPlainCloudFile('${jsMid}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>`
+                    : (dlHref ? `<a class="wa-media-dl-fab" href="${dlHref}" download="${esc(fname)}" title="Download ${esc(fname)}" onclick="event.stopPropagation()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>` : ''))}
               </div>
               ${captionTxt ? `<div class="wa-media-caption">${esc(captionTxt)}</div>` : ''}`;
           } else {
             const loadingNow = !cacheEntry || cacheEntry.status === 'loading';
             const isErr = cacheEntry && cacheEntry.status === 'error';
             bodyHtml = `
-              <div class="wa-media-placeholder" onclick="loadEncryptedMediaOnDemand('${esc(m.id)}')">
+              <div class="wa-media-placeholder" onclick="loadEncryptedMediaOnDemand('${jsMid}')">
                 <div class="wa-media-ph-ico">
                   ${loadingNow ? '<span class="wa-spinner"></span>' : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>'}
                 </div>
@@ -4552,14 +4761,16 @@
               <div class="wa-media-foot">
                 <span class="wa-media-foot-name">${esc(fname)} &middot; ${szLabel}</span>
                 ${isEncFile
-                  ? `<button class="wa-media-foot-dl" onclick="downloadEncryptedCloudFile('${esc(m.id)}')">Save</button>`
-                  : (dlHref ? `<a class="wa-media-foot-dl" href="${dlHref}" download="${esc(fname)}">Save</a>` : '')}
+                  ? `<button class="wa-media-foot-dl" onclick="downloadEncryptedCloudFile('${jsMid}')">Save</button>`
+                  : (useChunkedPlainDl
+                    ? `<button class="wa-media-foot-dl" onclick="downloadPlainCloudFile('${jsMid}')">Save</button>`
+                    : (dlHref ? `<a class="wa-media-foot-dl" href="${dlHref}" download="${esc(fname)}">Save</a>` : ''))}
               </div>`;
           } else {
             const cacheEntry = decryptedMediaCache.get(m.id);
             const loadingNow = cacheEntry && cacheEntry.status === 'loading';
             bodyHtml = `
-              <div class="wa-media-placeholder" onclick="loadEncryptedMediaOnDemand('${esc(m.id)}')">
+              <div class="wa-media-placeholder" onclick="loadEncryptedMediaOnDemand('${jsMid}')">
                 <div class="wa-media-ph-ico">
                   ${loadingNow ? '<span class="wa-spinner"></span>' : '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>'}
                 </div>
@@ -4601,19 +4812,19 @@
       return `
         <div class="msg-row ${isOut ? 'out' : 'in'}${isNew ? ' msg-new' : ''}${isMediaBubble ? ' has-media' : ''}${isSelMsg ? ' msg-selected' : ''}"
              data-msg-id="${safeMid}"
-             onpointerdown="onMsgRowPointerDown(event, '${safeMid}')"
+             onpointerdown="onMsgRowPointerDown(event, '${jsMid}')"
              onpointermove="onMsgRowPointerMove(event)"
              onpointerup="onMsgRowPointerUp()"
              onpointercancel="onMsgRowPointerUp()"
-             oncontextmenu="onMsgRowContextMenu(event, '${safeMid}')"
-             onclick="onMsgRowClick(event, this, '${safeMid}')">
+             oncontextmenu="onMsgRowContextMenu(event, '${jsMid}')"
+             onclick="onMsgRowClick(event, this, '${jsMid}')">
           <div class="msg-bubble${isMediaBubble ? ' media-bubble' : ''}">${senderTopHtml}${replyHtml}${bodyHtml}</div>
           <div class="msg-meta"><span>${who}</span><span>${esc(m.ts || '')}${editedTag}${lockTag}${check}</span></div>
           <div class="msg-actions">
-            <button class="msg-act-btn" onclick="startReply('${safeMid}')">Reply</button>
-            <button class="msg-act-btn" onclick="openForwardModal('${safeMid}')">Forward</button>
-            ${canEdit ? `<button class="msg-act-btn" onclick="startEdit('${safeMid}')">Edit</button>` : ''}
-            <button class="msg-act-btn del" onclick="deleteMsgUI('${safeMid}')">Delete</button>
+            <button class="msg-act-btn" onclick="startReply('${jsMid}')">Reply</button>
+            <button class="msg-act-btn" onclick="openForwardModal('${jsMid}')">Forward</button>
+            ${canEdit ? `<button class="msg-act-btn" onclick="startEdit('${jsMid}')">Edit</button>` : ''}
+            <button class="msg-act-btn del" onclick="deleteMsgUI('${jsMid}')">Delete</button>
           </div>
         </div>`;
     }
@@ -4833,12 +5044,17 @@
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         return notify('Microphone Unavailable', 'Browser microphone access is not available.', 'err');
       }
+      let stream = null;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         voiceChunks = [];
         voiceDiscard = false;
-        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
-        mediaRec = new MediaRecorder(stream, { mimeType });
+        const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+        const chosenMime = (typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function')
+          ? (candidates.find(t => MediaRecorder.isTypeSupported(t)) || '')
+          : '';
+        mediaRec = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+        const finalMime = (mediaRec.mimeType || chosenMime || 'audio/webm').split(';')[0];
         mediaRec.ondataavailable = (e) => { if (e.data && e.data.size > 0) voiceChunks.push(e.data); };
         mediaRec.onstop = async () => {
           stream.getTracks().forEach(t => t.stop());
@@ -4847,12 +5063,12 @@
           document.getElementById('voice-rec-bar')?.classList.remove('active');
           if (voiceDiscard || !voiceChunks.length) return;
           const durSec = Math.max(1, (Date.now() - voiceStartMs) / 1000);
-          const blob = new Blob(voiceChunks, { type: mimeType.split(';')[0] });
+          const blob = new Blob(voiceChunks, { type: finalMime });
           const reader = new FileReader();
           reader.onloadend = async () => {
             const dataUrl = String(reader.result || '');
             const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
-            if (b64) await sendVoicePayload(b64, mimeType.split(';')[0], durSec);
+            if (b64) await sendVoicePayload(b64, finalMime, durSec);
           };
           reader.readAsDataURL(blob);
         };
@@ -4869,7 +5085,8 @@
           if (tEl) tEl.textContent = `Recording voice note ${mm}:${ss}`;
         }, 500);
       } catch (e) {
-        notify('Microphone Denied', 'Please allow microphone access in the browser prompt.', 'err', 4500);
+        if (stream) { try { stream.getTracks().forEach(t => t.stop()); } catch (_) {} }
+        notify('Microphone Error', e?.name === 'NotAllowedError' ? 'Please allow microphone access in the browser prompt.' : `Voice recording unavailable (${e?.message || 'unsupported'}).`, 'err', 4500);
       }
     }
 
@@ -4986,7 +5203,7 @@
       if (isCloudMode) {
         markCloudMsgDeleted(id);
         cloudDmStore.delete(id);
-        decryptedMediaCache.delete(id);
+        _evictDecryptedMedia(id);
         LocalMediaDB.del(id).catch(() => {});
         for (const g of cloudGroupStore.values()) g._msgMap?.delete(id);
         const target = _getActiveCloudTarget();
@@ -5038,7 +5255,7 @@
         listEl.innerHTML = '<div class="metric-sub">No chats or groups available yet.</div>';
       } else {
         listEl.innerHTML = knownPeers.map(p => `
-          <div class="chat-row" onclick="forwardToPeer('${esc(p.ip)}', ${Number(p.port || 9443)}, '${esc(p.transport || selectedMode)}', ${Boolean(p.isGroup)})">
+          <div class="chat-row" onclick="forwardToPeer('${jsAttr(p.ip)}', ${Number(p.port || 9443)}, '${jsAttr(p.transport || selectedMode)}', ${Boolean(p.isGroup)})">
             <span class="avatar-circle sm${p.isGroup ? ' grp' : ''}">${esc(initials(p.hostname))}</span>
             <div style="flex:1;min-width:0;">
               <div class="chat-row-name">${esc(p.hostname)}</div>
@@ -5102,36 +5319,38 @@
         notify('Forwarded', `Forwarded ${list.length} message(s) securely.`, 'ok', 2500);
         return;
       }
-      const m = list[0];
       const mode = (transport === 'lan' || transport === 'wifi') ? transport : selectedMode;
-      if (m.kind === 'file') {
-        const fpath = m.file_path || m.save_path || '';
-        if (!fpath) return notify('Forward File', 'Original file path is unavailable.', 'warn');
-        const r = await fetch('/local/lanshare/send', {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ targets: [{ ip, port }], path: fpath, compress: false, mode }),
-        });
-        const d = await r.json();
-        if (!r.ok) return notify('Forward Failed', d.detail || 'Could not forward file.', 'err');
-        notify('Forwarding File', `Sending ${m.file_name} to ${ip}...`, 'ok', 2500);
-        await refresh();
-        return;
+      let sentCount = 0;
+      for (const m of list) {
+        if (m.kind === 'file') {
+          const fpath = m.file_path || m.save_path || '';
+          if (!fpath) { notify('Forward File', `Original path unavailable for ${m.file_name || 'file'}.`, 'warn'); continue; }
+          const r = await fetch('/local/lanshare/send', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ targets: [{ ip, port }], path: fpath, compress: false, mode }),
+          });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) { notify('Forward Failed', d.detail || 'Could not forward file.', 'err'); break; }
+          sentCount += 1;
+        } else {
+          const r = await fetch('/local/lanshare/chat/send', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({
+              targets: [{ ip, port }],
+              text: m.voice_b64 ? '' : (m.text || ''),
+              voice_b64: m.voice_b64 || '',
+              voice_mime: m.voice_mime || 'audio/webm',
+              voice_sec: Number(m.voice_sec || 0),
+              mode,
+            }),
+          });
+          if (r.ok) sentCount += 1;
+        }
       }
-      const r = await fetch('/local/lanshare/chat/send', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({
-          targets: [{ ip, port }],
-          text: m.voice_b64 ? '' : (m.text || ''),
-          voice_b64: m.voice_b64 || '',
-          voice_mime: m.voice_mime || 'audio/webm',
-          voice_sec: Number(m.voice_sec || 0),
-          mode,
-        }),
-      });
-      if (r.ok) {
-        notify('Forwarded', `Sent to ${ip}.`, 'ok', 2500);
+      if (sentCount > 0) {
+        notify('Forwarded', `Sent ${sentCount} item(s) to ${ip}.`, 'ok', 2500);
         await refresh();
       }
     }
@@ -5338,7 +5557,7 @@
           }
         }
         markCloudMsgsDeleted(removedIds);
-        removedIds.forEach(rid => { decryptedMediaCache.delete(rid); LocalMediaDB.del(rid).catch(() => {}); });
+        removedIds.forEach(rid => { _evictDecryptedMedia(rid); LocalMediaDB.del(rid).catch(() => {}); });
         _saveCloudLocalState();
         _rebuildAllMessagesFromStores();
         lastRenderedMsgSig = '';
@@ -5637,55 +5856,60 @@
     async function uploadCloudDirect(file, caption = '') {
       const target = _getActiveCloudTarget();
       if (!target) return notify('Select Chat', 'Choose a person or group first.', 'warn');
-      lastTxState = { active: true, file: file.name, stage: 'encrypting', percent: 20, mbps: 0, eta_s: 0 };
-      renderMessages(allMessages);
-      const fd = new FormData();
-      const keyInfo = await _getAesKeyForTarget(target);
-      const cleanCap = String(caption || '').trim();
-      const fileMime = inferFileMime(file.name, file.type);
-      let filePatch = { text: cleanCap || `Sent ${file.name}`, caption: cleanCap, file_name: file.name, file_mime: fileMime };
-      let metaEnv = null;
-      if (keyInfo && keyInfo.key) {
-        const plainBuf = await file.arrayBuffer();
-        const encBytes = await E2EE.encryptBytes(keyInfo.key, plainBuf);
-        const encBlob = new Blob([encBytes.bytes], { type: 'application/octet-stream' });
-        filePatch = {
-          text: cleanCap || `Sent ${file.name}`,
-          caption: cleanCap,
-          file_name: file.name,
-          file_mime: fileMime,
-          file_iv: encBytes.iv,
-          file_key_version: keyInfo.kv,
-        };
-        metaEnv = await _encryptPayloadForTarget(target, filePatch);
-        fd.append('file', encBlob, 'encrypted.bin');
-        fd.append('e2ee_file', '1');
-        if (metaEnv) fd.append('e2ee', JSON.stringify(metaEnv));
-      } else {
-        fd.append('file', file);
-        if (cleanCap) fd.append('caption', cleanCap);
-      }
-      fd.append('room', cloudRoom);
-      fd.append('client_id', cloudClientId);
-      fd.append('sender_name', myDisplayName);
-      if (target.type === 'group') fd.append('group_id', target.id);
-      else fd.append('recipient_id', target.id);
-
-      lastTxState = { active: true, file: file.name, stage: 'uploading', percent: 55, mbps: 0, eta_s: 0 };
-      renderMessages(allMessages);
-      const r = await fetch('/api/cloud/upload/direct', { method: 'POST', body: fd });
-      const d = await r.json().catch(() => ({}));
-      lastTxState = { active: false };
-      if (!r.ok) return notify('Upload Failed', d.detail || 'Error uploading file.', 'err');
-      if (d.message?.id) {
-        LocalMediaDB.put(d.message.id, file, fileMime, file.name).catch(() => {});
-        if (isImageFile(file.name, fileMime) || isVideoFile(file.name, fileMime) || isAudioFile(file.name, fileMime)) {
-          decryptedMediaCache.set(d.message.id, { url: URL.createObjectURL(file), mime: fileMime, status: 'ready' });
+      try {
+        lastTxState = { active: true, file: file.name, stage: 'encrypting', percent: 20, mbps: 0, eta_s: 0 };
+        renderMessages(allMessages);
+        const fd = new FormData();
+        const keyInfo = await _getAesKeyForTarget(target);
+        const cleanCap = String(caption || '').trim();
+        const fileMime = inferFileMime(file.name, file.type);
+        let filePatch = { text: cleanCap || `Sent ${file.name}`, caption: cleanCap, file_name: file.name, file_mime: fileMime };
+        let metaEnv = null;
+        if (keyInfo && keyInfo.key) {
+          const plainBuf = await file.arrayBuffer();
+          const encBytes = await E2EE.encryptBytes(keyInfo.key, plainBuf);
+          const encBlob = new Blob([encBytes.bytes], { type: 'application/octet-stream' });
+          filePatch = {
+            text: cleanCap || `Sent ${file.name}`,
+            caption: cleanCap,
+            file_name: file.name,
+            file_mime: fileMime,
+            file_iv: encBytes.iv,
+            file_key_version: keyInfo.kv,
+          };
+          metaEnv = await _encryptPayloadForTarget(target, filePatch);
+          fd.append('file', encBlob, 'encrypted.bin');
+          fd.append('e2ee_file', '1');
+          if (metaEnv) fd.append('e2ee', JSON.stringify(metaEnv));
+        } else {
+          fd.append('file', file);
+          if (cleanCap) fd.append('caption', cleanCap);
         }
-        if (metaEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${metaEnv.iv}`, filePatch);
-        _upsertCloudLocalMessage({ ...d.message, ...filePatch, _e2ee: Boolean(metaEnv), _decryptedOk: true });
+        fd.append('room', cloudRoom);
+        fd.append('client_id', cloudClientId);
+        fd.append('sender_name', myDisplayName);
+        if (target.type === 'group') fd.append('group_id', target.id);
+        else fd.append('recipient_id', target.id);
+
+        lastTxState = { active: true, file: file.name, stage: 'uploading', percent: 55, mbps: 0, eta_s: 0 };
+        renderMessages(allMessages);
+        const r = await fetch('/api/cloud/upload/direct', { method: 'POST', body: fd });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) return notify('Upload Failed', d.detail || 'Error uploading file.', 'err');
+        if (d.message?.id) {
+          LocalMediaDB.put(d.message.id, file, fileMime, file.name).catch(() => {});
+          if (isImageFile(file.name, fileMime) || isVideoFile(file.name, fileMime) || isAudioFile(file.name, fileMime)) {
+            decryptedMediaCache.set(d.message.id, { url: URL.createObjectURL(file), mime: fileMime, status: 'ready' });
+          }
+          if (metaEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${metaEnv.iv}`, filePatch);
+          _upsertCloudLocalMessage({ ...d.message, ...filePatch, _e2ee: Boolean(metaEnv), _decryptedOk: true });
+        }
+        notify('Sent Securely', `${file.name} delivered${keyInfo ? ' (E2EE)' : ''}.`, 'ok', 3000);
+      } catch (e) {
+        notify('Upload Failed', String(e?.message || e || 'Network error'), 'err', 4000);
+      } finally {
+        lastTxState = { active: false };
       }
-      notify('Sent Securely', `${file.name} delivered${keyInfo ? ' (E2EE)' : ''}.`, 'ok', 3000);
     }
 
     async function uploadLocalBrowserFile(file, caption = '') {
@@ -5776,10 +6000,11 @@
         const compRes = await fetch(`/api/cloud/upload/complete/${fid}`, {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ reply_to: replyToMsg, e2ee: metaEnv, caption: e2eeFile ? '' : cleanCap }),
+          body: JSON.stringify({ reply_to: e2eeFile ? null : replyToMsg, e2ee: metaEnv, caption: e2eeFile ? '' : cleanCap }),
         });
         const compData = await compRes.json().catch(() => ({}));
         lastTxState = { active: false };
+        if (!compRes.ok) throw new Error(compData.detail || `Upload finalize failed (HTTP ${compRes.status})`);
         if (compData.message?.id) {
           LocalMediaDB.put(compData.message.id, file, fileMime, file.name).catch(() => {});
           if (isImageFile(file.name, fileMime) || isVideoFile(file.name, fileMime) || isAudioFile(file.name, fileMime)) {
@@ -5791,7 +6016,7 @@
         notify('Sent Securely', `${file.name} delivered${e2eeFile ? ' (E2EE)' : ''}.`, 'ok', 3000);
       } catch (e) {
         lastTxState = { active: false };
-        notify('Upload Failed', String(e), 'err');
+        notify('Upload Failed', String(e?.message || e), 'err');
       }
     }
     async function quickPickAndStart(kind) {
@@ -5840,10 +6065,11 @@
     async function testPeerConnection() {
       const ip = selectedPeers[0]?.ip || (document.getElementById('peer-ip')?.value || '').trim();
       if (!ip) return notify('No IP', 'Select a device or enter an IP.', 'warn');
+      const port = Number(selectedPeers[0]?.port || 9443);
       const r = await fetch('/local/lanshare/test-peer', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ target_ip: ip, port: 9443, mode: selectedMode }),
+        body: JSON.stringify({ target_ip: ip, port, mode: selectedMode }),
       });
       const d = await r.json();
       notify(d.ok ? 'Reachable' : 'Unreachable', d.message || (d.ok ? `${ip} is ready.` : `${ip} did not respond.`), d.ok ? 'ok' : 'err', 4000);
@@ -5896,22 +6122,27 @@
       const prefix = Number(document.getElementById('ns-prefix')?.value) || 24;
       runNetSetup('set', 'client', true, ip, prefix);
     }
+    let myLocalWifiSsid = '';
     async function refreshNetwork(userTriggered = false) {
       const r = await fetch('/local/lanshare/network?refresh=1');
       const d = await r.json();
+      if (typeof d.wifi_ssid === 'string') myLocalWifiSsid = d.wifi_ssid.trim();
       renderNetwork(d.network || {});
-      if (userTriggered) notify('Network Refreshed', 'Adapters updated.', 'ok', 2000);
+      if (userTriggered) notify('Network Refreshed', myLocalWifiSsid ? `Connected to Wi-Fi: ${myLocalWifiSsid}` : 'Adapters updated.', 'ok', 2200);
     }
     function renderNetwork(net) {
       const wifi = net.wifi || {};
       const lan = net.lan || {};
       const wPill = document.getElementById('net-wifi-pill');
       const lPill = document.getElementById('net-lan-pill');
-      if (wPill) { wPill.className = `pill ${wifi.available ? 'ok' : 'err'}`; wPill.textContent = wifi.available ? 'Ready' : 'Offline'; }
+      if (wPill) { wPill.className = `pill ${wifi.available ? 'ok' : 'err'}`; wPill.textContent = wifi.available ? (myLocalWifiSsid || 'Ready') : 'Offline'; }
       if (lPill) { lPill.className = `pill ${lan.available ? 'ok' : 'err'}`; lPill.textContent = lan.available ? 'Ready' : 'Offline'; }
       if (document.getElementById('net-wifi-ip')) document.getElementById('net-wifi-ip').textContent = wifi.ip || '--';
       if (document.getElementById('net-lan-ip')) document.getElementById('net-lan-ip').textContent = lan.ip || '--';
-      if (document.getElementById('net-wifi-sub')) document.getElementById('net-wifi-sub').textContent = wifi.available ? (wifi.adapter || 'Wi-Fi') : (wifi.issue || 'Disconnected');
+      if (document.getElementById('net-wifi-sub')) {
+        const wifiDesc = myLocalWifiSsid ? `${myLocalWifiSsid} · ${wifi.adapter || 'Wi-Fi'}` : (wifi.adapter || 'Wi-Fi');
+        document.getElementById('net-wifi-sub').textContent = wifi.available ? wifiDesc : (wifi.issue || 'Disconnected');
+      }
       if (document.getElementById('net-lan-sub')) document.getElementById('net-lan-sub').textContent = lan.available ? (lan.adapter || 'Ethernet') : (lan.issue || 'Unplugged');
 
       const tbody = document.getElementById('net-adapters-body');
@@ -6171,18 +6402,27 @@
       return Array.from(byId.values());
     }
 
+    let cloudRoomHydratedOnly = false;
+    let cloudDetectedWifiRoom = '';
+    let cloudDetectedWifiName = '';
+    let cloudDetectedClientIp = '';
+    let cloudAutoSwitchInFlight = false;
+
     function _hydrateLocalCloudUiInstant() {
       if (isLocalHost) return;
       try {
-        const savedRoom = new URLSearchParams(location.search).get('room')
-          || localStorage.getItem('lanshare_custom_room')
-          || localStorage.getItem('lanshare_last_cloud_room')
-          || '';
+        const urlRoom = new URLSearchParams(location.search).get('room') || '';
+        const customRoom = localStorage.getItem('lanshare_custom_room') || '';
+        const lastRoom = localStorage.getItem('lanshare_last_cloud_room') || '';
+        const savedRoom = urlRoom || customRoom || lastRoom || '';
         const savedCid = localStorage.getItem('lanshare_cloud_cid') || '';
         if (!savedRoom || !savedCid) return;
         isCloudMode = true;
         cloudRoom = savedRoom.trim().toUpperCase();
+        // If we only restored from lastRoom (not an explicit ?room= or custom pin), re-detect live Wi-Fi on first refresh!
+        cloudRoomHydratedOnly = Boolean(!urlRoom && !customRoom);
         cloudClientId = savedCid;
+        hasLockPin = Boolean(localStorage.getItem('lanshare_cloud_pin'));
         loadCloudName();
         document.body.classList.add('cloud-mode');
         if (!cloudUiInitialized) {
@@ -6348,10 +6588,13 @@
       return merged;
     }
 
-    async function ensureCloudJoined(overrideRoom = '') {
+    let cloudKickedHold = false;
+
+    async function ensureCloudJoined(overrideRoom = '', forceReset = false, pinCustom = true) {
       await E2EE.init();
-      const urlRoom = new URLSearchParams(location.search).get('room') || '';
-      const savedRoom = overrideRoom || urlRoom || localStorage.getItem('lanshare_custom_room') || '';
+      const urlRoom = forceReset ? '' : (new URLSearchParams(location.search).get('room') || '');
+      const savedRoom = forceReset ? overrideRoom : (overrideRoom || urlRoom || localStorage.getItem('lanshare_custom_room') || '');
+      const prevRoom = cloudRoom;
       cloudClientId = localStorage.getItem('lanshare_cloud_cid') || '';
       const devType = isMobileUA ? 'mobile' : 'desktop';
       const r = await fetch('/api/cloud/join', {
@@ -6373,12 +6616,22 @@
         notify('Cannot Join Network', d.detail || 'Access blocked by Super Admin policy.', 'err', 5500);
         return false;
       }
+      const roomChanged = Boolean(prevRoom && d.room && prevRoom !== d.room);
       cloudRoom = d.room;
       cloudClientId = d.client_id;
+      cloudRoomHydratedOnly = false;
+      cloudDetectedWifiRoom = d.detected_wifi_room || cloudDetectedWifiRoom || '';
+      cloudDetectedWifiName = d.detected_wifi_display_name || '';
+      cloudDetectedClientIp = d.client_ip || cloudDetectedClientIp || '';
+      cloudKickedHold = false;
       try {
         localStorage.setItem('lanshare_cloud_cid', cloudClientId);
         localStorage.setItem('lanshare_last_cloud_room', cloudRoom);
-        if (overrideRoom) localStorage.setItem('lanshare_custom_room', cloudRoom);
+        if (overrideRoom && pinCustom && (!cloudDetectedWifiRoom || cloudRoom !== cloudDetectedWifiRoom)) {
+          localStorage.setItem('lanshare_custom_room', cloudRoom);
+        } else if (!overrideRoom || (cloudDetectedWifiRoom && cloudRoom === cloudDetectedWifiRoom)) {
+          localStorage.removeItem('lanshare_custom_room');
+        }
       } catch (e) {}
       document.getElementById('cloud-room-bar')?.classList.add('active');
       if (typeof d.room_display_name === 'string') {
@@ -6388,12 +6641,12 @@
           else localStorage.removeItem('lanshare_room_label_' + cloudRoom);
         } catch (e) {}
       } else {
-        try { cloudRoomDisplayName = localStorage.getItem('lanshare_room_label_' + cloudRoom) || ''; } catch (e) {}
+        cloudRoomDisplayName = '';
       }
       _renderCloudRoomLabel();
       const rxPillJoin = document.getElementById('rx-pill');
       if (rxPillJoin) { rxPillJoin.className = 'pill ok'; rxPillJoin.textContent = E2EE.available ? 'E2EE Online' : 'Online'; }
-      if (overrideRoom) {
+      if (overrideRoom || forceReset || roomChanged) {
         selectedPeers = [];
         cloudPeerCache.clear();
         cloudGroups = [];
@@ -6412,12 +6665,28 @@
       notify('Invite Link Copied', `Share ${url} with any device.`, 'ok', 3500);
     }
 
+    function _formatWifiDisplayLabel(code, displayName, isDetected = false) {
+      const cleanName = String(displayName || '').trim();
+      if (cleanName) return cleanName;
+      const c = String(code || '').trim().toUpperCase();
+      if (!c) return '--';
+      if (c.startsWith('WIFI-')) {
+        const suffix = c.slice(5);
+        return isDetected ? `Current Wi-Fi (${suffix})` : `Wi-Fi Network (${suffix})`;
+      }
+      return c;
+    }
+
     function _renderCloudRoomLabel() {
-      const label = (cloudRoomDisplayName || '').trim() || cloudRoom || '--';
+      const isDet = Boolean(cloudDetectedWifiRoom && cloudRoom === cloudDetectedWifiRoom);
+      const label = _formatWifiDisplayLabel(cloudRoom, cloudRoomDisplayName, isDet);
       const codeEl = document.getElementById('cloud-room-code');
       if (codeEl) {
         codeEl.textContent = label;
-        codeEl.title = cloudRoomDisplayName ? `${cloudRoomDisplayName} (${cloudRoom}) — tap to rename` : `${cloudRoom} — tap to set your Wi-Fi name`;
+        const ipHint = cloudDetectedClientIp ? ` · IP ${cloudDetectedClientIp}` : '';
+        codeEl.title = cloudRoomDisplayName
+          ? `${cloudRoomDisplayName} (${cloudRoom}${ipHint}) — tap to rename or switch`
+          : `${label} (${cloudRoom}${ipHint}) — tap to set your Wi-Fi name or switch`;
       }
       const sideEl = document.getElementById('side-ip');
       if (sideEl && isCloudMode) {
@@ -6425,15 +6694,90 @@
       }
     }
 
-    async function renameCloudRoomPrompt() {
+    function openWifiSwitchModal(focusRename = false) {
+      const modal = document.getElementById('wifi-switch-modal');
+      if (!modal) return;
+      const curCodeEl = document.getElementById('wifi-modal-cur-code');
+      if (curCodeEl) curCodeEl.textContent = cloudRoom || '--';
+      const renInput = document.getElementById('wifi-rename-input');
+      if (renInput) renInput.value = cloudRoomDisplayName || '';
+      const customInput = document.getElementById('wifi-custom-code-input');
+      if (customInput) customInput.value = '';
+      modal.classList.add('open');
+      loadAvailableWifiRooms(false);
+      if (focusRename && renInput) {
+        setTimeout(() => { renInput.focus(); renInput.select(); }, 60);
+      }
+    }
+
+    function closeWifiSwitchModal() {
+      document.getElementById('wifi-switch-modal')?.classList.remove('open');
+    }
+
+    async function loadAvailableWifiRooms(userTriggered = false) {
+      const listEl = document.getElementById('wifi-avail-list');
+      const cntEl = document.getElementById('wifi-avail-count');
+      const subEl = document.getElementById('wifi-modal-sub');
+      const bannerEl = document.getElementById('wifi-autodetect-banner');
+      const bannerTxt = document.getElementById('wifi-autodetect-text');
+      if (cntEl) cntEl.textContent = 'Scanning...';
+      try {
+        const r = await fetch(`/api/cloud/rooms/available?room=${encodeURIComponent(cloudRoom || '')}`);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) throw new Error(d.detail || 'Could not load active networks');
+        cloudDetectedWifiRoom = d.detected_wifi_room || cloudDetectedWifiRoom || '';
+        cloudDetectedWifiName = d.detected_wifi_display_name || '';
+        cloudDetectedClientIp = d.client_ip || cloudDetectedClientIp || '';
+        if (subEl) {
+          const detLbl = _formatWifiDisplayLabel(cloudDetectedWifiRoom, cloudDetectedWifiName, true);
+          subEl.textContent = cloudDetectedWifiRoom
+            ? `Detected: ${detLbl}${cloudDetectedClientIp ? ` · Public IP ${cloudDetectedClientIp}` : ''}`
+            : 'Select an active Wi-Fi network or enter a room code';
+        }
+        if (bannerEl && bannerTxt) {
+          if (cloudDetectedWifiRoom && cloudRoom && cloudDetectedWifiRoom !== cloudRoom) {
+            const detLbl = _formatWifiDisplayLabel(cloudDetectedWifiRoom, cloudDetectedWifiName, true);
+            bannerTxt.textContent = `You are on ${cloudRoom}, but your current Wi-Fi is detected as ${detLbl}.`;
+            bannerEl.style.display = 'flex';
+          } else {
+            bannerEl.style.display = 'none';
+          }
+        }
+        const rooms = Array.isArray(d.rooms) ? d.rooms : [];
+        if (cntEl) cntEl.textContent = `${rooms.length} active`;
+        if (listEl) {
+          listEl.innerHTML = rooms.length ? rooms.map(rm => {
+            const lbl = _formatWifiDisplayLabel(rm.code, rm.display_name, rm.is_detected_wifi);
+            const jCode = jsAttr(rm.code);
+            const onlineTxt = rm.online_peers === 1 ? '1 device online' : `${rm.online_peers} devices online`;
+            const badges = [
+              rm.is_detected_wifi ? '<span class="pill ok">Your Wi-Fi</span>' : '',
+              rm.is_current ? '<span class="pill ok">Connected</span>' : '',
+            ].filter(Boolean).join(' ');
+            const actionBtn = rm.is_current
+              ? '<span class="metric-sub" style="font-weight:700;">Active</span>'
+              : `<button class="btn sm" onclick="switchToWifiRoom('${jCode}', ${rm.is_detected_wifi ? 'false' : 'true'})">Switch</button>`;
+            return `
+              <div class="wifi-room-item${rm.is_current ? ' current' : ''}">
+                <div class="wifi-room-meta">
+                  <div class="wifi-room-name">${esc(lbl)} ${badges}</div>
+                  <div class="wifi-room-sub">Code: <code>${esc(rm.code)}</code> · ${esc(onlineTxt)}${rm.description ? ' · ' + esc(rm.description) : ''}</div>
+                </div>
+                <div>${actionBtn}</div>
+              </div>`;
+          }).join('') : '<div class="metric-sub">No other active Wi-Fi rooms right now.</div>';
+        }
+        if (userTriggered) notify('Networks Updated', `Found ${rooms.length} active network(s).`, 'ok', 2000);
+      } catch (e) {
+        if (cntEl) cntEl.textContent = 'Error';
+        if (listEl) listEl.innerHTML = '<div class="metric-sub">Could not load active Wi-Fi networks.</div>';
+      }
+    }
+
+    async function saveWifiRenameFromModal(clear = false) {
       if (!cloudRoom) return;
-      const cur = cloudRoomDisplayName || '';
-      const next = prompt(
-        `Set the Wi-Fi name shown to everyone on this network (${cloudRoom}):\n(Browsers hide router SSIDs for privacy — setting it once syncs it to all devices on this Wi-Fi. Leave blank to reset.)`,
-        cur
-      );
-      if (next === null) return;
-      const clean = next.trim().slice(0, 48);
+      const input = document.getElementById('wifi-rename-input');
+      const clean = clear ? '' : String(input?.value || '').trim().slice(0, 48);
       try {
         const r = await fetch('/api/cloud/room/name', {
           method: 'POST',
@@ -6441,34 +6785,65 @@
           body: JSON.stringify({ room: cloudRoom, display_name: clean }),
         });
         const d = await r.json().catch(() => ({}));
-        if (r.ok) {
-          cloudRoomDisplayName = d.room_display_name || '';
-          try {
-            if (cloudRoomDisplayName) localStorage.setItem('lanshare_room_label_' + cloudRoom, cloudRoomDisplayName);
-            else localStorage.removeItem('lanshare_room_label_' + cloudRoom);
-          } catch (e) {}
-          _renderCloudRoomLabel();
-          notify('Wi-Fi Name Updated', cloudRoomDisplayName ? `Network now shown as "${cloudRoomDisplayName}" on all devices.` : `Reset to ${cloudRoom}.`, 'ok', 3000);
+        if (!r.ok) {
+          notify('Rename Failed', d.detail || 'Could not update Wi-Fi name.', 'err');
+          return;
         }
+        cloudRoomDisplayName = d.room_display_name || '';
+        if (input) input.value = cloudRoomDisplayName;
+        try {
+          if (cloudRoomDisplayName) localStorage.setItem('lanshare_room_label_' + cloudRoom, cloudRoomDisplayName);
+          else localStorage.removeItem('lanshare_room_label_' + cloudRoom);
+        } catch (e) {}
+        _renderCloudRoomLabel();
+        notify('Wi-Fi Name Updated', cloudRoomDisplayName ? `Network now shown as "${cloudRoomDisplayName}" on all devices.` : `Reset to default label for ${cloudRoom}.`, 'ok', 3000);
+        await loadAvailableWifiRooms(false);
       } catch (e) {
         notify('Rename Failed', 'Could not update network name.', 'err');
       }
     }
 
-    async function switchCloudRoomPrompt() {
-      const code = prompt('Enter a Room Code to join (leave blank for same Wi-Fi auto-room):', cloudRoom || '');
-      if (code === null) return;
-      const clean = code.trim().toUpperCase();
+    async function switchToWifiRoom(code, pinCustom = true) {
+      const clean = String(code || '').trim().toUpperCase();
       try {
-        if (!clean) localStorage.removeItem('lanshare_custom_room');
+        if (!clean || !pinCustom) {
+          localStorage.removeItem('lanshare_custom_room');
+        }
+        if (new URLSearchParams(location.search).has('room')) {
+          const u = new URL(location.href);
+          u.searchParams.delete('room');
+          history.replaceState(null, '', u.pathname + u.search + u.hash);
+        }
       } catch (e) {}
-      await ensureCloudJoined(clean);
-      if (!clean) {
-        // Re-join with empty string so server uses same-Wi-Fi IP room
-        cloudRoom = '';
-        await ensureCloudJoined('');
-      }
+      closeWifiSwitchModal();
+      cloudRoom = '';
+      cloudRoomDisplayName = '';
+      await ensureCloudJoined(clean, true, pinCustom);
       await refresh();
+      const lbl = _formatWifiDisplayLabel(cloudRoom, cloudRoomDisplayName, cloudRoom === cloudDetectedWifiRoom);
+      notify('Switched Network', `Now connected to ${lbl}.`, 'ok', 2800);
+    }
+
+    async function switchToAutoDetectedWifi() {
+      await switchToWifiRoom('', false);
+    }
+
+    async function joinCustomWifiCodeFromModal() {
+      const input = document.getElementById('wifi-custom-code-input');
+      const clean = String(input?.value || '').trim().toUpperCase();
+      if (!clean) {
+        await switchToAutoDetectedWifi();
+        return;
+      }
+      await switchToWifiRoom(clean, true);
+    }
+
+    async function renameCloudRoomPrompt() {
+      openWifiSwitchModal(true);
+    }
+
+    async function switchCloudRoomPrompt() {
+      openWifiSwitchModal(false);
     }
 
     let lastCloudPolicyNotice = '';
@@ -6547,17 +6922,40 @@
             setListFilter('all');
           }
           hasLockPin = Boolean(localStorage.getItem('lanshare_cloud_pin'));
-          if (!cloudRoom) {
+          if (cloudKickedHold) {
+            setPollInterval(5000);
+            return;
+          }
+          if (!cloudRoom || cloudRoomHydratedOnly) {
             loadCloudName();
             const joined = await ensureCloudJoined();
             if (!joined) { setPollInterval(3000); return; }
           }
-          if (document.getElementById('side-ip')) document.getElementById('side-ip').textContent = `${cloudRoom}${E2EE.fingerprint ? ' · E2EE' : ''}`;
+          _renderCloudRoomLabel();
           const cr = await _fetchWithTimeout(`/api/cloud/status?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&display_name=${encodeURIComponent(myDisplayName)}&device_type=${isMobileUA ? 'mobile' : 'desktop'}`, {}, 10000);
           const cd = await cr.json().catch(() => ({}));
           if (typeof cd.server_time === 'number' && cd.server_time > 0) {
             _serverClockOffsetSec = cd.server_time - (Date.now() / 1000);
           }
+          if (cd.detected_wifi_room) cloudDetectedWifiRoom = cd.detected_wifi_room;
+          if (typeof cd.detected_wifi_display_name === 'string') cloudDetectedWifiName = cd.detected_wifi_display_name;
+          if (cd.client_ip) cloudDetectedClientIp = cd.client_ip;
+          // Auto-switch if user's Wi-Fi network changed and they are not pinned to a custom/URL/Org room
+          try {
+            const pinnedCustom = Boolean(localStorage.getItem('lanshare_custom_room')) || Boolean(new URLSearchParams(location.search).get('room'));
+            const hasOrgOverride = Boolean(cd.policies && cd.policies.default_org_room);
+            if (!pinnedCustom && !hasOrgOverride && cd.detected_wifi_room && cd.detected_wifi_room !== cloudRoom && !cloudAutoSwitchInFlight) {
+              cloudAutoSwitchInFlight = true;
+              const switched = await ensureCloudJoined(cd.detected_wifi_room, true, false);
+              cloudAutoSwitchInFlight = false;
+              if (switched) {
+                const newLbl = _formatWifiDisplayLabel(cloudRoom, cloudRoomDisplayName, true);
+                notify('Wi-Fi Changed', `Auto-switched to ${newLbl}.`, 'info', 3500);
+                setPollInterval(300);
+                return;
+              }
+            }
+          } catch (e) { cloudAutoSwitchInFlight = false; }
           // Handle incoming call / meeting ring signals IMMEDIATELY before heavier DOM updates
           if (Array.isArray(cd.rtc_signals) && cd.rtc_signals.length) {
             handleRtcSignals(cd.rtc_signals).catch(() => {});
@@ -6577,7 +6975,13 @@
               lastCloudPolicyNotice = reason;
               notify(cd.banned ? 'Banned' : (cd.kicked ? 'Removed from Network' : 'Access Denied'), reason, 'err', 7000);
             }
-            if (cd.kicked || cd.room_closed) {
+            if (cd.kicked) {
+              cloudRoom = '';
+              cloudKickedHold = true;
+              try { localStorage.removeItem('lanshare_custom_room'); } catch (e) {}
+              const rxP = document.getElementById('rx-pill');
+              if (rxP) { rxP.className = 'pill err'; rxP.textContent = 'Removed'; }
+            } else if (cd.room_closed) {
               cloudRoom = '';
             }
             setPollInterval(3000);
@@ -6756,12 +7160,27 @@
         }
         myLocalIp = d.ip || '127.0.0.1';
         const localSsid = (d.wifi_ssid || '').trim();
+        myLocalWifiSsid = localSsid;
         if (document.getElementById('side-ip')) {
-          document.getElementById('side-ip').textContent = localSsid ? `${localSsid} · ${myLocalIp}` : `${myLocalIp}:9443`;
+          document.getElementById('side-ip').textContent = selectedMode === 'lan'
+            ? `Direct LAN · ${myLocalIp}`
+            : (localSsid ? `Wi-Fi: ${localSsid} · ${myLocalIp}` : `${myLocalIp}:9443`);
         }
-        if (localSsid && selectedMode === 'wifi') {
+        if (selectedMode === 'wifi') {
           const wPill = document.getElementById('welcome-mode-pill');
-          if (wPill) wPill.textContent = `Wi-Fi: ${localSsid}`;
+          if (wPill) wPill.textContent = localSsid ? `Wi-Fi: ${localSsid}` : 'Same Wi-Fi';
+        }
+        const netAlertBanner = document.getElementById('chat-net-alert-banner');
+        const netAlertText = document.getElementById('chat-net-alert-text');
+        if (netAlertBanner && netAlertText) {
+          const na = d.network_alert;
+          if (na && (na.level === 'warn' || na.level === 'err') && na.message) {
+            netAlertBanner.className = `alert ${na.level}`;
+            netAlertText.textContent = na.title ? `${na.title}: ${na.message}` : na.message;
+            netAlertBanner.style.display = 'flex';
+          } else {
+            netAlertBanner.style.display = 'none';
+          }
         }
         if (document.getElementById('rx-ip')) document.getElementById('rx-ip').textContent = myLocalIp;
         if (document.getElementById('welcome-ip-pill')) document.getElementById('welcome-ip-pill').textContent = myLocalIp;
@@ -7733,6 +8152,8 @@
         logCallHistory(`Call ended (${secs}s)`, rtcScreenOn ? 'screen' : 'video');
       }
       callStartedAt = 0;
+      pendingOffer = null;
+      pendingMeetRing = null;
       pendingIceCandidates = [];
       rtcNegotiating = false;
       rtcPendingRenegotiate = null;
@@ -7993,8 +8414,11 @@
             pendingIceCandidates.push(sig.payload);
           }
         } else if (sig.type === 'hangup') {
-          endCall(false);
-          notify('Call Ended', `${sig.from_name || 'Peer'} ended the call.`, 'info', 2500);
+          const matchesPeer = !sig.from_id || !rtcTargetId || rtcTargetId === '*' || sig.from_id === rtcTargetId || (pendingOffer && sig.from_id === pendingOffer.from_id);
+          if (matchesPeer && (rtcPc || pendingOffer)) {
+            endCall(false);
+            notify('Call Ended', `${sig.from_name || 'Peer'} ended the call.`, 'info', 2500);
+          }
         }
       }
     }
@@ -8232,7 +8656,8 @@
       const pol = d.policies || {};
       const upMin = Math.floor((d.uptime_seconds || 0) / 60);
       if (document.getElementById('sa-hdr-title')) document.getElementById('sa-hdr-title').textContent = `Control Center (${d.admin_user || 'superadmin'})`;
-      if (document.getElementById('sa-hdr-sub')) document.getElementById('sa-hdr-sub').textContent = `Mode: ${d.mode === 'cloud' ? 'Vercel Cloud' : 'Local LAN'} · Uptime: ${upMin}m · Total relayed: ${_fmtBytesMB(m.total_bytes_relayed)}`;
+      if (document.getElementById('sa-hdr-sub')) document.getElementById('sa-hdr-sub').textContent = `Mode: ${d.mode === 'cloud' ? 'Vercel Cloud' : 'Local LAN'} · Uptime: ${upMin}m · Total relayed: ${_fmtBytesMB(m.total_bytes_relayed)}${d.admin_wifi_room ? ' · Your Wi-Fi Room: ' + d.admin_wifi_room : ''}`;
+      _saUpdateMyNetBar(d.admin_wifi_room || '', d.admin_ip || '', pol.default_org_room || '', pol.default_org_name || '');
       if (document.getElementById('sa-kpi-rooms')) document.getElementById('sa-kpi-rooms').textContent = String(m.room_count || 0);
       if (document.getElementById('sa-kpi-online')) document.getElementById('sa-kpi-online').textContent = `${m.online_peers || 0} / ${m.total_peers || 0}`;
       if (document.getElementById('sa-kpi-files')) document.getElementById('sa-kpi-files').textContent = String(m.active_files || 0);
@@ -8309,15 +8734,41 @@
       notify('Broadcast Sent', `Delivered to ${cnt} active room(s).`, 'ok', 3500);
     }
 
+    function _saUpdateMyNetBar(wifiRoom, adminIp, orgRoom = '', orgName = '') {
+      const bar = document.getElementById('sa-my-net-bar');
+      const txt = document.getElementById('sa-my-net-text');
+      if (!bar || !txt) return;
+      if (!wifiRoom && !adminIp && !orgRoom) {
+        bar.style.display = 'none';
+        return;
+      }
+      const parts = [];
+      if (wifiRoom) parts.push(`Auto Wi-Fi Room: ${wifiRoom}`);
+      if (adminIp) parts.push(`Public IP: ${adminIp}`);
+      if (orgRoom) parts.push(`Org Default Active: ${orgName ? orgName + ' (' + orgRoom + ')' : orgRoom}`);
+      txt.textContent = parts.join(' · ');
+      bar.style.display = 'flex';
+    }
+
     async function saLoadRooms() {
       const res = await saFetch('/api/admin/rooms');
       if (!res.ok) return;
       const body = document.getElementById('sa-rooms-body');
       if (!body) return;
+      const pol = saLastOverview?.policies || {};
+      _saUpdateMyNetBar(res.data.admin_wifi_room || '', res.data.admin_ip || '', pol.default_org_room || '', pol.default_org_name || '');
       const rooms = res.data.rooms || [];
-      body.innerHTML = rooms.length ? rooms.map(r => `
+      body.innerHTML = rooms.length ? rooms.map(r => {
+        const jCode = jsAttr(r.code);
+        const jName = jsAttr(r.display_name || '');
+        const ipList = Array.isArray(r.peer_ips) && r.peer_ips.length ? ` · IPs: ${r.peer_ips.slice(0, 3).join(', ')}${r.peer_ips.length > 3 ? '…' : ''}` : '';
+        return `
         <tr>
-          <td><strong>${esc(r.code)}</strong><div class="metric-sub">${esc(r.description || r.created_ts || '')}</div></td>
+          <td>
+            <strong>${esc(r.display_name || r.code)}</strong>${r.display_name ? ` <code>${esc(r.code)}</code>` : ''}
+            ${r.is_admin_network ? ' <span class="pill ok">Your Network</span>' : ''}
+            <div class="metric-sub">${esc((r.description || r.created_ts || '') + ipList)}</div>
+          </td>
           <td>
             ${r.locked ? '<span class="pill err">Locked</span>' : '<span class="pill ok">Open</span>'}
             ${r.frozen ? '<span class="pill warn">Frozen</span>' : ''}
@@ -8326,26 +8777,84 @@
           <td>${r.message_count}</td>
           <td>${r.file_count} (${_fmtBytesMB(r.memory_bytes)})</td>
           <td class="row">
-            <button class="btn secondary sm" onclick="saInspectRoom('${esc(r.code)}')">Inspect</button>
-            <button class="btn secondary sm" onclick="saToggleRoomFlag('${esc(r.code)}', 'locked', ${!r.locked})">${r.locked ? 'Unlock' : 'Lock'}</button>
-            <button class="btn secondary sm" onclick="saToggleRoomFlag('${esc(r.code)}', 'frozen', ${!r.frozen})">${r.frozen ? 'Unfreeze' : 'Freeze'}</button>
-            <button class="btn secondary sm" onclick="saClearRoomChat('${esc(r.code)}')">Clear</button>
-            <button class="btn danger sm" onclick="saDeleteRoom('${esc(r.code)}')">Destroy</button>
+            <button class="btn secondary sm" onclick="saInspectRoom('${jCode}')">Inspect</button>
+            <button class="btn secondary sm" onclick="saRenameRoom('${jCode}', '${jName}')">Rename</button>
+            <button class="btn secondary sm" onclick="saToggleRoomFlag('${jCode}', 'locked', ${!r.locked})">${r.locked ? 'Unlock' : 'Lock'}</button>
+            <button class="btn secondary sm" onclick="saToggleRoomFlag('${jCode}', 'frozen', ${!r.frozen})">${r.frozen ? 'Unfreeze' : 'Freeze'}</button>
+            <button class="btn secondary sm" onclick="saClearRoomChat('${jCode}')">Clear</button>
+            <button class="btn danger sm" onclick="saDeleteRoom('${jCode}')">Destroy</button>
           </td>
-        </tr>`).join('') : '<tr><td colspan="6" class="metric-sub">No active rooms yet.</td></tr>';
+        </tr>`;
+      }).join('') : '<tr><td colspan="6" class="metric-sub">No active rooms yet.</td></tr>';
+    }
+
+    let saRenameTargetCode = '';
+    let saInspectCurrentCode = '';
+    let saInspectCurrentName = '';
+
+    function saRenameRoom(code, curName = '') {
+      saRenameTargetCode = String(code || '').trim().toUpperCase();
+      if (!saRenameTargetCode) return;
+      const lbl = document.getElementById('sa-rename-code-lbl');
+      if (lbl) lbl.textContent = `Room Code: ${saRenameTargetCode}`;
+      const input = document.getElementById('sa-rename-input');
+      if (input) input.value = curName || '';
+      document.getElementById('sa-rename-modal')?.classList.add('open');
+      setTimeout(() => { input?.focus(); input?.select(); }, 50);
+    }
+
+    function closeSaRenameModal() {
+      document.getElementById('sa-rename-modal')?.classList.remove('open');
+    }
+
+    function saRenameFromInspector() {
+      if (!saInspectCurrentCode) return;
+      saRenameRoom(saInspectCurrentCode, saInspectCurrentName);
+    }
+
+    async function saSubmitRenameRoom(clear = false) {
+      const code = saRenameTargetCode;
+      if (!code) return;
+      const input = document.getElementById('sa-rename-input');
+      const next = clear ? '' : String(input?.value || '').trim().slice(0, 48);
+      const res = await saFetch(`/api/admin/rooms/${encodeURIComponent(code)}/flags`, {
+        method: 'POST',
+        body: JSON.stringify({ display_name: next }),
+      });
+      if (!res.ok) {
+        notify('Rename Failed', res.data?.detail || `Could not rename room ${code}.`, 'err', 4000);
+        return;
+      }
+      closeSaRenameModal();
+      const savedName = res.data?.room?.display_name ?? next;
+      if (cloudRoom && cloudRoom.toUpperCase() === code) {
+        cloudRoomDisplayName = savedName;
+        try {
+          if (savedName) localStorage.setItem('lanshare_room_label_' + cloudRoom, savedName);
+          else localStorage.removeItem('lanshare_room_label_' + cloudRoom);
+        } catch (e) {}
+        _renderCloudRoomLabel();
+      }
+      notify('Room Renamed', savedName ? `${code} is now "${savedName}".` : `Cleared custom name for ${code}.`, 'ok', 2800);
+      await saLoadRooms();
+      if (document.getElementById('sa-room-modal')?.classList.contains('open') && saInspectCurrentCode === code) {
+        await saInspectRoom(code);
+      }
     }
 
     async function saCreateRoom() {
       const code = (document.getElementById('sa-new-room-code')?.value || '').trim().toUpperCase();
+      const display_name = (document.getElementById('sa-new-room-name')?.value || '').trim();
       const description = (document.getElementById('sa-new-room-desc')?.value || '').trim();
       const locked = Boolean(document.getElementById('sa-new-room-locked')?.checked);
       const frozen = Boolean(document.getElementById('sa-new-room-frozen')?.checked);
       const res = await saFetch('/api/admin/rooms/create', {
         method: 'POST',
-        body: JSON.stringify({ code, description, locked, frozen }),
+        body: JSON.stringify({ code, display_name, description, locked, frozen }),
       });
       if (!res.ok) return notify('Error', res.data?.detail || 'Could not create room.', 'err');
       if (document.getElementById('sa-new-room-code')) document.getElementById('sa-new-room-code').value = '';
+      if (document.getElementById('sa-new-room-name')) document.getElementById('sa-new-room-name').value = '';
       if (document.getElementById('sa-new-room-desc')) document.getElementById('sa-new-room-desc').value = '';
       notify('Room Created', `Managed room ${res.data.room.code} is ready.`, 'ok', 3000);
       await saLoadRooms();
@@ -8384,7 +8893,9 @@
       const res = await saFetch(`/api/admin/rooms/${encodeURIComponent(code)}`);
       if (!res.ok) return notify('Error', res.data?.detail || 'Room not found.', 'err');
       const r = res.data.room;
-      document.getElementById('sa-rm-title').textContent = `Room ${r.code}`;
+      saInspectCurrentCode = r.code || code;
+      saInspectCurrentName = r.display_name || '';
+      document.getElementById('sa-rm-title').textContent = r.display_name ? `${r.display_name} (${r.code})` : `Room ${r.code}`;
       document.getElementById('sa-rm-sub').textContent = `${r.online_peers} online · ${r.message_count} messages · ${r.file_count} files (${_fmtBytesMB(r.memory_bytes)})`;
       const body = document.getElementById('sa-rm-body');
       const msgHtml = (r.messages || []).length
@@ -8394,18 +8905,23 @@
                 <strong>${esc(m.sender_name || m.sender_id)}</strong> <span class="metric-sub">${esc(m.ts || '')} (${esc(m.kind || 'text')})</span>
                 <div style="font-size:0.84rem;word-break:break-word;">${esc(m.text || m.file_name || '')}</div>
               </div>
-              <button class="btn danger sm" onclick="saDeleteRoomMsg('${esc(r.code)}','${esc(m.id)}')">Delete</button>
+              <button class="btn danger sm" onclick="saDeleteRoomMsg('${jsAttr(r.code)}','${jsAttr(m.id)}')">Delete</button>
             </div>`).join('')
         : '<div class="metric-sub">No messages in this room.</div>';
       const fileHtml = (r.files || []).length
-        ? r.files.map(f => `
+        ? r.files.map(f => {
+            const dlControl = Number(f.size_bytes || 0) > 3500000
+              ? `<button class="btn secondary sm" onclick="downloadPlainCloudFile('', '${jsAttr(f.download_url)}', '${jsAttr(f.filename)}')">Download</button>`
+              : `<a class="btn secondary sm" href="${esc(isSafeLocalUrl(f.download_url) ? f.download_url : '#')}" download="${esc(f.filename)}">Download</a>`;
+            return `
             <div class="sa-toggle-row">
               <div><strong>${esc(f.filename)}</strong> <span class="metric-sub">${_fmtBytesMB(f.size_bytes)} · by ${esc(f.sender_name)}</span></div>
               <div class="row">
-                <a class="btn secondary sm" href="${esc(f.download_url)}" download="${esc(f.filename)}">Download</a>
-                <button class="btn danger sm" onclick="saDeleteFile('${esc(f.id)}', '${esc(r.code)}')">Delete</button>
+                ${dlControl}
+                <button class="btn danger sm" onclick="saDeleteFile('${jsAttr(f.id)}', '${jsAttr(r.code)}')">Delete</button>
               </div>
-            </div>`).join('')
+            </div>`;
+          }).join('')
         : '<div class="metric-sub">No files stored in this room.</div>';
       body.innerHTML = `<div class="card-title">Messages</div>${msgHtml}<div class="card-title" style="margin-top:8px;">Files</div>${fileHtml}`;
       document.getElementById('sa-room-modal')?.classList.add('open');
@@ -8439,11 +8955,11 @@
             ${u.muted ? '<span class="pill warn">Muted</span>' : ''}
           </td>
           <td class="row">
-            <button class="btn secondary sm" onclick="saToggleModRole('${esc(u.room)}','${esc(u.client_id)}','${u.role === 'moderator' ? 'user' : 'moderator'}')">${u.role === 'moderator' ? 'Demote' : 'Make Mod'}</button>
-            <button class="btn secondary sm" onclick="saToggleMute('${esc(u.client_id)}', ${!u.muted})">${u.muted ? 'Unmute' : 'Mute'}</button>
-            <button class="btn secondary sm" onclick="saKickUser('${esc(u.room)}','${esc(u.client_id)}')">Kick</button>
-            <button class="btn danger sm" onclick="saQuickBan('cid','${esc(u.client_id)}')">Ban ID</button>
-            ${u.client_ip ? `<button class="btn danger sm" onclick="saQuickBan('ip','${esc(u.client_ip)}')">Ban IP</button>` : ''}
+            <button class="btn secondary sm" onclick="saToggleModRole('${jsAttr(u.room)}','${jsAttr(u.client_id)}','${u.role === 'moderator' ? 'user' : 'moderator'}')">${u.role === 'moderator' ? 'Demote' : 'Make Mod'}</button>
+            <button class="btn secondary sm" onclick="saToggleMute('${jsAttr(u.client_id)}', ${!u.muted})">${u.muted ? 'Unmute' : 'Mute'}</button>
+            <button class="btn secondary sm" onclick="saKickUser('${jsAttr(u.room)}','${jsAttr(u.client_id)}')">Kick</button>
+            <button class="btn danger sm" onclick="saQuickBan('cid','${jsAttr(u.client_id)}')">Ban ID</button>
+            ${u.client_ip ? `<button class="btn danger sm" onclick="saQuickBan('ip','${jsAttr(u.client_ip)}')">Ban IP</button>` : ''}
           </td>
         </tr>`).join('') : '<tr><td colspan="5" class="metric-sub">No users connected yet.</td></tr>';
     }
@@ -8516,7 +9032,7 @@
           <td>${esc(b.reason)}</td>
           <td>${esc(b.created_at)}</td>
           <td>${b.duration_minutes ? `${b.duration_minutes} min` : 'Permanent'}</td>
-          <td><button class="btn secondary sm" onclick="saUnban('${esc(b.key)}')">Unban</button></td>
+          <td><button class="btn secondary sm" onclick="saUnban('${jsAttr(b.key)}')">Unban</button></td>
         </tr>`).join('') : '<tr><td colspan="6" class="metric-sub">No active bans.</td></tr>';
     }
 
@@ -8536,7 +9052,11 @@
       const body = document.getElementById('sa-files-body');
       if (!body) return;
       const files = fl.data.files || [];
-      body.innerHTML = files.length ? files.map(f => `
+      body.innerHTML = files.length ? files.map(f => {
+        const dlControl = Number(f.size_bytes || 0) > 3500000
+          ? `<button class="btn secondary sm" onclick="downloadPlainCloudFile('', '${jsAttr(f.download_url)}', '${jsAttr(f.filename)}')">Download</button>`
+          : `<a class="btn secondary sm" href="${esc(isSafeLocalUrl(f.download_url) ? f.download_url : '#')}" download="${esc(f.filename)}">Download</a>`;
+        return `
         <tr>
           <td><strong>${esc(f.filename)}</strong><div class="metric-sub">${esc(f.mime)}</div></td>
           <td><code>${esc(f.room)}</code></td>
@@ -8544,10 +9064,11 @@
           <td>${_fmtBytesMB(f.size_bytes)}</td>
           <td>${esc(f.created_ts || '')}</td>
           <td class="row">
-            <a class="btn secondary sm" href="${esc(f.download_url)}" download="${esc(f.filename)}">Download</a>
-            <button class="btn danger sm" onclick="saDeleteFile('${esc(f.id)}')">Delete</button>
+            ${dlControl}
+            <button class="btn danger sm" onclick="saDeleteFile('${jsAttr(f.id)}')">Delete</button>
           </td>
-        </tr>`).join('') : '<tr><td colspan="6" class="metric-sub">No files currently stored in memory.</td></tr>';
+        </tr>`;
+      }).join('') : '<tr><td colspan="6" class="metric-sub">No files currently stored in memory.</td></tr>';
     }
 
     async function saDeleteFile(fid, inspectRoomCode = '') {
@@ -8590,6 +9111,8 @@
       setVal('sa-pol-max-peers', p.max_peers_per_room);
       setVal('sa-pol-ttl', p.room_ttl_minutes);
       setVal('sa-pol-rate', p.msg_rate_limit_per_min);
+      setVal('sa-pol-org-room', p.default_org_room || '');
+      setVal('sa-pol-org-name', p.default_org_name || '');
     }
 
     async function saSavePolicies() {
@@ -8605,6 +9128,8 @@
         max_peers_per_room: Number(document.getElementById('sa-pol-max-peers')?.value || 50),
         room_ttl_minutes: Number(document.getElementById('sa-pol-ttl')?.value || 60),
         msg_rate_limit_per_min: Number(document.getElementById('sa-pol-rate')?.value || 60),
+        default_org_room: (document.getElementById('sa-pol-org-room')?.value || '').trim().toUpperCase(),
+        default_org_name: (document.getElementById('sa-pol-org-name')?.value || '').trim(),
       };
       const res = await saFetch('/api/admin/settings', { method: 'POST', body: JSON.stringify(payload) });
       if (!res.ok) return notify('Error', res.data?.detail || 'Could not save policies.', 'err');
@@ -8673,7 +9198,7 @@
           <td>${g.member_count}</td>
           <td>${g.message_count}</td>
           <td><span class="pill ok">AES-256 v${g.key_version}</span></td>
-          <td><button class="btn danger sm" onclick="saDeleteGroup('${esc(g.room)}','${esc(g.id)}')">Delete</button></td>
+          <td><button class="btn danger sm" onclick="saDeleteGroup('${jsAttr(g.room)}','${jsAttr(g.id)}')">Delete</button></td>
         </tr>`).join('') : '<tr><td colspan="6" class="metric-sub">No groups created yet.</td></tr>';
     }
 
@@ -8835,8 +9360,8 @@
               </div>
               ${(isGrpAdmin && !isMe) ? `
                 <div class="row" style="gap:4px;">
-                  <button class="btn secondary sm" onclick="toggleGroupMemberRoleUI('${esc(g.id)}','${esc(m.client_id)}','${m.role === 'admin' ? 'member' : 'admin'}')">${m.role === 'admin' ? 'Dismiss' : 'Make Admin'}</button>
-                  <button class="btn danger sm" onclick="removeGroupMemberUI('${esc(g.id)}','${esc(m.client_id)}')">Remove</button>
+                  <button class="btn secondary sm" onclick="toggleGroupMemberRoleUI('${jsAttr(g.id)}','${jsAttr(m.client_id)}','${m.role === 'admin' ? 'member' : 'admin'}')">${m.role === 'admin' ? 'Dismiss' : 'Make Admin'}</button>
+                  <button class="btn danger sm" onclick="removeGroupMemberUI('${jsAttr(g.id)}','${jsAttr(m.client_id)}')">Remove</button>
                 </div>` : ''}
             </div>`;
         }).join('');
@@ -8985,7 +9510,7 @@
       const g = cloudGroupStore.get(gid);
       if (g && g._msgMap) {
         for (const mid of g._msgMap.keys()) {
-          decryptedMediaCache.delete(mid);
+          _evictDecryptedMedia(mid);
           LocalMediaDB.del(mid).catch(() => {});
         }
       }
@@ -9314,7 +9839,7 @@
         if (cts > _lastFastSyncMsgTs) _lastFastSyncMsgTs = cts;
         const prev = cloudDmStore.get(m.id);
         const dec = (m.e2ee && (!prev || !prev._decryptedOk || Boolean(prev.edited) !== Boolean(m.edited)))
-          ? await _decryptIncomingMsg(m, null)
+          ? await _decryptCloudMessage(m, null)
           : (prev ? _mergeMsgEntry(prev, m) : m);
         const merged = _mergeMsgEntry(prev, dec);
         const isNew = !prev;
@@ -9326,6 +9851,7 @@
         if (isNew || receiptChanged || merged.text !== prev?.text) {
           cloudDmStore.set(m.id, merged);
           changed = true;
+          if (isNew) seenMsgIds.add(m.id);
           if (isNew && merged.sender_id !== cloudClientId) {
             const active = _getActiveCloudTarget();
             const isOpen = _isChatPaneVisibleToUser() && active && active.type === 'dm' && active.id === merged.sender_id;
@@ -9345,7 +9871,7 @@
         if (!g._msgMap) g._msgMap = new Map();
         const prev = g._msgMap.get(m.id);
         const dec = (m.e2ee && (!prev || !prev._decryptedOk || Boolean(prev.edited) !== Boolean(m.edited)))
-          ? await _decryptIncomingMsg(m, g)
+          ? await _decryptCloudMessage(m, g)
           : (prev ? _mergeMsgEntry(prev, m) : m);
         const merged = _mergeMsgEntry(prev, dec);
         const isNew = !prev;
@@ -9357,6 +9883,7 @@
         if (isNew || receiptChanged || merged.text !== prev?.text) {
           g._msgMap.set(m.id, merged);
           changed = true;
+          if (isNew) seenMsgIds.add(m.id);
           if (isNew && merged.sender_id !== cloudClientId && merged.sender_id !== 'SYSTEM') {
             const active = _getActiveCloudTarget();
             const isOpen = _isChatPaneVisibleToUser() && active && active.type === 'group' && active.id === gid;
@@ -10320,7 +10847,7 @@
       }
     }
 
-    async function saveGmailBackupUI(silent = false, forceOverwrite = false) {
+    async function saveGmailBackupUI(silent = false) {
       const emailEl = document.getElementById('backup-email');
       const pinEl = document.getElementById('backup-pin');
       const email = (emailEl?.value || localStorage.getItem('lanshare_backup_email') || '').trim().toLowerCase();
@@ -10338,18 +10865,13 @@
       try {
         const { bundle, meta } = _collectBackupBundle();
         const payload_enc = await E2EE.encryptBackupWithPin(pin, bundle);
+        const authToken = await E2EE.deriveBackupAuthToken(email, pin);
         const r = await fetch('/api/cloud/backup/save', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ email, backup_pin: pin, payload_enc, meta, force_overwrite: forceOverwrite }),
+          body: JSON.stringify({ email, backup_pin: authToken, payload_enc, meta }),
         });
         const d = await r.json().catch(() => ({}));
-        if (r.status === 403 && !forceOverwrite && !silent && (d.detail || '').includes('different PIN')) {
-          if (confirm(`${d.detail}\n\nDo you want to overwrite the existing cloud backup with your new PIN?`)) {
-            return await saveGmailBackupUI(false, true);
-          }
-          return false;
-        }
         if (!r.ok) {
           if (!silent) notify('Backup Failed', d.detail || 'Could not save backup.', 'err', 4500);
           return false;
@@ -10380,10 +10902,11 @@
       const btn = document.getElementById('backup-restore-btn');
       if (btn) { btn.disabled = true; btn.textContent = 'Restoring...'; }
       try {
+        const authToken = await E2EE.deriveBackupAuthToken(email, pin);
         const r = await fetch('/api/cloud/backup/restore', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ email, backup_pin: pin }),
+          body: JSON.stringify({ email, backup_pin: authToken }),
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) return notify('Restore Failed', d.detail || 'Could not restore backup.', 'err', 4500);
@@ -10393,8 +10916,12 @@
         } catch (decErr) {
           return notify('Decryption Failed', 'Wrong Backup PIN or corrupted backup data.', 'err', 4500);
         }
-        // Restore E2EE keys, group keys, contact prefs, pins, and profile
+        // Restore E2EE keys, group keys, client_id, contact prefs, pins, and profile
         try {
+          if (bundle.profile?.client_id && /^[A-Za-z0-9._-]{3,40}$/.test(String(bundle.profile.client_id))) {
+            cloudClientId = String(bundle.profile.client_id);
+            localStorage.setItem('lanshare_cloud_cid', cloudClientId);
+          }
           if (bundle.e2eeId && bundle.e2eeId.privJwk && bundle.e2eeId.pubJwk) {
             localStorage.setItem('lanshare_e2ee_id_v1', JSON.stringify(bundle.e2eeId));
             E2EE.privKey = null; E2EE.pubKey = null; E2EE.pubJwk = null;
@@ -10461,6 +10988,14 @@
         sessionBackupPin = pin;
         _saveCloudLocalState();
         _rebuildAllMessagesFromStores();
+        knownPeers = _buildCloudKnownPeersList();
+        if (isCloudMode && cloudRoom && E2EE.available && E2EE.pubJwk) {
+          fetch('/api/cloud/keys', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, pub_key_jwk: E2EE.pubJwk, key_fingerprint: E2EE.fingerprint }),
+          }).catch(() => {});
+        }
         updateProfileUI();
         lastRenderedMsgSig = '';
         lastDeviceListSig = '';
@@ -10482,10 +11017,11 @@
       if (!email || !email.includes('@')) return notify('Gmail Required', 'Enter your Gmail address first.', 'warn');
       if (!pin) return notify('PIN Required', 'Enter your Backup PIN to confirm deletion.', 'warn');
       if (!confirm(`Permanently delete the cloud chat backup stored under ${email}?`)) return;
+      const authToken = await E2EE.deriveBackupAuthToken(email, pin);
       const r = await fetch('/api/cloud/backup/delete', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ email, backup_pin: pin }),
+        body: JSON.stringify({ email, backup_pin: authToken }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) return notify('Delete Failed', d.detail || 'Could not delete backup.', 'err');
@@ -10626,7 +11162,7 @@
       lastStatusStripSig = sig;
 
       const myRingCls = myList.length ? 'status-ring mine' : 'status-ring empty';
-      const myClick = myList.length ? `openStatusViewerForOwner('${esc(cloudClientId)}')` : 'openStatusCreateModal()';
+      const myClick = myList.length ? `openStatusViewerForOwner('${jsAttr(cloudClientId)}')` : 'openStatusCreateModal()';
       let html = `
         <div class="status-item" title="${myList.length ? 'View your status updates' : 'Add a 24-hour status'}">
           <div class="${myRingCls}" onclick="${myClick}">
@@ -10639,7 +11175,7 @@
       for (const o of otherOwners) {
         const ringCls = o.hasUnseen ? 'status-ring unseen' : 'status-ring seen';
         html += `
-          <div class="status-item" onclick="openStatusViewerForOwner('${esc(o.owner_id)}')" title="${esc(o.name)} (${o.count} status update${o.count > 1 ? 's' : ''})">
+          <div class="status-item" onclick="openStatusViewerForOwner('${jsAttr(o.owner_id)}')" title="${esc(o.name)} (${o.count} status update${o.count > 1 ? 's' : ''})">
             <div class="${ringCls}">
               <span class="avatar-circle">${avatarInnerHtml(o.name, o.avatar)}</span>
             </div>
@@ -10701,14 +11237,14 @@
             const defaultLbl = st.kind === 'video' ? `Video Status${st.media_dur ? ' (' + Math.round(st.media_dur) + 's)' : ''}` : 'Photo Status';
             return `
               <div class="sp-my-row">
-                <div class="row" style="gap:10px;min-width:0;flex:1;cursor:pointer;" onclick="openStatusViewerForOwner('${esc(cloudClientId)}')">
+                <div class="row" style="gap:10px;min-width:0;flex:1;cursor:pointer;" onclick="openStatusViewerForOwner('${jsAttr(cloudClientId)}')">
                   ${thumb}
                   <div style="min-width:0;flex:1;">
                     <div style="font-weight:700;font-size:0.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(st.text || defaultLbl)}</div>
-                    <div class="metric-sub" style="font-size:0.72rem;">${esc(st.ts || 'Today')} · ${esc(privLbl)} · &#128065; ${Number(st.view_count || 0)} view(s)</div>
+                    <div class="metric-sub" style="font-size:0.72rem;">${esc(st.created_ts || st.ts || 'Today')} · ${esc(privLbl)} · &#128065; ${Number(st.view_count || 0)} view(s)</div>
                   </div>
                 </div>
-                <button type="button" class="icon-btn" style="color:var(--err);width:32px;height:32px;" title="Delete status" onclick="deleteStatusByIdUI('${esc(st.id)}')">&#128465;</button>
+                <button type="button" class="icon-btn" style="color:var(--err);width:32px;height:32px;" title="Delete status" onclick="deleteStatusByIdUI('${jsAttr(st.id)}')">&#128465;</button>
               </div>`;
           }).join('');
         } else {
@@ -10728,7 +11264,7 @@
       for (const [oid, list] of byOwner.entries()) {
         const latest = list[list.length - 1];
         const hasUnseen = list.some(s => !s.viewed_by_me);
-        const entry = { owner_id: oid, name: latest.owner_name || oid, avatar: latest.owner_avatar || '', count: list.length, ts: latest.ts || '', latestAt: latest.created_at || 0, hasUnseen };
+        const entry = { owner_id: oid, name: latest.owner_name || oid, avatar: latest.owner_avatar || '', count: list.length, ts: latest.created_ts || latest.ts || '', latestAt: latest.created_at || 0, hasUnseen };
         if (hasUnseen) recent.push(entry);
         else viewed.push(entry);
       }
@@ -10736,7 +11272,7 @@
       viewed.sort((a, b) => b.latestAt - a.latestAt);
 
       const renderRow = (o) => `
-        <button type="button" class="sp-contact-row" onclick="openStatusViewerForOwner('${esc(o.owner_id)}')">
+        <button type="button" class="sp-contact-row" onclick="openStatusViewerForOwner('${jsAttr(o.owner_id)}')">
           <div class="${o.hasUnseen ? 'status-ring unseen' : 'status-ring seen'}">
             <span class="avatar-circle">${avatarInnerHtml(o.name, o.avatar)}</span>
           </div>
@@ -11461,7 +11997,7 @@
         if (common.length) {
           commonSec.style.display = 'block';
           commonBox.innerHTML = common.map(g => `
-            <div class="member-pick-row" onclick="closeContactInfoModal(); selectSingleDevice({ ip:'${esc(g.id)}', port:0, hostname:'${esc(g.name)}', isGroup:true, transport:'cloud', online:true });">
+            <div class="member-pick-row" onclick="closeContactInfoModal(); selectSingleDevice({ ip:'${jsAttr(g.id)}', port:0, hostname:'${jsAttr(g.name)}', isGroup:true, transport:'cloud', online:true });">
               <div class="row" style="gap:8px;min-width:0;">
                 <span class="avatar-circle sm grp">${esc(initials(g.name))}</span>
                 <div style="min-width:0;">
@@ -11551,11 +12087,11 @@
           const isVid = mime.startsWith('video/');
           if (url) {
             return isVid
-              ? `<div class="ci-media-tile" onclick="openMediaLightbox('${esc(msg.id)}')" title="${esc(msg.file_name || 'Video')}">
+              ? `<div class="ci-media-tile" onclick="openMediaLightbox('${jsAttr(msg.id)}')" title="${esc(msg.file_name || 'Video')}">
                    <video src="${esc(url)}" muted playsinline preload="metadata"></video>
                    <span class="ci-vid-tag">&#9654;</span>
                  </div>`
-              : `<div class="ci-media-tile" onclick="openMediaLightbox('${esc(msg.id)}')" title="${esc(msg.file_name || 'Photo')}">
+              : `<div class="ci-media-tile" onclick="openMediaLightbox('${jsAttr(msg.id)}')" title="${esc(msg.file_name || 'Photo')}">
                    <img src="${esc(url)}" alt="${esc(msg.file_name || 'Photo')}" loading="lazy" />
                  </div>`;
           }
@@ -11565,7 +12101,7 @@
               if (u && document.getElementById('contact-info-modal')?.classList.contains('open')) _renderContactSharedMedia();
             }).catch(() => {});
           }
-          return `<div class="ci-media-tile placeholder" onclick="openMediaLightbox('${esc(msg.id)}')" title="${esc(msg.file_name || 'Encrypted Media')}">
+          return `<div class="ci-media-tile placeholder" onclick="openMediaLightbox('${jsAttr(msg.id)}')" title="${esc(msg.file_name || 'Encrypted Media')}">
                     <span style="font-size:0.72rem;font-weight:700;padding:4px;text-align:center;">${isVid ? '&#127909;' : '&#128247;'}<br/>${esc((msg.file_name || 'Media').slice(0, 14))}</span>
                   </div>`;
         }).join('')}</div>`;
@@ -11575,12 +12111,16 @@
           return;
         }
         box.innerHTML = `<div style="display:flex;flex-direction:column;gap:6px;">${docItems.slice().reverse().map(m => {
-          const mb = ((Number(m.total_bytes ?? m.file_bytes ?? 0)) / 1048576).toFixed(2);
+          const totalB = Number(m.total_bytes ?? m.file_bytes ?? 0);
+          const mb = (totalB / 1048576).toFixed(2);
           const isEnc = Boolean(m.e2ee_file && m.file_iv);
           const label = m.voice_b64 ? (m.text || 'Voice Message') : (m.file_name || m.text || 'File');
+          const safeDl = isSafeLocalUrl(m.download_url) ? m.download_url : '';
           const actBtn = isEnc
-            ? `<button class="btn secondary sm" onclick="downloadEncryptedCloudFile('${esc(m.id)}')">Decrypt</button>`
-            : (m.download_url ? `<a class="btn secondary sm" style="text-decoration:none;" href="${esc(m.download_url)}" download="${esc(m.file_name || 'file')}">Save</a>` : '');
+            ? `<button class="btn secondary sm" onclick="downloadEncryptedCloudFile('${jsAttr(m.id)}')">Decrypt</button>`
+            : (safeDl && _extractCloudFileId(safeDl) && totalB > 3500000
+              ? `<button class="btn secondary sm" onclick="downloadPlainCloudFile('${jsAttr(m.id)}')">Save</button>`
+              : (safeDl ? `<a class="btn secondary sm" style="text-decoration:none;" href="${esc(safeDl)}" download="${esc(m.file_name || 'file')}">Save</a>` : ''));
           return `
             <div class="member-pick-row" style="cursor:default;">
               <div style="min-width:0;flex:1;">
@@ -11959,8 +12499,8 @@
           msg: m,
           cat,
           mime,
-          name: m.file_name || (isVoice ? `Voice note (${m.voice_dur || 0}s)` : 'File'),
-          size: Number(m.file_size || 0),
+          name: m.file_name || (isVoice ? `Voice note (${Math.round(Number(m.voice_sec || m.voice_dur || 0))}s)` : 'File'),
+          size: Number(m.total_bytes ?? m.file_bytes ?? m.file_size ?? 0),
           ts: m.ts || '',
           chatLabel: chatLabel || (m.direction === 'out' ? 'Sent' : (m.sender_name || 'Chat')),
         });
@@ -12157,13 +12697,17 @@
       const it = settingsMediaCache[idx];
       if (!it || !it.msg) return;
       const m = it.msg;
-      if (m.encrypted && m.file_id && typeof downloadEncryptedCloudFile === 'function') {
+      if (m.e2ee_file && m.file_iv && typeof downloadEncryptedCloudFile === 'function') {
         await downloadEncryptedCloudFile(m.id);
         return;
       }
-      const href = m.file_b64
+      if (!m.file_b64 && m.download_url && _extractCloudFileId(m.download_url) && Number(it.size || 0) > 3500000) {
+        await downloadPlainCloudFile(m.id, m.download_url, it.name || 'download');
+        return;
+      }
+      const href = isSafeB64(m.file_b64)
         ? `data:${it.mime};base64,${m.file_b64}`
-        : (m.voice_b64 ? `data:${m.voice_mime || 'audio/webm'};base64,${m.voice_b64}` : (_inlineMediaUrl(m) || m.download_url || m.preview_url || ''));
+        : (isSafeB64(m.voice_b64) ? `data:${m.voice_mime || 'audio/webm'};base64,${m.voice_b64}` : (_inlineMediaUrl(m) || (isSafeLocalUrl(m.download_url) ? m.download_url : '') || m.preview_url || ''));
       if (!href) {
         notify('Download Unavailable', 'This file is no longer cached on this device.', 'warn', 2800);
         return;
