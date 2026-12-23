@@ -161,6 +161,8 @@ def _default_policies() -> dict[str, Any]:
         "announcement": "",
         "announcement_level": "info",  # info | warn | err
         "announcement_id": "",
+        "default_org_room": os.environ.get("LANSHARE_DEFAULT_ROOM", "").strip().upper()[:12],
+        "default_org_name": os.environ.get("LANSHARE_ORG_NAME", "").strip()[:48],
     }
 
 
@@ -173,7 +175,9 @@ class SuperAdminManager:
         self._state_file = state_file or (Path(tempfile.gettempdir()) / "lanshare_superadmin_state.json")
         self._pg: NeonPostgresStore | None = pg_store if pg_store is not None else (NeonPostgresStore() if use_pg else None)
         self._pg_last_sync = 0.0
-        self._secret = _default_signing_secret()
+        env_sec = os.environ.get("LANSHARE_SUPERADMIN_SECRET", "").strip()
+        self._has_env_secret = bool(env_sec)
+        self._secret = env_sec.encode("utf-8") if env_sec else secrets.token_bytes(32)
         self._username = DEFAULT_ADMIN_USER
         self._password_hash = _hash_password(DEFAULT_ADMIN_PASSWORD)
         self._policies: dict[str, Any] = _default_policies()
@@ -184,6 +188,9 @@ class SuperAdminManager:
         self._login_failures: dict[str, deque[float]] = {}
         self._audit: deque[dict[str, Any]] = deque(maxlen=500)
         self._load_state()
+        if not self._has_env_secret:
+            # Persist generated random signing secret so serverless instances share it without using static defaults
+            self._persist_state_locked()
 
     def _apply_raw_state_locked(self, raw: dict[str, Any]) -> None:
         try:
@@ -198,6 +205,23 @@ class SuperAdminManager:
             if isinstance(raw.get("password_hash"), str) and raw["password_hash"].startswith("pbkdf2_sha256$"):
                 if raw.get("baseline_user") == DEFAULT_ADMIN_USER:
                     self._password_hash = raw["password_hash"]
+            if not self._has_env_secret and isinstance(raw.get("signing_secret"), str) and raw["signing_secret"]:
+                try:
+                    self._secret = _b64u_decode(raw["signing_secret"])
+                except Exception:  # noqa: BLE001
+                    pass
+            if isinstance(raw.get("revoked_jti"), dict):
+                now = time.time()
+                self._revoked_jti = {
+                    str(k): float(v) for k, v in raw["revoked_jti"].items()
+                    if float(v or 0) > now
+                }
+            if isinstance(raw.get("kicked"), dict):
+                now = time.time()
+                self._kicked = {
+                    str(k): dict(v) for k, v in raw["kicked"].items()
+                    if isinstance(v, dict) and (now - float(v.get("ts", 0))) <= 600.0
+                }
         except Exception:  # noqa: BLE001
             pass
 
@@ -206,7 +230,7 @@ class SuperAdminManager:
         if self._pg is None or not self._pg.enabled:
             return
         now = time.monotonic()
-        if not force and (now - self._pg_last_sync) < 3.5:
+        if not force and (now - self._pg_last_sync) < 10.0:
             return
         self._pg_last_sync = now
         raw = self._pg.load_admin_state()
@@ -228,12 +252,18 @@ class SuperAdminManager:
         self._apply_raw_state_locked(raw)
 
     def _persist_state_locked(self) -> None:
+        now = time.time()
+        self._revoked_jti = {k: v for k, v in self._revoked_jti.items() if v > now}
+        self._kicked = {k: v for k, v in self._kicked.items() if (now - float(v.get("ts", 0))) <= 600.0}
         payload = {
             "baseline_user": DEFAULT_ADMIN_USER,
             "password_hash": self._password_hash,
+            "signing_secret": "" if self._has_env_secret else _b64u_encode(self._secret),
             "policies": self._policies,
             "bans": self._bans,
             "muted": self._muted,
+            "revoked_jti": self._revoked_jti,
+            "kicked": self._kicked,
             "audit": list(self._audit),
         }
         try:
@@ -346,8 +376,11 @@ class SuperAdminManager:
         if not token or "." not in token:
             return None
         try:
+            with self._lock:
+                self._sync_from_pg_locked()
+                sec = self._secret
             body, sig_b64 = token.strip().split(".", 1)
-            expected = hmac.new(self._secret, body.encode("ascii"), hashlib.sha256).digest()
+            expected = hmac.new(sec, body.encode("ascii"), hashlib.sha256).digest()
             actual = _b64u_decode(sig_b64)
             if not hmac.compare_digest(expected, actual):
                 return None
@@ -411,6 +444,8 @@ class SuperAdminManager:
             "announcement": str(p["announcement"]),
             "announcement_level": str(p["announcement_level"]),
             "announcement_id": str(p.get("announcement_id") or ""),
+            "default_org_room": str(p.get("default_org_room") or ""),
+            "default_org_name": str(p.get("default_org_name") or ""),
         }
 
     def update_policies(self, patch: dict[str, Any], actor_ip: str = "") -> dict[str, Any]:
@@ -470,6 +505,18 @@ class SuperAdminManager:
                 if self._policies.get("announcement_level") != val:
                     self._policies["announcement_level"] = val
                     changed.append(f"announcement_level={val}")
+
+            if "default_org_room" in patch and patch["default_org_room"] is not None:
+                raw_org = "".join(ch for ch in str(patch["default_org_room"]).strip().upper() if ch.isalnum() or ch in ("-", "_"))[:12]
+                if self._policies.get("default_org_room") != raw_org:
+                    self._policies["default_org_room"] = raw_org
+                    changed.append("default_org_room=" + (raw_org or "(auto-wifi)"))
+
+            if "default_org_name" in patch and patch["default_org_name"] is not None:
+                val = str(patch["default_org_name"]).strip()[:48]
+                if self._policies.get("default_org_name") != val:
+                    self._policies["default_org_name"] = val
+                    changed.append("default_org_name=" + (val or "(default)"))
 
             self._persist_state_locked()
             out = dict(self._policies)
@@ -569,13 +616,16 @@ class SuperAdminManager:
         key = f"{room_code.upper()}:{client_id}"
         with self._lock:
             self._kicked[key] = {"reason": reason, "ts": time.time()}
+            self._persist_state_locked()
 
     def consume_kicked(self, room_code: str, client_id: str) -> str | None:
         key = f"{room_code.upper()}:{client_id}"
         with self._lock:
+            self._sync_from_pg_locked()
             info = self._kicked.pop(key, None)
             if not info:
                 return None
+            self._persist_state_locked()
             if time.time() - float(info.get("ts", 0)) > 600.0:
                 return None
             return str(info.get("reason") or "Removed by Super Admin")
@@ -592,4 +642,5 @@ class SuperAdminManager:
         return SUPER_ADMIN_CAPABILITIES
 
 
-SUPER_ADMIN = SuperAdminManager(use_pg=True)
+_USE_PG_DEFAULT = bool(os.environ.get("VERCEL") or os.environ.get("LANSHARE_CLOUD"))
+SUPER_ADMIN = SuperAdminManager(use_pg=_USE_PG_DEFAULT)

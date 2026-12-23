@@ -164,7 +164,7 @@ class InMemoryCloudHub:
             return
         code = room_code.strip().upper()
         now = time.monotonic()
-        if not force and code in self._rooms and (now - self._pg_last_sync.get(code, 0.0)) < 0.15:
+        if not force and code in self._rooms and (now - self._pg_last_sync.get(code, 0.0)) < 2.5:
             return
         self._pg_last_sync[code] = now
         assert self._pg is not None
@@ -540,8 +540,10 @@ class InMemoryCloudHub:
         with self._lock:
             if admin_mgr is not None and admin_mgr.check_banned(cid, client_ip):
                 return False
-            self._sync_room_from_pg_locked(room_code, force=(room_code.strip().upper() not in self._rooms))
-            room = self._get_or_create_room_locked(room_code)
+            norm_code = (room_code or "").strip().upper()[:12]
+            if norm_code not in self._rooms:
+                self._sync_room_from_pg_locked(norm_code, force=True)
+            room = self._get_or_create_room_locked(norm_code)
             peer = room["peers"].get(cid)
             if peer is None:
                 if room.get("locked"):
@@ -2928,8 +2930,10 @@ class InMemoryCloudHub:
         if not code:
             return ""
         with self._lock:
-            self._sync_room_from_pg_locked(code)
             r = self._rooms.get(code)
+            if r is None:
+                self._sync_room_from_pg_locked(code)
+                r = self._rooms.get(code)
             return str(r.get("display_name", "")) if r else ""
 
     def list_available_rooms(
@@ -3627,4 +3631,5 @@ _DEFAULT_CLOUD_STATE_FILE = (
     or (os.path.join(tempfile.gettempdir(), "lanshare_cloud_hub_state.json") if os.environ.get("VERCEL") else "")
 )
 
-CLOUD_HUB = InMemoryCloudHub(state_file=_DEFAULT_CLOUD_STATE_FILE or None, use_pg=True)
+_USE_PG_DEFAULT = bool(os.environ.get("VERCEL") or os.environ.get("LANSHARE_CLOUD"))
+CLOUD_HUB = InMemoryCloudHub(state_file=_DEFAULT_CLOUD_STATE_FILE or None, use_pg=_USE_PG_DEFAULT)

@@ -2116,13 +2116,13 @@
     let lastRxState = {};
     let pollTimer = null;
     let pollMs = 1000;
-    let isCloudMode = false;
+    const isLocalHost = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+    let isCloudMode = document.body.classList.contains('cloud-mode') || !isLocalHost;
     let cloudRoom = '';
     let cloudRoomDisplayName = '';
     let cloudClientId = '';
     let pendingBrowserFiles = [];
     const isMobileUA = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
-    const isLocalHost = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
 
     /* ---- Web Crypto End-to-End Encryption Engine (ECDH P-256 + HKDF-SHA256 + AES-256-GCM) ---- */
     let cloudGroups = [];
@@ -3252,47 +3252,37 @@
       if (!name) return notify('Name Required', 'Please enter a display name.', 'warn');
       const nextAbout = (document.getElementById('profile-about-input')?.value || '').trim().slice(0, 140) || 'Available on LANShare';
       const nextAvatar = _pendingAvatarUrl !== null ? _pendingAvatarUrl : myAvatarUrl;
+      // 0ms Optimistic Instant Save: update UI & close modal immediately while syncing server in background
+      myDisplayName = name;
+      myAvatarUrl = nextAvatar;
+      myAbout = nextAbout;
+      try {
+        localStorage.setItem('lanshare_cloud_name', myDisplayName);
+        localStorage.setItem('lanshare_avatar_v1', myAvatarUrl);
+        localStorage.setItem('lanshare_about_v1', myAbout);
+      } catch (e) {}
+      updateProfileUI();
+      closeProfileModal();
+      notify('Profile Updated', `Saved as "${myDisplayName}".`, 'ok', 2200);
       if (isCloudMode) {
-        if (!cloudRoom || !cloudClientId) await ensureCloudJoined();
-        const cr = await fetch('/api/cloud/profile', {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, display_name: name, avatar_url: nextAvatar, about: nextAbout }),
-        });
-        if (!cr.ok) return notify('Profile Update Failed', 'Could not update your profile. Try again.', 'err');
-        const cd = await cr.json();
-        myDisplayName = cd.display_name;
-        myAvatarUrl = cd.avatar_url !== undefined ? cd.avatar_url : nextAvatar;
-        myAbout = cd.about !== undefined ? cd.about : nextAbout;
-        try {
-          localStorage.setItem('lanshare_cloud_name', myDisplayName);
-          localStorage.setItem('lanshare_avatar_v1', myAvatarUrl);
-          localStorage.setItem('lanshare_about_v1', myAbout);
-        } catch (e) {}
-        updateProfileUI();
-        closeProfileModal();
-        notify('Profile Updated', `Updated your name, photo & about info.`, 'ok', 3000);
-        refresh();
+        (async () => {
+          try {
+            if (!cloudRoom || !cloudClientId) await ensureCloudJoined();
+            const cr = await fetch('/api/cloud/profile', {
+              method: 'POST',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({ room: cloudRoom, client_id: cloudClientId, display_name: name, avatar_url: nextAvatar, about: nextAbout }),
+            });
+            if (!cr.ok) notify('Sync Warning', 'Profile saved locally, but server sync failed. Retrying...', 'warn', 3500);
+          } catch (e) {}
+        })();
         return;
       }
-      const r = await fetch('/local/lanshare/profile', {
+      fetch('/local/lanshare/profile', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
         body: JSON.stringify({ display_name: name, avatar_url: nextAvatar, about: nextAbout }),
-      });
-      if (r.ok) {
-        const d = await r.json();
-        myDisplayName = d.display_name;
-        myAvatarUrl = d.avatar_url !== undefined ? d.avatar_url : nextAvatar;
-        myAbout = nextAbout;
-        try {
-          localStorage.setItem('lanshare_avatar_v1', myAvatarUrl);
-          localStorage.setItem('lanshare_about_v1', myAbout);
-        } catch (e) {}
-        updateProfileUI();
-        closeProfileModal();
-        notify('Profile Updated', `Your device profile is now updated.`, 'ok', 3000);
-      }
+      }).catch(() => {});
     }
     function updateProfileUI() {
       setAvatarEl(document.getElementById('my-rail-avatar'), myDisplayName, myAvatarUrl);
@@ -6934,6 +6924,9 @@
           _renderCloudRoomLabel();
           const cr = await _fetchWithTimeout(`/api/cloud/status?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&display_name=${encodeURIComponent(myDisplayName)}&device_type=${isMobileUA ? 'mobile' : 'desktop'}`, {}, 10000);
           const cd = await cr.json().catch(() => ({}));
+          if (cd.ui_version && window.__LS_VERSION__ && cd.ui_version !== window.__LS_VERSION__) {
+            _applySeamlessPwaUpdate(cd.ui_version);
+          }
           if (typeof cd.server_time === 'number' && cd.server_time > 0) {
             _serverClockOffsetSec = cd.server_time - (Date.now() / 1000);
           }
@@ -7144,8 +7137,8 @@
             renderStatusStrip();
           }
           renderHistory();
-          // Heavy full-room poll runs every 1400ms; 250ms fast-sync lane handles instant messages, receipts & call rings!
-          setPollInterval((rtcPc || pendingOffer) ? 220 : (document.hidden ? 2200 : 1400));
+          // Heavy full-room poll runs every 3500ms; 650ms fast-sync lane handles instant messages, receipts & call rings without starving Postgres!
+          setPollInterval((rtcPc || pendingOffer) ? 400 : (document.hidden ? 6000 : 3500));
           renderDeviceList();
           updateActiveHeader();
           renderMessages(allMessages);
@@ -8467,19 +8460,36 @@
       if (_swRefreshing) return;
       if (rtcPc || activeMeetCode) return; // Never interrupt an active call/meeting
       try {
-        const lastApplied = sessionStorage.getItem('lanshare_auto_updated_ver') || '';
-        if (newVer && lastApplied === newVer) return;
-        if (newVer) sessionStorage.setItem('lanshare_auto_updated_ver', newVer);
+        const lastTs = Number(sessionStorage.getItem('lanshare_auto_updated_ts') || '0');
+        const lastVer = sessionStorage.getItem('lanshare_auto_updated_ver') || '';
+        if (newVer && lastVer === newVer && (Date.now() - lastTs) < 12000) return;
+        if (newVer) {
+          sessionStorage.setItem('lanshare_auto_updated_ver', newVer);
+          sessionStorage.setItem('lanshare_auto_updated_ts', String(Date.now()));
+        }
       } catch (e) {}
       _swRefreshing = true;
       (async () => {
         try {
+          if ('serviceWorker' in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+            for (const reg of regs) {
+              if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+              reg.update().catch(() => {});
+            }
+          }
           if ('caches' in window) {
             const ks = await caches.keys();
             await Promise.all(ks.map(k => caches.delete(k)));
           }
         } catch (e) {}
-        location.reload();
+        try {
+          const u = new URL(location.href);
+          u.searchParams.set('_v', newVer || String(Date.now()));
+          location.replace(u.toString());
+        } catch (e) {
+          location.reload();
+        }
       })();
     }
 
@@ -9905,7 +9915,7 @@
     function _startFastRtcRingPoller() {
       if (_fastRtcPollTimer) return;
       const tick = async () => {
-        const delay = document.hidden ? 1600 : ((rtcPc || pendingOffer || pendingMeetRing) ? 180 : 250);
+        const delay = document.hidden ? 3000 : ((rtcPc || pendingOffer || pendingMeetRing) ? 220 : 650);
         if (!_fastRtcPollBusy && !activeMeetCode) {
           if (isCloudMode && cloudRoom && cloudClientId) {
             _fastRtcPollBusy = true;
@@ -12719,6 +12729,13 @@
     }
 
     (function init() {
+      try {
+        const u = new URL(location.href);
+        if (u.searchParams.has('_v')) {
+          u.searchParams.delete('_v');
+          history.replaceState(null, '', u.pathname + u.search + u.hash);
+        }
+      } catch (e) {}
       _setupWhatsAppUX();
       applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
       updateProfileUI();

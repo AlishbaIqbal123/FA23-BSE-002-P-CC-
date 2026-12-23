@@ -568,20 +568,20 @@ def create_lanshare_ui_app(
         return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b"")
 
     favicon_png = _make_favicon_png()
+    _base_html_template = (wdir / "lanshare.html").read_text(encoding="utf-8")
+    _base_html_template = _base_html_template.replace("/static/lanshare.css", f"/static/lanshare.css?v={ui_version}")
+    _base_html_template = _base_html_template.replace("/favicon.ico", f"/favicon.ico?v={ui_version}")
+    if in_cloud:
+        _base_html_template = _base_html_template.replace("<body>", '<body class="cloud-mode">', 1)
 
     def _render_ui_html(admin_portal: bool = False) -> Response:
-        html = (wdir / "lanshare.html").read_text(encoding="utf-8")
-        html = html.replace("/static/lanshare.css", f"/static/lanshare.css?v={ui_version}")
-        html = html.replace("/favicon.ico", f"/favicon.ico?v={ui_version}")
         allow_api = admin_portal or bool(_current_admin())
         boot_js = (
             f"window.__LS_VERSION__={json.dumps(ui_version)};"
             f"window.__SA_PORTAL__={'true' if admin_portal else 'false'};"
             f"window.__SA_API__={json.dumps(ADMIN_API_PREFIX if allow_api else '')};"
         )
-        html = html.replace("/*__LANSHARE_ADMIN_BOOT__*/", boot_js)
-        if in_cloud:
-            html = html.replace("<body>", '<body class="cloud-mode">', 1)
+        html = _base_html_template.replace("/*__LANSHARE_ADMIN_BOOT__*/", boot_js, 1)
         resp = make_response(html)
         resp.mimetype = "text/html"
         if admin_portal:
@@ -630,7 +630,7 @@ def create_lanshare_ui_app(
         "const VERSION=" + json.dumps(ui_version) + ";\n"
         "const CACHE='lanshare-shell-' + VERSION;\n"
         "self.addEventListener('install',e=>{self.skipWaiting();"
-        "e.waitUntil(caches.open(CACHE).then(c=>c.add(new Request('/',{cache:'no-store'}))).catch(()=>{}));});\n"
+        "e.waitUntil(caches.open(CACHE).then(c=>c.add(new Request('/',{cache:'reload'}))).catch(()=>{}));});\n"
         "self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all("
         "ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())"
         ".then(()=>self.clients.matchAll({type:'window'}).then(cs=>cs.forEach(w=>w.postMessage({type:'LS_SW_UPDATED',version:VERSION})))));});\n"
@@ -638,7 +638,7 @@ def create_lanshare_ui_app(
         "self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;"
         "const u=new URL(r.url);if(u.origin!==location.origin||u.pathname.startsWith('/api/')"
         "||u.pathname.startsWith('/local/')||u.pathname.startsWith('/_ops/')||u.pathname.startsWith('/portal/'))return;"
-        "const req=r.mode==='navigate'?new Request(r,{cache:'no-store'}):r;"
+        "const req=r.mode==='navigate'?new Request(r.url,{cache:'reload'}):r;"
         "e.respondWith(fetch(req).then(res=>{if(r.mode==='navigate'&&res.ok){const cp=res.clone();"
         "caches.open(CACHE).then(c=>c.put('/',cp));}return res;})"
         ".catch(()=>caches.match(r.mode==='navigate'?'/':r).then(m=>m||Response.error())));});\n"
@@ -1176,7 +1176,11 @@ def create_lanshare_ui_app(
         state["ui_version"] = ui_version
         state["policies"] = admin.public_policies()
         state["detected_wifi_room"] = det_wifi
-        state["detected_wifi_display_name"] = hub.get_room_display_name(det_wifi) if det_wifi else ""
+        state["detected_wifi_display_name"] = (
+            state.get("room_display_name", "")
+            if det_wifi == room
+            else (hub.get_room_display_name(det_wifi) if det_wifi else "")
+        )
         state["client_ip"] = pub_ip
         state["rtc_signals"] = hub.pop_rtc_signals(room, cid) if cid else []
         return jsonify(state)
