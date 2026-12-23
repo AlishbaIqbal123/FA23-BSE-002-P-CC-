@@ -7709,7 +7709,11 @@
       rtcPendingRenegotiate = null;
 
       pc.onicecandidate = (ev) => {
-        if (ev.candidate) sendRtcSignal(rtcTargetId || toId, 'ice', ev.candidate).catch(() => {});
+        if (ev.candidate) {
+          const dst = rtcTargetId || toId;
+          _sendP2pRtcFast(dst, 'ice', ev.candidate);
+          sendRtcSignal(dst, 'ice', ev.candidate).catch(() => {});
+        }
       };
       pc.ontrack = (ev) => {
         const track = ev.track;
@@ -7733,10 +7737,18 @@
           _renegotiateCall(queued).catch(() => {});
         }
       };
+      pc.oniceconnectionstatechange = () => {
+        if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+          _refreshCallStage();
+          setTimeout(() => { if (rtcPc === pc) _refreshCallStage(); }, 300);
+        }
+      };
       pc.onconnectionstatechange = () => {
         const lbl = document.getElementById('call-status-lbl');
         if (pc.connectionState === 'connected') {
+          _refreshCallStage();
           _updateCallStatusLabel();
+          setTimeout(() => { if (rtcPc === pc) _refreshCallStage(); }, 300);
         } else if (pc.connectionState === 'disconnected') {
           if (lbl) lbl.textContent = 'Reconnecting...';
         } else if (pc.connectionState === 'failed') {
@@ -8057,19 +8069,34 @@
           return notify('Screen Share Cancelled', String(e.message || e), 'err', 4500);
         }
       }
+      // Single combined getUserMedia({ video, audio }) opens camera + mic ~2x faster than sequential calls
       if (wantCam) {
         try {
-          rtcLocalStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-          rtcCamOn = true;
-        } catch (e) {
-          if (!rtcScreenOn) {
-            return notify('Camera Permission Denied', String(e), 'err', 4500);
+          const combined = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          const vts = combined.getVideoTracks();
+          const ats = combined.getAudioTracks();
+          if (vts.length) {
+            rtcLocalStream = new MediaStream(vts);
+            rtcCamOn = true;
           }
-          notify('Camera Unavailable', 'Continuing with Screen Share only.', 'warn', 3500);
+          if (ats.length) {
+            rtcMicStream = new MediaStream(ats);
+            rtcMicStream.getAudioTracks().forEach(t => { t.enabled = rtcMicOn; });
+          }
+        } catch (e) {
+          try {
+            rtcLocalStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            rtcCamOn = true;
+          } catch (e2) {
+            if (!rtcScreenOn) {
+              return notify('Camera Permission Denied', String(e2), 'err', 4500);
+            }
+            notify('Camera Unavailable', 'Continuing with Screen Share only.', 'warn', 3500);
+          }
         }
       }
 
-      await _ensureMicStream();
+      if (!rtcMicStream) await _ensureMicStream();
       callStartedAt = Date.now();
       document.getElementById('call-peer-title').textContent = selectedPeers[0]?.hostname || `Room ${cloudRoom || 'LOCAL'}`;
       document.getElementById('call-remote-hdr').textContent = selectedPeers[0]?.hostname || 'Caller / Remote';
@@ -8100,15 +8127,18 @@
 
       const offer = await rtcPc.createOffer();
       await rtcPc.setLocalDescription(offer);
-      await _waitIceComplete(rtcPc, 1200);
+      // Trickle ICE sends candidates immediately; brief 120ms wait grabs local Wi-Fi host candidate without delaying ring
+      await _waitIceComplete(rtcPc, 120);
       const trackMeta = _collectLocalTrackMeta();
-      const sent = await sendRtcSignal(rtcTargetId, 'offer', {
+      const offerPayload = {
         sdp: rtcPc.localDescription,
         cam: rtcCamOn,
         screen: rtcScreenOn,
         track_roles: trackMeta.tracks,
         track_meta: trackMeta,
-      });
+      };
+      _sendP2pRtcFast(rtcTargetId, 'offer', offerPayload);
+      const sent = await sendRtcSignal(rtcTargetId, 'offer', offerPayload);
       if (sent) {
         const histLbl = (rtcCamOn && rtcScreenOn)
           ? 'Started Video + Screen Sharing'
@@ -8144,16 +8174,7 @@
       rtcCamOn = false;
       rtcMicOn = true;
 
-      // Auto-enable local camera when answering a video call (gracefully falls back to view-only if no webcam)
-      if (remoteHasCam) {
-        try {
-          rtcLocalStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-          rtcCamOn = true;
-        } catch (e) {
-          rtcCamOn = false;
-        }
-      }
-      await _ensureMicStream();
+      // Open call overlay IMMEDIATELY on tap so user sees instant feedback while camera/mic initialize
       callStartedAt = Date.now();
       document.getElementById('call-peer-title').textContent = sig.from_name || 'Peer';
       document.getElementById('call-remote-hdr').textContent = sig.from_name || 'Caller / Remote';
@@ -8163,6 +8184,31 @@
       document.getElementById('call-overlay')?.classList.add('active');
       _setCallUiActive(true);
       setPollInterval(220);
+
+      // Auto-enable local camera + mic in ONE combined call (gracefully falls back to view-only if no webcam)
+      if (remoteHasCam) {
+        try {
+          const combined = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          const vts = combined.getVideoTracks();
+          const ats = combined.getAudioTracks();
+          if (vts.length) {
+            rtcLocalStream = new MediaStream(vts);
+            rtcCamOn = true;
+          }
+          if (ats.length) {
+            rtcMicStream = new MediaStream(ats);
+            rtcMicStream.getAudioTracks().forEach(t => { t.enabled = rtcMicOn; });
+          }
+        } catch (e) {
+          try {
+            rtcLocalStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            rtcCamOn = true;
+          } catch (e2) {
+            rtcCamOn = false;
+          }
+        }
+      }
+      if (!rtcMicStream) await _ensureMicStream();
 
       rtcPc = _createRtcPc(rtcTargetId);
       rtcRemoteActiveRoles = { cam: remoteHasCam, screen: remoteHasScreen };
@@ -8180,15 +8226,18 @@
       await _flushPendingIce();
       const ans = await rtcPc.createAnswer();
       await rtcPc.setLocalDescription(ans);
-      await _waitIceComplete(rtcPc, 1200);
+      await _waitIceComplete(rtcPc, 120);
       const trackMeta = _collectLocalTrackMeta();
-      await sendRtcSignal(rtcTargetId, 'answer', {
+      const ansPayload = {
         sdp: rtcPc.localDescription,
         cam: rtcCamOn,
         screen: rtcScreenOn,
         track_roles: trackMeta.tracks,
         track_meta: trackMeta,
-      });
+      };
+      _sendP2pRtcFast(rtcTargetId, 'answer', ansPayload);
+      await sendRtcSignal(rtcTargetId, 'answer', ansPayload);
+      _refreshCallStage();
     }
 
     function declineIncomingCall() {
@@ -8436,6 +8485,8 @@
               const del = _unionStrArr(cur.delivered_to, [peerId]);
               _upsertCloudLocalMessage({ ...cur, _pending: false, delivered_to: del });
             }
+          } else if (pkt.t === 'rtc' && pkt.sig) {
+            handleRtcSignals([pkt.sig]).catch(() => {});
           }
         } catch (e) {}
       };
@@ -8473,6 +8524,21 @@
           body: JSON.stringify({ room: cloudRoom, from_id: cloudClientId, from_name: myDisplayName, to_id: peerId, type: 'p2p_offer', payload: { sdp: pc.localDescription } }),
         }).catch(() => {});
       } catch (e) {}
+    }
+
+    function _sendP2pRtcFast(peerId, type, payload) {
+      if (!peerId || peerId === '*') return false;
+      const entry = _p2pPeers.get(peerId);
+      if (!entry || !entry.ready || !entry.dc || entry.dc.readyState !== 'open') return false;
+      try {
+        entry.dc.send(JSON.stringify({
+          t: 'rtc',
+          sig: { from_id: cloudClientId, from_name: myDisplayName, to_id: peerId, type, payload },
+        }));
+        return true;
+      } catch (e) {
+        return false;
+      }
     }
 
     function _sendP2pDmFast(peerId, optMsg) {

@@ -4316,6 +4316,9 @@ body.in-call-ui .toast-stack {
   height: 100dvh;
   width: 100vw;
 }
+#mobile-screen-modal {
+  z-index: 1240;
+}
 .presenter-overlay.open {
   display: flex;
 }
