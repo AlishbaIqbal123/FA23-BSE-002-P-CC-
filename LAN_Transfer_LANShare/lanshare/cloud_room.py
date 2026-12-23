@@ -1581,7 +1581,7 @@ class InMemoryCloudHub:
             for dq in self._find_conv_deques_locked(room, recipient_id, group_id, sender_id):
                 for m in dq:
                     if m.get("id") == msg_id:
-                        if m.get("is_admin") or m.get("kind") == "admin_notice":
+                        if m.get("kind") == "admin_notice" or m.get("sender_id") == "SUPER_ADMIN":
                             raise PolicyError("Official notices cannot be edited.", 403)
                         is_private = m.get("conv_type") in ("dm", "group")
                         if is_private and (not sender_id or (m.get("sender_id") and m.get("sender_id") != sender_id)):
