@@ -5449,11 +5449,17 @@
         cancelReplyOrEdit();
         _upsertCloudLocalMessage(optMsg);
 
+        // 0ms Direct Same-Wi-Fi P2P DataChannel fast-lane (if open, delivers in <5ms before cloud round-trip!)
+        if (targetSnap.type === 'dm') {
+          _ensureP2pChannel(targetSnap.id);
+          _sendP2pDmFast(targetSnap.id, optMsg);
+        }
+
         // Queue actual encrypt + POST serially so rapid messages arrive on server in exact 1 -> 2 -> 3 order
         _cloudSendQueue = _cloudSendQueue.then(async () => {
           try {
             const e2eeEnv = await _encryptPayloadForTarget(targetSnap, { text, reply_to: curReply });
-            const r = await fetch('/api/cloud/chat/send', {
+            const r = await _fetchWithTimeout('/api/cloud/chat/send', {
               method: 'POST',
               headers: {'Content-Type':'application/json'},
               body: JSON.stringify({
@@ -5463,18 +5469,21 @@
                 ...(targetSnap.type === 'group' ? { group_id: targetSnap.id } : { recipient_id: targetSnap.id }),
                 ...(e2eeEnv ? { e2ee: e2eeEnv } : { text, reply_to: curReply }),
               }),
-            });
+            }, 12000);
             const d = await r.json().catch(() => ({}));
             if (!r.ok) {
               _upsertCloudLocalMessage({ ...optMsg, ok: false, _pending: false, _failed: true });
               notify('Message Blocked', d.detail || 'Could not send message.', 'err', 4500);
               return;
             }
+            const prevOpt = cloudDmStore.get(tmpId);
+            const p2pDelivered = Array.isArray(prevOpt?.delivered_to) ? prevOpt.delivered_to : [];
             _removeTempCloudMessage(targetSnap, tmpId);
             if (d.message?.id) {
               const patch = { text, reply_to: curReply };
               if (e2eeEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${e2eeEnv.iv}`, patch);
-              _upsertCloudLocalMessage({ ...d.message, ...patch, _pending: false, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
+              const mergedDel = _unionStrArr(d.message.delivered_to, p2pDelivered);
+              _upsertCloudLocalMessage({ ...d.message, ...patch, delivered_to: mergedDel, _pending: false, _e2ee: Boolean(e2eeEnv), _decryptedOk: true });
             }
           } catch (e) {
             _upsertCloudLocalMessage({ ...optMsg, ok: false, _pending: false, _failed: true });
@@ -7100,6 +7109,7 @@
 
           // Track unread badges per conversation & toast new incoming messages
           const curSelId = selectedPeers.length === 1 ? selectedPeers[0].ip : '';
+          if (curSelId && !selectedPeers[0]?.isGroup) _ensureP2pChannel(curSelId);
           for (const m of combined) {
             if (!seenMsgIds.has(m.id)) {
               seenMsgIds.add(m.id);
@@ -8315,8 +8325,154 @@
       }
     }
 
+    /* ---- Direct Same-Wi-Fi P2P RTCDataChannel Fast Lane (<5ms local delivery) ---- */
+    const _p2pPeers = new Map(); // peerId -> { pc, dc, ready, lastAttempt }
+
+    function _p2pAttachChannel(peerId, dc) {
+      const entry = _p2pPeers.get(peerId) || {};
+      entry.dc = dc;
+      _p2pPeers.set(peerId, entry);
+      dc.onopen = () => { entry.ready = true; };
+      dc.onclose = () => { entry.ready = false; };
+      dc.onerror = () => { entry.ready = false; };
+      dc.onmessage = (ev) => {
+        try {
+          const pkt = JSON.parse(String(ev.data || '{}'));
+          if (pkt.t === 'dm' && pkt.tmpId && pkt.text) {
+            const p2pId = `p2p_${pkt.tmpId}`;
+            const msg = {
+              id: p2pId,
+              kind: 'text',
+              conv_type: 'dm',
+              sender_id: peerId,
+              recipient_id: cloudClientId,
+              sender_name: pkt.sender_name || peerId,
+              direction: 'in',
+              peer: peerId,
+              text: pkt.text,
+              reply_to: pkt.reply_to || null,
+              ts: pkt.ts || _fmtLocalTimeNow(),
+              created_at: Number(pkt.created_at || (Date.now() / 1000)),
+              ok: true,
+              _p2pTemp: true,
+              _e2ee: true,
+              _decryptedOk: true,
+              delivered_to: [cloudClientId],
+              seen_by: [],
+            };
+            _upsertCloudLocalMessage(msg);
+            try { dc.send(JSON.stringify({ t: 'ack', tmpId: pkt.tmpId })); } catch (e) {}
+          } else if (pkt.t === 'ack' && pkt.tmpId) {
+            const cur = cloudDmStore.get(pkt.tmpId);
+            if (cur) {
+              const del = _unionStrArr(cur.delivered_to, [peerId]);
+              _upsertCloudLocalMessage({ ...cur, _pending: false, delivered_to: del });
+            }
+          }
+        } catch (e) {}
+      };
+    }
+
+    async function _ensureP2pChannel(peerId, asInitiator = null) {
+      if (!isCloudMode || !cloudRoom || !cloudClientId || !peerId || peerId === cloudClientId || typeof RTCPeerConnection === 'undefined') return;
+      const prev = _p2pPeers.get(peerId);
+      if (prev && (prev.ready || (prev.pc && prev.pc.connectionState === 'connecting'))) return;
+      const now = Date.now();
+      if (prev && (now - (prev.lastAttempt || 0)) < 12000) return;
+      const shouldInit = asInitiator !== null ? asInitiator : (String(cloudClientId) < String(peerId));
+      if (!shouldInit) return;
+      try {
+        if (prev?.pc) { try { prev.pc.close(); } catch (e) {} }
+        const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        const entry = { pc, dc: null, ready: false, lastAttempt: now };
+        _p2pPeers.set(peerId, entry);
+        pc.onicecandidate = (ev) => {
+          if (ev.candidate) {
+            fetch('/api/rtc/signal', {
+              method: 'POST',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({ room: cloudRoom, from_id: cloudClientId, from_name: myDisplayName, to_id: peerId, type: 'p2p_ice', payload: { candidate: ev.candidate } }),
+            }).catch(() => {});
+          }
+        };
+        const dc = pc.createDataChannel('lanshare-fast', { ordered: true });
+        _p2pAttachChannel(peerId, dc);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        fetch('/api/rtc/signal', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ room: cloudRoom, from_id: cloudClientId, from_name: myDisplayName, to_id: peerId, type: 'p2p_offer', payload: { sdp: pc.localDescription } }),
+        }).catch(() => {});
+      } catch (e) {}
+    }
+
+    function _sendP2pDmFast(peerId, optMsg) {
+      const entry = _p2pPeers.get(peerId);
+      if (!entry || !entry.ready || !entry.dc || entry.dc.readyState !== 'open') return false;
+      try {
+        entry.dc.send(JSON.stringify({
+          t: 'dm',
+          tmpId: optMsg.id,
+          text: optMsg.text,
+          reply_to: optMsg.reply_to || null,
+          ts: optMsg.ts,
+          created_at: optMsg.created_at,
+          sender_name: myDisplayName,
+        }));
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
     async function handleRtcSignals(signals) {
       for (const sig of signals) {
+        if (sig.type === 'p2p_offer' && sig.from_id && sig.payload?.sdp && typeof RTCPeerConnection !== 'undefined') {
+          try {
+            const peerId = sig.from_id;
+            const prev = _p2pPeers.get(peerId);
+            if (prev?.pc) { try { prev.pc.close(); } catch (e) {} }
+            const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+            const entry = { pc, dc: null, ready: false, lastAttempt: Date.now() };
+            _p2pPeers.set(peerId, entry);
+            pc.ondatachannel = (ev) => _p2pAttachChannel(peerId, ev.channel);
+            pc.onicecandidate = (ev) => {
+              if (ev.candidate) {
+                fetch('/api/rtc/signal', {
+                  method: 'POST',
+                  headers: {'Content-Type':'application/json'},
+                  body: JSON.stringify({ room: cloudRoom, from_id: cloudClientId, from_name: myDisplayName, to_id: peerId, type: 'p2p_ice', payload: { candidate: ev.candidate } }),
+                }).catch(() => {});
+              }
+            };
+            await pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+            const ans = await pc.createAnswer();
+            await pc.setLocalDescription(ans);
+            fetch('/api/rtc/signal', {
+              method: 'POST',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({ room: cloudRoom, from_id: cloudClientId, from_name: myDisplayName, to_id: peerId, type: 'p2p_answer', payload: { sdp: pc.localDescription } }),
+            }).catch(() => {});
+          } catch (e) {}
+          continue;
+        }
+        if (sig.type === 'p2p_answer' && sig.from_id && sig.payload?.sdp) {
+          try {
+            const entry = _p2pPeers.get(sig.from_id);
+            if (entry?.pc && entry.pc.signalingState === 'have-local-offer') {
+              await entry.pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+            }
+          } catch (e) {}
+          continue;
+        }
+        if (sig.type === 'p2p_ice' && sig.from_id && sig.payload?.candidate) {
+          try {
+            const entry = _p2pPeers.get(sig.from_id);
+            if (entry?.pc) await entry.pc.addIceCandidate(new RTCIceCandidate(sig.payload.candidate));
+          } catch (e) {}
+          continue;
+        }
         if (sig.type === 'meet_ring' && sig.payload?.meet_code) {
           if (activeMeetCode === sig.payload.meet_code || rtcPc || pendingOffer || pendingMeetRing) continue;
           pendingMeetRing = {
@@ -9859,6 +10015,13 @@
           (merged.played_by || []).length !== (prev.played_by || []).length
         );
         if (isNew || receiptChanged || merged.text !== prev?.text) {
+          // Deduplicate any instant P2P preview bubble now that the canonical server message arrived
+          for (const [k, v] of cloudDmStore.entries()) {
+            if (v && v._p2pTemp && v.sender_id === merged.sender_id && v.text === merged.text && Math.abs(Number(v.created_at || 0) - Number(merged.created_at || 0)) < 30) {
+              cloudDmStore.delete(k);
+              break;
+            }
+          }
           cloudDmStore.set(m.id, merged);
           changed = true;
           if (isNew) seenMsgIds.add(m.id);

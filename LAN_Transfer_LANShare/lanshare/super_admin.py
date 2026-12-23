@@ -20,7 +20,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from lanshare.neon_store import NeonPostgresStore
+from lanshare.neon_store import NeonPostgresStore, get_shared_pg_store
 
 DEFAULT_ADMIN_USER = os.environ.get("LANSHARE_SUPERADMIN_USER", "ls_root_9x4k").strip() or "ls_root_9x4k"
 DEFAULT_ADMIN_PASSWORD = os.environ.get("LANSHARE_SUPERADMIN_PASSWORD", "K9#vQ4!mZ7@xR2$pL8&wT5")
@@ -173,10 +173,11 @@ class SuperAdminManager:
         self._lock = threading.RLock()
         self._started_at = time.time()
         self._state_file = state_file or (Path(tempfile.gettempdir()) / "lanshare_superadmin_state.json")
-        self._pg: NeonPostgresStore | None = pg_store if pg_store is not None else (NeonPostgresStore() if use_pg else None)
+        self._pg: NeonPostgresStore | None = pg_store if pg_store is not None else (get_shared_pg_store() if use_pg else None)
         self._pg_last_sync = 0.0
         env_sec = os.environ.get("LANSHARE_SUPERADMIN_SECRET", "").strip()
         self._has_env_secret = bool(env_sec)
+        self._loaded_signing_secret = False
         self._secret = env_sec.encode("utf-8") if env_sec else secrets.token_bytes(32)
         self._username = DEFAULT_ADMIN_USER
         self._password_hash = _hash_password(DEFAULT_ADMIN_PASSWORD)
@@ -188,8 +189,8 @@ class SuperAdminManager:
         self._login_failures: dict[str, deque[float]] = {}
         self._audit: deque[dict[str, Any]] = deque(maxlen=500)
         self._load_state()
-        if not self._has_env_secret:
-            # Persist generated random signing secret so serverless instances share it without using static defaults
+        if not self._has_env_secret and not self._loaded_signing_secret:
+            # Persist generated random signing secret only once if none was loaded from DB/disk
             self._persist_state_locked()
 
     def _apply_raw_state_locked(self, raw: dict[str, Any]) -> None:
@@ -208,6 +209,7 @@ class SuperAdminManager:
             if not self._has_env_secret and isinstance(raw.get("signing_secret"), str) and raw["signing_secret"]:
                 try:
                     self._secret = _b64u_decode(raw["signing_secret"])
+                    self._loaded_signing_secret = True
                 except Exception:  # noqa: BLE001
                     pass
             if isinstance(raw.get("revoked_jti"), dict):
@@ -230,7 +232,7 @@ class SuperAdminManager:
         if self._pg is None or not self._pg.enabled:
             return
         now = time.monotonic()
-        if not force and (now - self._pg_last_sync) < 10.0:
+        if not force and (now - self._pg_last_sync) < 30.0:
             return
         self._pg_last_sync = now
         raw = self._pg.load_admin_state()

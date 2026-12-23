@@ -105,6 +105,14 @@ class NeonPostgresStore:
             if self._schema_ready:
                 return
             with conn.cursor() as cur:
+                # Fast-path: 1ms catalog check avoids running 12 DDL statements on every serverless cold start
+                cur.execute(
+                    "SELECT to_regclass('public.lanshare_messages'), to_regclass('public.lanshare_file_chunks'), to_regclass('public.lanshare_statuses')"
+                )
+                row = cur.fetchone()
+                if row and row[0] and row[1] and row[2]:
+                    self._schema_ready = True
+                    return
                 cur.execute(
                     """
                     CREATE TABLE IF NOT EXISTS lanshare_rooms (
@@ -267,6 +275,12 @@ class NeonPostgresStore:
                     cur.execute("DELETE FROM lanshare_messages WHERE room_code = %s", (room_code,))
                     cur.execute("DELETE FROM lanshare_tombstones WHERE room_code = %s", (room_code,))
                     cur.execute("DELETE FROM lanshare_rtc_signals WHERE room_code = %s", (room_code,))
+                    cur.execute("DELETE FROM lanshare_statuses WHERE room_code = %s", (room_code,))
+                    cur.execute(
+                        "DELETE FROM lanshare_file_chunks WHERE file_id IN (SELECT file_id FROM lanshare_file_meta WHERE room_code = %s)",
+                        (room_code,),
+                    )
+                    cur.execute("DELETE FROM lanshare_file_meta WHERE room_code = %s", (room_code,))
         except Exception:  # noqa: BLE001
             pass
 
@@ -531,11 +545,14 @@ class NeonPostgresStore:
 
                     cur.execute(
                         """
-                        SELECT conv_type, conv_id, group_id, data
-                        FROM lanshare_messages
-                        WHERE room_code = %s
+                        SELECT conv_type, conv_id, group_id, data FROM (
+                            SELECT conv_type, conv_id, group_id, data, created_at
+                            FROM lanshare_messages
+                            WHERE room_code = %s
+                            ORDER BY created_at DESC
+                            LIMIT 600
+                        ) sub
                         ORDER BY created_at ASC
-                        LIMIT 600
                         """,
                         (room_code,),
                     )
@@ -620,6 +637,72 @@ class NeonPostgresStore:
                     )
         except Exception:  # noqa: BLE001
             pass
+
+    def fast_sync_fetch(self, room_code: str, client_id: str, after_ts: float = 0.0, limit: int = 35) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Single-connection fast sync: pops RTC signals AND fetches recent messages in one lock acquisition."""
+        if not self.enabled or not room_code or not client_id:
+            return [], []
+        now = time.time()
+        cutoff = now - 60.0
+        signals_out: list[dict[str, Any]] = []
+        msgs_out: list[dict[str, Any]] = []
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    if now - self._last_rtc_prune_ts >= 45.0:
+                        self._last_rtc_prune_ts = now
+                        cur.execute("DELETE FROM lanshare_rtc_signals WHERE created_at < %s", (cutoff,))
+                    cur.execute(
+                        """
+                        SELECT id, data FROM lanshare_rtc_signals
+                        WHERE room_code = %s AND created_at >= %s AND (to_id = %s OR to_id = '*')
+                        ORDER BY created_at ASC
+                        """,
+                        (room_code, cutoff, client_id),
+                    )
+                    del_ids: list[str] = []
+                    for sid, sdata in cur.fetchall():
+                        item = sdata if isinstance(sdata, dict) else json.loads(sdata)
+                        if item.get("from_id") == client_id:
+                            continue
+                        signals_out.append(item)
+                        if item.get("to_id") == client_id:
+                            del_ids.append(sid)
+                    if del_ids:
+                        cur.execute("DELETE FROM lanshare_rtc_signals WHERE id = ANY(%s)", (del_ids,))
+
+                    if after_ts > 0:
+                        cur.execute(
+                            """
+                            SELECT data FROM (
+                                SELECT data, created_at FROM lanshare_messages
+                                WHERE room_code = %s AND created_at > %s
+                                ORDER BY created_at ASC
+                                LIMIT %s
+                            ) sub
+                            ORDER BY created_at ASC
+                            """,
+                            (room_code, float(after_ts), int(limit)),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            SELECT data FROM (
+                                SELECT data, created_at FROM lanshare_messages
+                                WHERE room_code = %s
+                                ORDER BY created_at DESC
+                                LIMIT %s
+                            ) sub
+                            ORDER BY created_at ASC
+                            """,
+                            (room_code, int(limit)),
+                        )
+                    for (raw,) in cur.fetchall():
+                        msgs_out.append(raw if isinstance(raw, dict) else json.loads(raw))
+                    return signals_out, msgs_out
+        except Exception:  # noqa: BLE001
+            return signals_out, msgs_out
 
     def pop_rtc_signals(self, room_code: str, client_id: str) -> list[dict[str, Any]]:
         if not self.enabled or not room_code or not client_id:
@@ -738,7 +821,10 @@ class NeonPostgresStore:
                 self._ensure_schema(conn)
                 with conn.cursor() as cur:
                     cur.execute("DELETE FROM lanshare_meetings WHERE code = %s", (code,))
-                    cur.execute("DELETE FROM lanshare_rtc_signals WHERE room_code = %s", (f"MEET:{code}",))
+                    cur.execute(
+                        "DELETE FROM lanshare_rtc_signals WHERE room_code = %s OR room_code = %s",
+                        (code, f"MEET:{code}"),
+                    )
         except Exception:  # noqa: BLE001
             pass
 
@@ -823,6 +909,24 @@ class NeonPostgresStore:
         except Exception:  # noqa: BLE001
             return {}
 
+    def load_file_chunk(self, file_id: str, chunk_idx: int) -> bytes | None:
+        if not self.enabled or not file_id:
+            return None
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT payload FROM lanshare_file_chunks WHERE file_id = %s AND chunk_idx = %s",
+                        (file_id, int(chunk_idx)),
+                    )
+                    row = cur.fetchone()
+                    if not row or row[0] is None:
+                        return None
+                    return bytes(row[0])
+        except Exception:  # noqa: BLE001
+            return None
+
     def delete_file(self, file_id: str) -> None:
         if not self.enabled or not file_id:
             return
@@ -832,6 +936,25 @@ class NeonPostgresStore:
                 with conn.cursor() as cur:
                     cur.execute("DELETE FROM lanshare_file_chunks WHERE file_id = %s", (file_id,))
                     cur.execute("DELETE FROM lanshare_file_meta WHERE file_id = %s", (file_id,))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def purge_files(self, room_code: str = "") -> None:
+        if not self.enabled:
+            return
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    if room_code:
+                        cur.execute(
+                            "DELETE FROM lanshare_file_chunks WHERE file_id IN (SELECT file_id FROM lanshare_file_meta WHERE room_code = %s)",
+                            (room_code,),
+                        )
+                        cur.execute("DELETE FROM lanshare_file_meta WHERE room_code = %s", (room_code,))
+                    else:
+                        cur.execute("DELETE FROM lanshare_file_chunks")
+                        cur.execute("DELETE FROM lanshare_file_meta")
         except Exception:  # noqa: BLE001
             pass
 
@@ -1008,3 +1131,14 @@ class NeonPostgresStore:
                     return cur.rowcount > 0
         except Exception:  # noqa: BLE001
             return False
+
+
+_SHARED_PG_STORE: NeonPostgresStore | None = None
+
+
+def get_shared_pg_store() -> NeonPostgresStore:
+    """Return a process-wide shared NeonPostgresStore so CLOUD_HUB and SUPER_ADMIN reuse one warm TLS connection."""
+    global _SHARED_PG_STORE
+    if _SHARED_PG_STORE is None:
+        _SHARED_PG_STORE = NeonPostgresStore()
+    return _SHARED_PG_STORE

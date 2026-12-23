@@ -29,7 +29,7 @@ import uuid
 from collections import deque
 from typing import Any
 
-from lanshare.neon_store import NeonPostgresStore
+from lanshare.neon_store import NeonPostgresStore, get_shared_pg_store
 
 # Baseline fallbacks (overridden dynamically by SuperAdmin policies when attached)
 MAX_FILE_BYTES = int(os.environ.get("LANSHARE_MAX_FILE_BYTES", str(100 * 1024 * 1024)))  # 100 MB
@@ -125,7 +125,7 @@ class InMemoryCloudHub:
     def __init__(self, state_file: str | None = None, pg_store: NeonPostgresStore | None = None, use_pg: bool = False) -> None:
         self._lock = threading.RLock()
         self._state_file = (state_file or "").strip() or None
-        self._pg: NeonPostgresStore | None = pg_store if pg_store is not None else (NeonPostgresStore() if use_pg else None)
+        self._pg: NeonPostgresStore | None = pg_store if pg_store is not None else (get_shared_pg_store() if use_pg else None)
         self._pg_last_sync: dict[str, float] = {}
         self._pg_all_rooms_sync = 0.0
         self._pg_statuses_sync: dict[str, float] = {}
@@ -1310,11 +1310,7 @@ class InMemoryCloudHub:
             self._save_state_locked()
             if self._pg_enabled():
                 assert self._pg is not None
-                # Throttle redundant room metadata upsert to once per 10s; always persist the message immediately!
-                last_rm_pg = float(room.get("_last_room_pg_ts", 0.0))
-                if now_ts - last_rm_pg >= 10.0:
-                    room["_last_room_pg_ts"] = now_ts
-                    self._pg.upsert_room(room)
+                # Single fast INSERT for the message (room row is already created on join)
                 self._pg.upsert_message(room["code"], entry)
             return dict(entry)
 
@@ -1455,13 +1451,18 @@ class InMemoryCloudHub:
         now = time.time()
         if not code or not cid:
             return {"ok": True, "server_time": now, "signals": [], "dm_messages": [], "group_messages": []}
-        signals = self.pop_rtc_signals(code, cid)
+        # Include a small 10-second overlap window so receipt updates (delivered/seen/played) arrive immediately too
+        query_after = max(0.0, float(since_ts or 0.0) - 10.0) if since_ts > 0 else 0.0
+        if self._pg_enabled() and hasattr(self._pg, "fast_sync_fetch"):
+            assert self._pg is not None
+            signals, raw_msgs_pg = self._pg.fast_sync_fetch(code, cid, after_ts=query_after, limit=35)
+        else:
+            signals = self.pop_rtc_signals(code, cid)
+            raw_msgs_pg = None
         dm_out: list[dict[str, Any]] = []
         grp_out: list[dict[str, Any]] = []
         newly_delivered: list[dict[str, Any]] = []
         now_hms = time.strftime("%H:%M:%S")
-        # Include a small 10-second overlap window so receipt updates (delivered/seen/played) arrive immediately too
-        query_after = max(0.0, float(since_ts or 0.0) - 10.0) if since_ts > 0 else 0.0
         with self._lock:
             room = self._rooms.get(code)
             if room is None and self._pg_enabled():
@@ -1472,7 +1473,9 @@ class InMemoryCloudHub:
                 gid for gid, g in ((room or {}).get("groups", {}) or {}).items()
                 if cid in (g.get("members") or {})
             }
-            if self._pg_enabled() and hasattr(self._pg, "load_recent_messages_fast"):
+            if raw_msgs_pg is not None:
+                raw_msgs = raw_msgs_pg
+            elif self._pg_enabled() and hasattr(self._pg, "load_recent_messages_fast"):
                 assert self._pg is not None
                 raw_msgs = self._pg.load_recent_messages_fast(code, after_ts=query_after, limit=35)
             else:

@@ -687,7 +687,10 @@ def create_lanshare_ui_app(
         return (request.cookies.get("lanshare_sa_token") or "").strip()
 
     def _current_admin() -> dict[str, Any] | None:
-        return admin.verify_token(_extract_admin_token())
+        tok = _extract_admin_token()
+        if not tok:
+            return None
+        return admin.verify_token(tok)
 
     def _require_super_admin(fn):
         @wraps(fn)
