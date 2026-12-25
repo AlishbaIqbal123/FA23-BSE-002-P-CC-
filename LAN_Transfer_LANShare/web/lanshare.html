@@ -7439,25 +7439,29 @@
     }
 
     async function sendRtcSignal(toId, type, payload) {
-      const r = await fetch('/api/rtc/signal', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({
-          room: cloudRoom || 'LOCAL',
-          from_id: _rtcSelfId(),
-          from_name: myDisplayName,
-          to_id: toId || '*',
-          type,
-          payload,
-        }),
-      });
-      if (!r.ok && type === 'offer') {
-        const d = await r.json().catch(() => ({}));
-        notify('Call Blocked', d.detail || 'Video calls are disabled by Super Admin.', 'err', 4500);
-        endCall(false);
+      try {
+        const r = await _fetchWithTimeout('/api/rtc/signal', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            room: cloudRoom || 'LOCAL',
+            from_id: _rtcSelfId(),
+            from_name: myDisplayName,
+            to_id: toId || '*',
+            type,
+            payload,
+          }),
+        }, 6000);
+        if (!r.ok && type === 'offer') {
+          const d = await r.json().catch(() => ({}));
+          notify('Call Blocked', d.detail || 'Video calls are disabled by Super Admin.', 'err', 4500);
+          endCall(false);
+          return false;
+        }
+        return r.ok;
+      } catch (e) {
         return false;
       }
-      return r.ok;
     }
 
     function _getTransceiverForSender(sender) {
@@ -7815,6 +7819,7 @@
     let _presenterStrokes = [];
     let _presenterDrawing = false;
     let _presenterBound = false;
+    let _presenterPumpTimer = null;
 
     function _promptMobileScreenChoice() {
       return new Promise((resolve) => {
@@ -7959,6 +7964,10 @@
 
     function _stopMobilePresenterBoard() {
       _presenterActive = false;
+      if (_presenterPumpTimer) {
+        clearInterval(_presenterPumpTimer);
+        _presenterPumpTimer = null;
+      }
       document.getElementById('presenter-overlay')?.classList.remove('open');
       if (_presenterStream) {
         _presenterStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
@@ -7973,9 +7982,23 @@
         throw new Error('Live Presenter canvas streaming is not supported in this browser.');
       }
       _bindPresenterCanvasEvents();
-      _redrawPresenterCanvas();
-      _presenterStream = cvs.captureStream(20);
+      _presenterStream = cvs.captureStream(15);
       _presenterActive = true;
+      _redrawPresenterCanvas();
+      // Keep pumping frames into WebRTC even when canvas is static or minimized so desktop always renders the screen!
+      if (_presenterPumpTimer) clearInterval(_presenterPumpTimer);
+      _presenterPumpTimer = setInterval(() => {
+        if (!_presenterActive) {
+          clearInterval(_presenterPumpTimer);
+          _presenterPumpTimer = null;
+          return;
+        }
+        _redrawPresenterCanvas();
+        const vt = _presenterStream?.getVideoTracks?.()[0];
+        if (vt && typeof vt.requestFrame === 'function') {
+          try { vt.requestFrame(); } catch (e) {}
+        }
+      }, 450);
       openMobilePresenterBoard();
       _syncPresenterButtons();
       return _presenterStream;
@@ -8318,9 +8341,9 @@
         const offer = await rtcPc.createOffer();
         await rtcPc.setLocalDescription(offer);
         // On an already-connected peer, ICE is connected so _waitIceComplete resolves in 0ms!
-        await _waitIceComplete(rtcPc, 400);
+        await _waitIceComplete(rtcPc, 120);
         const trackMeta = _collectLocalTrackMeta();
-        await sendRtcSignal(rtcTargetId, 'offer', {
+        const renegPayload = {
           sdp: rtcPc.localDescription,
           cam: rtcCamOn,
           screen: rtcScreenOn,
@@ -8328,7 +8351,9 @@
           track_roles: trackMeta.tracks,
           track_meta: trackMeta,
           ...extra,
-        });
+        };
+        _sendP2pRtcFast(rtcTargetId, 'offer', renegPayload);
+        await sendRtcSignal(rtcTargetId, 'offer', renegPayload);
       } catch (e) {
         notify('Stream Sync Error', String(e), 'warn', 3000);
       } finally {
@@ -8344,13 +8369,15 @@
     async function _sendInstantTrackState(extra = {}) {
       if (!rtcPc) return;
       const trackMeta = _collectLocalTrackMeta();
-      await sendRtcSignal(rtcTargetId, 'track_state', {
+      const tsPayload = {
         cam: rtcCamOn,
         screen: rtcScreenOn,
         track_roles: trackMeta.tracks,
         track_meta: trackMeta,
         ...extra,
-      }).catch(() => {});
+      };
+      _sendP2pRtcFast(rtcTargetId, 'track_state', tsPayload);
+      await sendRtcSignal(rtcTargetId, 'track_state', tsPayload).catch(() => {});
     }
 
     async function toggleCallCam() {
@@ -8650,15 +8677,17 @@
               await _flushPendingIce();
               const ans = await rtcPc.createAnswer();
               await rtcPc.setLocalDescription(ans);
-              await _waitIceComplete(rtcPc, 400);
+              await _waitIceComplete(rtcPc, 120);
               const myMeta = _collectLocalTrackMeta();
-              await sendRtcSignal(sig.from_id, 'answer', {
+              const ansPayload = {
                 sdp: rtcPc.localDescription,
                 cam: rtcCamOn,
                 screen: rtcScreenOn,
                 track_roles: myMeta.tracks,
                 track_meta: myMeta,
-              });
+              };
+              _sendP2pRtcFast(sig.from_id, 'answer', ansPayload);
+              await sendRtcSignal(sig.from_id, 'answer', ansPayload);
             } catch (e) {
               notify('Renegotiation Warning', String(e), 'warn', 3000);
             }
@@ -10217,7 +10246,7 @@
           if (isCloudMode && cloudRoom && cloudClientId) {
             _fastRtcPollBusy = true;
             try {
-              const r = await fetch(`/api/cloud/fast-sync?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&since=${encodeURIComponent(_lastFastSyncMsgTs || 0)}`, { cache: 'no-store' });
+              const r = await _fetchWithTimeout(`/api/cloud/fast-sync?room=${encodeURIComponent(cloudRoom)}&client_id=${encodeURIComponent(cloudClientId)}&since=${encodeURIComponent(_lastFastSyncMsgTs || 0)}`, { cache: 'no-store' }, 5000);
               if (r.ok) {
                 const sd = await r.json().catch(() => ({}));
                 if (typeof sd.server_time === 'number' && sd.server_time > 0) {
