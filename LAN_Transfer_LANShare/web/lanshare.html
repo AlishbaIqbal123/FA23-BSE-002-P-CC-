@@ -8203,6 +8203,26 @@
       };
       _sendP2pRtcFast(rtcTargetId, 'offer', offerPayload);
       const sent = await sendRtcSignal(rtcTargetId, 'offer', offerPayload);
+      // Keep re-beaconing the ring every 3.5s while unanswered so if callee refreshes, the call reappears immediately!
+      _stopCallRingBeacon();
+      const ringStartedAt = Date.now();
+      const ringTarget = rtcTargetId;
+      _callRingBeaconTimer = setInterval(() => {
+        if (!rtcPc || rtcPc.signalingState !== 'have-local-offer' || (Date.now() - ringStartedAt) > 45000) {
+          _stopCallRingBeacon();
+          return;
+        }
+        const curMeta = _collectLocalTrackMeta();
+        const freshOffer = {
+          sdp: rtcPc.localDescription,
+          cam: rtcCamOn,
+          screen: rtcScreenOn,
+          track_roles: curMeta.tracks,
+          track_meta: curMeta,
+        };
+        _sendP2pRtcFast(ringTarget, 'offer', freshOffer);
+        sendRtcSignal(ringTarget, 'offer', freshOffer).catch(() => {});
+      }, 3500);
       if (sent) {
         const histLbl = (rtcCamOn && rtcScreenOn)
           ? 'Started Video + Screen Sharing'
@@ -8226,6 +8246,7 @@
       if (!pendingOffer) return;
       const sig = pendingOffer;
       pendingOffer = null;
+      _clearSavedPendingOffer();
       document.getElementById('incoming-call-bar')?.classList.remove('active');
       _setCallUiActive(true);
       rtcTargetId = sig.from_id;
@@ -8316,6 +8337,7 @@
         logCallHistory('Declined call', pendingOffer.payload?.screen ? 'screen' : 'video');
         pendingOffer = null;
       }
+      _clearSavedPendingOffer();
       pendingIceCandidates = [];
       document.getElementById('incoming-call-bar')?.classList.remove('active');
       _setCallUiActive(false);
@@ -8338,6 +8360,8 @@
         logCallHistory(`Call ended (${secs}s)`, rtcScreenOn ? 'screen' : 'video');
       }
       callStartedAt = 0;
+      _stopCallRingBeacon();
+      _clearSavedPendingOffer();
       pendingOffer = null;
       pendingMeetRing = null;
       pendingIceCandidates = [];
@@ -8632,6 +8656,47 @@
       }
     }
 
+    let _callRingBeaconTimer = null;
+    function _stopCallRingBeacon() {
+      if (_callRingBeaconTimer) {
+        clearInterval(_callRingBeaconTimer);
+        _callRingBeaconTimer = null;
+      }
+    }
+    function _savePendingOffer(sig) {
+      try { sessionStorage.setItem('lanshare_pending_offer', JSON.stringify({ sig, ts: Date.now() })); } catch (e) {}
+    }
+    function _clearSavedPendingOffer() {
+      try { sessionStorage.removeItem('lanshare_pending_offer'); } catch (e) {}
+    }
+    function _showIncomingCallBanner(sig, showToast = true) {
+      pendingOffer = sig;
+      _savePendingOffer(sig);
+      setPollInterval(220);
+      const hasScrn = Boolean(sig.payload?.screen);
+      const hasCam = sig.payload?.cam !== undefined ? Boolean(sig.payload.cam) : !hasScrn;
+      const label = (hasScrn && hasCam)
+        ? 'sharing screen & video'
+        : (hasScrn ? 'sharing screen' : 'video calling');
+      document.getElementById('incoming-call-text').textContent =
+        `${sig.from_name || 'Device'} is ${label}...`;
+      document.getElementById('incoming-call-bar')?.classList.add('active');
+      _setCallUiActive(true);
+      if (showToast) notify('Incoming Call', `${sig.from_name || 'Device'} is ${label}`, 'info', 6000);
+    }
+    function _restorePendingOfferOnBoot() {
+      try {
+        const raw = sessionStorage.getItem('lanshare_pending_offer');
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!parsed?.sig || (Date.now() - Number(parsed.ts || 0)) > 45000) {
+          _clearSavedPendingOffer();
+          return;
+        }
+        if (!rtcPc && !pendingOffer) _showIncomingCallBanner(parsed.sig, false);
+      } catch (e) {}
+    }
+
     async function handleRtcSignals(signals) {
       for (const sig of signals) {
         if (sig.type === 'p2p_offer' && sig.from_id && sig.payload?.sdp && typeof RTCPeerConnection !== 'undefined') {
@@ -8740,22 +8805,12 @@
             continue;
           }
           if (rtcPc || pendingOffer) continue;
-          pendingOffer = sig;
-          setPollInterval(220);
-          const hasScrn = Boolean(sig.payload?.screen);
-          const hasCam = sig.payload?.cam !== undefined ? Boolean(sig.payload.cam) : !hasScrn;
-          const label = (hasScrn && hasCam)
-            ? 'sharing screen & video'
-            : (hasScrn ? 'sharing screen' : 'video calling');
-          document.getElementById('incoming-call-text').textContent =
-            `${sig.from_name || 'Device'} is ${label}...`;
-          document.getElementById('incoming-call-bar')?.classList.add('active');
-          _setCallUiActive(true);
-          notify('Incoming Call', `${sig.from_name || 'Device'} is ${label}`, 'info', 6000);
+          _showIncomingCallBanner(sig, true);
         } else if (sig.type === 'mode') {
           _applyRemoteTrackMeta(sig.payload);
           _refreshCallStage();
         } else if (sig.type === 'answer' && rtcPc && sig.payload?.sdp) {
+          _stopCallRingBeacon();
           // Lock target peer ID so subsequent cam/screen toggles go directly peer-to-peer
           if (sig.from_id) rtcTargetId = sig.from_id;
           _applyRemoteTrackMeta(sig.payload);
@@ -13111,6 +13166,7 @@
       applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
       updateProfileUI();
       _hydrateLocalCloudUiInstant();
+      _restorePendingOfferOnBoot();
       refresh();
       if (!isCloudMode) discoverPeers(false);
       setPollInterval(1000);
