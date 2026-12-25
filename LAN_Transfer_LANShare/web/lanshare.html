@@ -196,28 +196,32 @@
       </div>
     </div>
     <audio id="call-remote-audio" autoplay playsinline></audio>
-    <div class="call-stage">
-      <div class="call-pane">
+    <div id="call-stage" class="call-stage">
+      <div id="call-pane-remote" class="call-pane">
         <div id="call-remote-hdr" class="call-pane-hdr">Caller / Remote</div>
-        <div id="tile-remote-screen" class="call-tile">
+        <div id="tile-remote-screen" class="call-tile" onclick="toggleCallTileFocus('tile-remote-screen')" title="Click to expand or shrink">
           <video id="call-remote-screen" autoplay playsinline muted></video>
           <span class="call-tile-tag">Remote Screen</span>
+          <span class="call-tile-focus-pill">Tap to focus</span>
         </div>
-        <div id="tile-remote-cam" class="call-tile cam">
+        <div id="tile-remote-cam" class="call-tile cam" onclick="toggleCallTileFocus('tile-remote-cam')" title="Click to expand or shrink">
           <video id="call-remote-cam" autoplay playsinline muted></video>
           <span class="call-tile-tag">Remote Camera</span>
+          <span class="call-tile-focus-pill">Tap to focus</span>
         </div>
         <div id="remote-empty-hint" class="call-empty-hint">Waiting for remote video or screen...</div>
       </div>
-      <div class="call-pane">
+      <div id="call-pane-local" class="call-pane">
         <div class="call-pane-hdr">You (Local)</div>
-        <div id="tile-local-screen" class="call-tile">
+        <div id="tile-local-screen" class="call-tile" onclick="toggleCallTileFocus('tile-local-screen')" title="Click to expand or shrink">
           <video id="call-local-screen" autoplay playsinline muted></video>
           <span class="call-tile-tag">Your Screen</span>
+          <span class="call-tile-focus-pill">Tap to focus</span>
         </div>
-        <div id="tile-local-cam" class="call-tile cam">
+        <div id="tile-local-cam" class="call-tile cam" onclick="toggleCallTileFocus('tile-local-cam')" title="Click to expand or shrink">
           <video id="call-local-cam" autoplay playsinline muted></video>
           <span class="call-tile-tag">Your Camera</span>
+          <span class="call-tile-focus-pill">Tap to focus</span>
         </div>
         <div id="local-empty-hint" class="call-empty-hint">Camera &amp; screen off (Voice active)</div>
       </div>
@@ -7693,7 +7697,44 @@
       document.getElementById('call-cam-btn')?.classList.toggle('active', rtcCamOn);
       document.getElementById('call-screen-btn')?.classList.toggle('active', rtcScreenOn);
       document.getElementById('call-mic-btn')?.classList.toggle('active', rtcMicOn);
+      _applyCallTileFocusUI();
       _updateCallStatusLabel();
+    }
+
+    let callFocusedTileId = '';
+    function toggleCallTileFocus(tileId) {
+      if (!tileId) return;
+      const el = document.getElementById(tileId);
+      if (!el || !el.classList.contains('show')) return;
+      callFocusedTileId = (callFocusedTileId === tileId) ? '' : tileId;
+      _applyCallTileFocusUI();
+    }
+
+    function _applyCallTileFocusUI() {
+      const stage = document.getElementById('call-stage');
+      const rPane = document.getElementById('call-pane-remote');
+      const lPane = document.getElementById('call-pane-local');
+      const ids = ['tile-remote-screen', 'tile-remote-cam', 'tile-local-screen', 'tile-local-cam'];
+      if (callFocusedTileId) {
+        const curEl = document.getElementById(callFocusedTileId);
+        if (!curEl || !curEl.classList.contains('show')) callFocusedTileId = '';
+      }
+      ids.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const isFoc = Boolean(callFocusedTileId && callFocusedTileId === id);
+        el.classList.toggle('focused', isFoc);
+        const pill = el.querySelector('.call-tile-focus-pill');
+        if (pill) pill.textContent = isFoc ? 'Focused · Tap to exit' : 'Tap to focus';
+      });
+      const isRemoteFoc = callFocusedTileId.startsWith('tile-remote-');
+      const isLocalFoc = callFocusedTileId.startsWith('tile-local-');
+      if (stage) {
+        stage.classList.toggle('focus-remote', isRemoteFoc);
+        stage.classList.toggle('focus-local', isLocalFoc);
+      }
+      if (rPane) rPane.classList.toggle('has-focused-tile', isRemoteFoc);
+      if (lPane) lPane.classList.toggle('has-focused-tile', isLocalFoc);
     }
 
     function _createRtcPc(toId) {
@@ -8195,6 +8236,8 @@
       rtcScreenStream = null;
       rtcScreenOn = false;
       rtcCamOn = false;
+      callFocusedTileId = '';
+      _applyCallTileFocusUI();
       rtcMicOn = true;
 
       // Open call overlay IMMEDIATELY on tap so user sees instant feedback while camera/mic initialize
@@ -8315,6 +8358,8 @@
       rtcRemoteActiveRoles = { cam: true, screen: true };
       rtcScreenOn = false;
       rtcCamOn = false;
+      callFocusedTileId = '';
+      _applyCallTileFocusUI();
       const au = document.getElementById('call-remote-audio'); if (au) { au.srcObject = null; au._boundTrackIds = ''; }
       const ub = document.getElementById('call-unmute-btn'); if (ub) ub.style.display = 'none';
       _refreshCallStage();
