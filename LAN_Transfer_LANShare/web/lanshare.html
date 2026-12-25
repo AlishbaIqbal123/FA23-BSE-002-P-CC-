@@ -7727,14 +7727,12 @@
         const pill = el.querySelector('.call-tile-focus-pill');
         if (pill) pill.textContent = isFoc ? 'Focused · Tap to exit' : 'Tap to focus';
       });
-      const isRemoteFoc = callFocusedTileId.startsWith('tile-remote-');
-      const isLocalFoc = callFocusedTileId.startsWith('tile-local-');
       if (stage) {
-        stage.classList.toggle('focus-remote', isRemoteFoc);
-        stage.classList.toggle('focus-local', isLocalFoc);
+        stage.classList.toggle('has-focus', Boolean(callFocusedTileId));
+        stage.classList.remove('focus-remote', 'focus-local');
       }
-      if (rPane) rPane.classList.toggle('has-focused-tile', isRemoteFoc);
-      if (lPane) lPane.classList.toggle('has-focused-tile', isLocalFoc);
+      if (rPane) rPane.classList.remove('has-focused-tile');
+      if (lPane) lPane.classList.remove('has-focused-tile');
     }
 
     function _createRtcPc(toId) {

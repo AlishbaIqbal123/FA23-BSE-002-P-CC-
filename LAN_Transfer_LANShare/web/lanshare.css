@@ -2440,27 +2440,38 @@ body.in-call-ui .toast-stack {
 }
 .call-tile.show { display: flex; }
 .call-tile.focused {
-  flex: 4;
   border-color: var(--wa-green);
   box-shadow: 0 0 0 2px rgba(0, 168, 132, 0.35);
 }
-.call-tile.focused video {
-  object-fit: contain;
+
+/* True Zoom/Meet Spotlight Mode: focused tile fills main stage, others sit in clean aspect-ratio rail */
+.call-stage.has-focus {
+  grid-template-columns: minmax(0, 1fr) clamp(220px, 24vw, 310px);
+  grid-template-rows: auto auto auto 1fr;
+  align-items: stretch;
 }
-.call-pane.has-focused-tile .call-tile.show:not(.focused) {
-  flex: 0 0 115px;
-  max-height: 125px;
-  opacity: 0.9;
+.call-stage.has-focus .call-pane {
+  display: contents;
 }
-.call-stage.focus-remote {
-  grid-template-columns: 3.4fr 1fr;
+.call-stage.has-focus .call-pane-hdr,
+.call-stage.has-focus .call-empty-hint {
+  display: none !important;
 }
-.call-stage.focus-local {
-  grid-template-columns: 1fr 3.4fr;
+.call-stage.has-focus .call-tile.focused {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  height: 100%;
+  min-height: 0;
 }
-.call-stage.focus-remote .call-pane:last-child,
-.call-stage.focus-local .call-pane:first-child {
-  opacity: 0.92;
+.call-stage.has-focus .call-tile.show:not(.focused) {
+  grid-column: 2;
+  aspect-ratio: 16 / 10;
+  width: 100%;
+  height: auto;
+  min-height: 110px;
+  max-height: 210px;
+  align-self: start;
+  opacity: 0.94;
 }
 
 .call-tile video {
@@ -2469,7 +2480,8 @@ body.in-call-ui .toast-stack {
   object-fit: contain;
   background: #0b141a;
 }
-.call-tile.cam video { object-fit: cover; }
+/* Show full camera frame without cropping off the user's face or surroundings */
+.call-tile.cam video { object-fit: contain; }
 
 .call-tile-tag {
   position: absolute;
@@ -2516,17 +2528,23 @@ body.in-call-ui .toast-stack {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr 1fr;
   }
-  .call-stage.focus-remote {
-    grid-template-columns: 1fr;
-    grid-template-rows: 3.4fr 1fr;
+  .call-stage.has-focus {
+    grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
+    grid-template-rows: minmax(0, 1fr) 118px;
+    gap: 8px;
   }
-  .call-stage.focus-local {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr 3.4fr;
+  .call-stage.has-focus .call-tile.focused {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    height: 100%;
   }
-  .call-pane.has-focused-tile .call-tile.show:not(.focused) {
-    flex: 0 0 84px;
-    max-height: 92px;
+  .call-stage.has-focus .call-tile.show:not(.focused) {
+    grid-column: auto;
+    grid-row: 2;
+    aspect-ratio: auto;
+    height: 100%;
+    min-height: 0;
+    max-height: none;
   }
 }
 
