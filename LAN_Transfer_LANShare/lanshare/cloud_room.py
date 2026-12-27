@@ -69,6 +69,22 @@ def sanitize_client_id(raw: Any) -> str:
     return s
 
 
+def ip_subnet_key(pub_ip: str) -> str:
+    """Return ISP subnet prefix (/24 for IPv4, /56 for IPv6) so dynamic router IP rotation keeps named Wi-Fi rooms."""
+    raw = (pub_ip or "").strip()
+    if not raw:
+        return ""
+    try:
+        addr = ipaddress.ip_address(raw)
+        if isinstance(addr, ipaddress.IPv6Address):
+            if addr.ipv4_mapped:
+                return str(ipaddress.ip_network(f"{addr.ipv4_mapped}/24", strict=False))
+            return str(ipaddress.ip_network(f"{addr}/56", strict=False))
+        return str(ipaddress.ip_network(f"{addr}/24", strict=False))
+    except ValueError:
+        return ""
+
+
 def wifi_room_for_ip(pub_ip: str) -> str:
     """Derive deterministic WIFI-XXXX room code; normalize IPv6 to /64 prefix so devices on same router match."""
     raw = (pub_ip or "").strip()
@@ -195,6 +211,7 @@ class InMemoryCloudHub:
             "frozen": bool(meta.get("frozen", False)),
             "description": meta.get("description", ""),
             "display_name": meta.get("display_name", ""),
+            "subnet": meta.get("subnet", ""),
             "persistent": bool(meta.get("persistent", False)),
             "created_at": float(meta.get("created_at", time.time())),
             "created_ts": meta.get("created_ts", ""),
@@ -226,6 +243,7 @@ class InMemoryCloudHub:
                     "frozen": bool(r.get("frozen", False)),
                     "description": r.get("description", ""),
                     "display_name": r.get("display_name", ""),
+                    "subnet": r.get("subnet", ""),
                     "persistent": bool(r.get("persistent", False)),
                     "created_at": r.get("created_at", time.time()),
                     "created_ts": r.get("created_ts", ""),
@@ -285,6 +303,7 @@ class InMemoryCloudHub:
                     "frozen": bool(r.get("frozen", False)),
                     "description": r.get("description", ""),
                     "display_name": r.get("display_name", ""),
+                    "subnet": r.get("subnet", ""),
                     "persistent": bool(r.get("persistent", False)),
                     "created_at": float(r.get("created_at", time.time())),
                     "created_ts": r.get("created_ts", ""),
@@ -379,6 +398,7 @@ class InMemoryCloudHub:
             "frozen": bool(frozen),
             "description": (description or "").strip()[:160],
             "display_name": (display_name or "").strip()[:48],
+            "subnet": "",
             "persistent": bool(persistent),
             "created_at": now,
             "created_ts": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -429,6 +449,10 @@ class InMemoryCloudHub:
                     raise PolicyError("Creating new rooms is currently disabled by Super Admin.", 403)
 
             room = self._get_or_create_room_locked(code, allow_create=True)
+            if client_ip and code.startswith("WIFI-"):
+                sub = ip_subnet_key(client_ip)
+                if sub:
+                    room["subnet"] = sub
             if admin_mgr is not None:
                 pol = admin_mgr.get_policies()
                 org_code = str(pol.get("default_org_room") or "").strip().upper()
@@ -492,6 +516,8 @@ class InMemoryCloudHub:
             self._sync_room_from_pg_locked(code, force=(code not in self._rooms))
             room = self._get_or_create_room_locked(code)
             room["display_name"] = clean
+            if clean:
+                room["persistent"] = True
             room["updated_at"] = time.time()
             self._save_state_locked()
             if self._pg_enabled():
@@ -2707,6 +2733,8 @@ class InMemoryCloudHub:
                 r["description"] = description.strip()[:160]
             if display_name is not None:
                 r["display_name"] = display_name.strip()[:48]
+                if r["display_name"]:
+                    r["persistent"] = True
             r["updated_at"] = time.time()
             if self._pg_enabled():
                 assert self._pg is not None
@@ -2928,6 +2956,40 @@ class InMemoryCloudHub:
                 if not self._is_pseudo_meeting_room(code, r)
             ]
             return sorted(rooms, key=lambda x: (not x["is_admin_network"], -x["updated_at"]))
+
+    def resolve_wifi_room(self, pub_ip: str) -> str:
+        """Resolve auto-Wi-Fi room for pub_ip; inherits an existing named WIFI-* room on the same ISP subnet."""
+        exact = wifi_room_for_ip(pub_ip)
+        if not exact:
+            return ""
+        sub = ip_subnet_key(pub_ip)
+        with self._lock:
+            if exact not in self._rooms:
+                self._sync_room_from_pg_locked(exact)
+            r_exact = self._rooms.get(exact)
+            if r_exact and r_exact.get("display_name"):
+                return exact
+            if sub:
+                self._sync_all_rooms_from_pg_locked()
+                best_code = ""
+                best_ts = -1.0
+                for code, r in self._rooms.items():
+                    if not code.startswith("WIFI-") or not r.get("display_name"):
+                        continue
+                    r_sub = str(r.get("subnet") or "")
+                    if not r_sub:
+                        for p in (r.get("peers") or {}).values():
+                            ps = ip_subnet_key(str(p.get("client_ip") or ""))
+                            if ps:
+                                r_sub = ps
+                                r["subnet"] = ps
+                                break
+                    if r_sub == sub and float(r.get("updated_at", 0.0)) > best_ts:
+                        best_ts = float(r.get("updated_at", 0.0))
+                        best_code = code
+                if best_code:
+                    return best_code
+        return exact
 
     def get_room_display_name(self, room_code: str) -> str:
         code = (room_code or "").strip().upper()[:12]

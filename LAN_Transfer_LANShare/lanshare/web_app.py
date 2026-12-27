@@ -1051,7 +1051,7 @@ def create_lanshare_ui_app(
         body = _jbody()
         req_room = str(body.get("room") or "").strip().upper()
         pub_ip = _client_ip()
-        det_wifi = wifi_room_for_ip(pub_ip) if pub_ip else ""
+        det_wifi = hub.resolve_wifi_room(pub_ip) if pub_ip else ""
         auto_detected = False
         if not req_room:
             org_room = str(admin.get_policies().get("default_org_room") or "").strip().upper()
@@ -1086,7 +1086,7 @@ def create_lanshare_ui_app(
     def cloud_rooms_available():
         cur_room = request.args.get("room", "").strip().upper()
         pub_ip = _client_ip()
-        det_wifi = wifi_room_for_ip(pub_ip) if pub_ip else ""
+        det_wifi = hub.resolve_wifi_room(pub_ip) if pub_ip else ""
         pol = admin.public_policies()
         rooms = hub.list_available_rooms(current_room=cur_room, detected_room=det_wifi, admin_mgr=admin)
         return jsonify({
@@ -1173,7 +1173,7 @@ def create_lanshare_ui_app(
                     "rtc_signals": [],
                 }), 403
         pub_ip = _client_ip()
-        det_wifi = wifi_room_for_ip(pub_ip) if pub_ip else ""
+        det_wifi = hub.resolve_wifi_room(pub_ip) if pub_ip else ""
         state = hub.get_room_state(room, cid, admin_mgr=admin)
         state["cloud_mode"] = True
         state["ui_version"] = ui_version

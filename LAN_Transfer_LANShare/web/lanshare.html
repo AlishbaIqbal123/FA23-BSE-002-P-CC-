@@ -371,6 +371,10 @@
         <button class="icon-btn" onclick="closeSaRenameModal()">&#10005;</button>
       </div>
       <input id="sa-rename-input" maxlength="48" placeholder="Friendly Wi-Fi / Organization name (e.g. Home Wi-Fi)" onkeydown="if(event.key==='Enter') saSubmitRenameRoom(false)" />
+      <label class="row" style="font-size:0.8rem;gap:6px;cursor:pointer;margin-top:2px;">
+        <input id="sa-rename-pin-default" type="checkbox" />
+        <span>Pin as Default Wi-Fi Room (keeps this code &amp; name even if ISP changes router IP)</span>
+      </label>
       <div class="metric-sub">Syncs immediately to every connected device in this room. Leave blank or click Clear to reset to the room code.</div>
       <div class="row" style="justify-content:space-between;margin-top:6px;">
         <button class="btn secondary sm" onclick="saSubmitRenameRoom(true)">Clear Name</button>
@@ -9851,6 +9855,11 @@
       if (lbl) lbl.textContent = `Room Code: ${saRenameTargetCode}`;
       const input = document.getElementById('sa-rename-input');
       if (input) input.value = curName || '';
+      const pinChk = document.getElementById('sa-rename-pin-default');
+      if (pinChk) {
+        const curDefault = String(saLastOverview?.policies?.default_org_room || '').trim().toUpperCase();
+        pinChk.checked = Boolean(curDefault && curDefault === saRenameTargetCode);
+      }
       document.getElementById('sa-rename-modal')?.classList.add('open');
       setTimeout(() => { input?.focus(); input?.select(); }, 50);
     }
@@ -9879,6 +9888,18 @@
       }
       closeSaRenameModal();
       const savedName = res.data?.room?.display_name ?? next;
+      const pinDefault = Boolean(document.getElementById('sa-rename-pin-default')?.checked);
+      if (pinDefault && !clear) {
+        await saFetch('/api/admin/settings', {
+          method: 'POST',
+          body: JSON.stringify({ default_org_room: code, default_org_name: savedName || code }),
+        });
+      } else if (String(saLastOverview?.policies?.default_org_room || '').trim().toUpperCase() === code && (!pinDefault || clear)) {
+        await saFetch('/api/admin/settings', {
+          method: 'POST',
+          body: JSON.stringify({ default_org_room: '', default_org_name: '' }),
+        });
+      }
       if (cloudRoom && cloudRoom.toUpperCase() === code) {
         cloudRoomDisplayName = savedName;
         try {
