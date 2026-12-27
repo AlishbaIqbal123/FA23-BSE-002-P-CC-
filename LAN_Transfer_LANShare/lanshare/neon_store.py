@@ -228,6 +228,7 @@ class NeonPostgresStore:
             "description": room.get("description", ""),
             "display_name": room.get("display_name", ""),
             "subnet": room.get("subnet", ""),
+            "subnet16": room.get("subnet16", ""),
             "persistent": bool(room.get("persistent", False)),
             "created_at": float(room.get("created_at", time.time())),
             "created_ts": room.get("created_ts", ""),
@@ -263,29 +264,46 @@ class NeonPostgresStore:
         except Exception:  # noqa: BLE001
             return []
 
-    def find_named_wifi_room_by_subnet(self, subnet: str) -> tuple[str, str] | None:
-        """Single fast indexed-metadata SELECT (~5ms) to find the latest named WIFI-* room on this ISP subnet."""
-        if not self.enabled or not subnet:
+    def find_named_wifi_room_by_subnet(self, subnet: str, subnet16: str = "") -> tuple[str, str] | None:
+        """Single fast metadata SELECT (~5ms) to find the latest named WIFI-* room on this ISP /24 or /16 block."""
+        if not self.enabled or (not subnet and not subnet16):
             return None
         try:
             with self._connect() as conn:
                 self._ensure_schema(conn)
                 with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        SELECT code, meta->>'display_name'
-                        FROM lanshare_rooms
-                        WHERE code LIKE 'WIFI-%%'
-                          AND COALESCE(meta->>'display_name', '') <> ''
-                          AND meta->>'subnet' = %s
-                        ORDER BY updated_at DESC
-                        LIMIT 1
-                        """,
-                        (subnet,),
-                    )
-                    row = cur.fetchone()
-                    if row and row[0]:
-                        return str(row[0]), str(row[1] or "")
+                    if subnet:
+                        cur.execute(
+                            """
+                            SELECT code, meta->>'display_name'
+                            FROM lanshare_rooms
+                            WHERE code LIKE 'WIFI-%%'
+                              AND COALESCE(meta->>'display_name', '') <> ''
+                              AND meta->>'subnet' = %s
+                            ORDER BY updated_at DESC
+                            LIMIT 1
+                            """,
+                            (subnet,),
+                        )
+                        row = cur.fetchone()
+                        if row and row[0]:
+                            return str(row[0]), str(row[1] or "")
+                    if subnet16:
+                        cur.execute(
+                            """
+                            SELECT code, meta->>'display_name'
+                            FROM lanshare_rooms
+                            WHERE code LIKE 'WIFI-%%'
+                              AND COALESCE(meta->>'display_name', '') <> ''
+                              AND meta->>'subnet16' = %s
+                            ORDER BY updated_at DESC
+                            LIMIT 1
+                            """,
+                            (subnet16,),
+                        )
+                        row = cur.fetchone()
+                        if row and row[0]:
+                            return str(row[0]), str(row[1] or "")
                     return None
         except Exception:  # noqa: BLE001
             return None

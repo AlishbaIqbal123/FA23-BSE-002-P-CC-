@@ -69,8 +69,8 @@ def sanitize_client_id(raw: Any) -> str:
     return s
 
 
-def ip_subnet_key(pub_ip: str) -> str:
-    """Return ISP subnet prefix (/24 for IPv4, /56 for IPv6) so dynamic router IP rotation keeps named Wi-Fi rooms."""
+def ip_subnet_key(pub_ip: str, ipv4_prefix: int = 24) -> str:
+    """Return ISP subnet prefix (/24 or /16 for IPv4, /56 or /48 for IPv6) so dynamic router IP rotation keeps named Wi-Fi rooms."""
     raw = (pub_ip or "").strip()
     if not raw:
         return ""
@@ -78,9 +78,10 @@ def ip_subnet_key(pub_ip: str) -> str:
         addr = ipaddress.ip_address(raw)
         if isinstance(addr, ipaddress.IPv6Address):
             if addr.ipv4_mapped:
-                return str(ipaddress.ip_network(f"{addr.ipv4_mapped}/24", strict=False))
-            return str(ipaddress.ip_network(f"{addr}/56", strict=False))
-        return str(ipaddress.ip_network(f"{addr}/24", strict=False))
+                return str(ipaddress.ip_network(f"{addr.ipv4_mapped}/{ipv4_prefix}", strict=False))
+            v6_pfx = 56 if ipv4_prefix >= 24 else 48
+            return str(ipaddress.ip_network(f"{addr}/{v6_pfx}", strict=False))
+        return str(ipaddress.ip_network(f"{addr}/{ipv4_prefix}", strict=False))
     except ValueError:
         return ""
 
@@ -213,6 +214,7 @@ class InMemoryCloudHub:
             "description": meta.get("description", ""),
             "display_name": meta.get("display_name", ""),
             "subnet": meta.get("subnet", ""),
+            "subnet16": meta.get("subnet16", ""),
             "persistent": bool(meta.get("persistent", False)),
             "created_at": float(meta.get("created_at", time.time())),
             "created_ts": meta.get("created_ts", ""),
@@ -451,9 +453,12 @@ class InMemoryCloudHub:
 
             room = self._get_or_create_room_locked(code, allow_create=True)
             if client_ip and code.startswith("WIFI-"):
-                sub = ip_subnet_key(client_ip)
+                sub = ip_subnet_key(client_ip, 24)
+                sub16 = ip_subnet_key(client_ip, 16)
                 if sub:
                     room["subnet"] = sub
+                if sub16:
+                    room["subnet16"] = sub16
             if admin_mgr is not None:
                 pol = admin_mgr.get_policies()
                 org_code = str(pol.get("default_org_room") or "").strip().upper()
@@ -507,7 +512,7 @@ class InMemoryCloudHub:
                 "about": clean_about,
             }
 
-    def set_room_display_name(self, room_code: str, display_name: str) -> str:
+    def set_room_display_name(self, room_code: str, display_name: str, client_ip: str = "") -> str:
         """Set a shared Wi-Fi / network display name for this room (synced to every device on the same Wi-Fi)."""
         code = (room_code or "").strip().upper()[:12]
         if not code:
@@ -519,6 +524,13 @@ class InMemoryCloudHub:
             room["display_name"] = clean
             if clean:
                 room["persistent"] = True
+            if client_ip and code.startswith("WIFI-"):
+                sub = ip_subnet_key(client_ip, 24)
+                sub16 = ip_subnet_key(client_ip, 16)
+                if sub:
+                    room["subnet"] = sub
+                if sub16:
+                    room["subnet16"] = sub16
             room["updated_at"] = time.time()
             self._wifi_resolve_cache.clear()
             self._save_state_locked()
@@ -2720,6 +2732,7 @@ class InMemoryCloudHub:
         frozen: bool | None = None,
         description: str | None = None,
         display_name: str | None = None,
+        client_ip: str = "",
     ) -> dict[str, Any] | None:
         code = (room_code or "").strip().upper()
         with self._lock:
@@ -2737,6 +2750,23 @@ class InMemoryCloudHub:
                 r["display_name"] = display_name.strip()[:48]
                 if r["display_name"]:
                     r["persistent"] = True
+                if code.startswith("WIFI-"):
+                    # Backfill /24 and /16 ISP subnets so renamed Wi-Fi rooms survive dynamic IP rotation
+                    sample_ip = ""
+                    if client_ip and (wifi_room_for_ip(client_ip) == code or not r.get("subnet")):
+                        sample_ip = client_ip
+                    if not sample_ip:
+                        for p in (r.get("peers") or {}).values():
+                            if isinstance(p, dict) and p.get("client_ip"):
+                                sample_ip = str(p.get("client_ip"))
+                                break
+                    if sample_ip:
+                        sub = ip_subnet_key(sample_ip, 24)
+                        sub16 = ip_subnet_key(sample_ip, 16)
+                        if sub and not r.get("subnet"):
+                            r["subnet"] = sub
+                        if sub16 and not r.get("subnet16"):
+                            r["subnet16"] = sub16
                 self._wifi_resolve_cache.clear()
             r["updated_at"] = time.time()
             if self._pg_enabled():
@@ -2969,7 +2999,8 @@ class InMemoryCloudHub:
         cached = self._wifi_resolve_cache.get(pub_ip)
         if cached and (now_m - cached[0]) < 15.0:
             return cached[1], cached[2]
-        sub = ip_subnet_key(pub_ip)
+        sub = ip_subnet_key(pub_ip, 24)
+        sub16 = ip_subnet_key(pub_ip, 16)
         with self._lock:
             r_exact = self._rooms.get(exact)
             if r_exact and r_exact.get("display_name"):
@@ -2983,12 +3014,12 @@ class InMemoryCloudHub:
                     res = (exact, str(meta.get("display_name") or ""))
                     self._wifi_resolve_cache[pub_ip] = (now_m, res[0], res[1])
                     return res
-                if sub and hasattr(self._pg, "find_named_wifi_room_by_subnet"):
-                    found = self._pg.find_named_wifi_room_by_subnet(sub)
+                if (sub or sub16) and hasattr(self._pg, "find_named_wifi_room_by_subnet"):
+                    found = self._pg.find_named_wifi_room_by_subnet(sub, sub16)
                     if found:
                         self._wifi_resolve_cache[pub_ip] = (now_m, found[0], found[1])
                         return found
-            elif sub:
+            elif sub or sub16:
                 best_code = ""
                 best_name = ""
                 best_ts = -1.0
@@ -2996,14 +3027,18 @@ class InMemoryCloudHub:
                     if not code.startswith("WIFI-") or not r.get("display_name"):
                         continue
                     r_sub = str(r.get("subnet") or "")
+                    r_sub16 = str(r.get("subnet16") or "")
                     if not r_sub:
                         for p in (r.get("peers") or {}).values():
-                            ps = ip_subnet_key(str(p.get("client_ip") or ""))
-                            if ps:
-                                r_sub = ps
-                                r["subnet"] = ps
+                            pip = str(p.get("client_ip") or "")
+                            if pip:
+                                r_sub = ip_subnet_key(pip, 24)
+                                r_sub16 = ip_subnet_key(pip, 16)
+                                r["subnet"] = r_sub
+                                r["subnet16"] = r_sub16
                                 break
-                    if r_sub == sub and float(r.get("updated_at", 0.0)) > best_ts:
+                    matched = (sub and r_sub == sub) or (sub16 and r_sub16 == sub16)
+                    if matched and float(r.get("updated_at", 0.0)) > best_ts:
                         best_ts = float(r.get("updated_at", 0.0))
                         best_code = code
                         best_name = str(r.get("display_name") or "")

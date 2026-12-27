@@ -855,6 +855,7 @@ def create_lanshare_ui_app(
             frozen=body.get("frozen") if "frozen" in body else None,
             description=body.get("description") if "description" in body else None,
             display_name=body.get("display_name") if "display_name" in body else None,
+            client_ip=_client_ip(),
         )
         if not room:
             return _err(404, f"Room {room_code.upper()} not found.")
@@ -1135,7 +1136,7 @@ def create_lanshare_ui_app(
         name = str(body.get("display_name") or "").strip()[:48]
         if not room:
             return _err(400, "Room code is required.")
-        saved = hub.set_room_display_name(room, name)
+        saved = hub.set_room_display_name(room, name, client_ip=_client_ip())
         return jsonify({"ok": True, "room": room, "room_display_name": saved})
 
     @app.post("/api/cloud/profile")

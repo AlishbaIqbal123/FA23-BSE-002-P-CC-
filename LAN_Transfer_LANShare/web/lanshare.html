@@ -2719,41 +2719,82 @@
       }, Math.max(200, revokeAfterMs || 0));
     }
 
+    const activeDownloads = new Map(); // msgId -> { pct, mbps, eta, done, err }
+
+    function _dlPhaseKey(dl) {
+      if (!dl) return '';
+      if (dl.err) return 'err';
+      if (dl.done) return 'done';
+      return 'active';
+    }
+
+    function _formatDlMeta(dl) {
+      if (!dl) return '';
+      const p = Math.min(99, Math.max(0, Math.round(dl.pct || 0)));
+      const spd = Number(dl.mbps || 0) > 0 ? ` · ${dl.mbps} MB/s` : '';
+      const eta = Number(dl.eta || 0) > 0 ? ` · ETA ${dl.eta}s` : '';
+      return `Downloading ${p}%${spd}${eta}`;
+    }
+
     function _updateMsgDownloadProgressUi(msgId, pct, mbps = 0, eta = 0, done = false, errText = '') {
       if (!msgId) return;
-      const row = document.querySelector(`.msg-row[data-mid="${CSS.escape(String(msgId))}"]`);
+      const key = String(msgId);
+      const prevPhase = _dlPhaseKey(activeDownloads.get(key));
+      const p = done ? 100 : Math.min(99, Math.max(1, Math.round(pct || 0)));
+      const nextState = {
+        pct: errText ? 0 : p,
+        mbps: Number(mbps || 0),
+        eta: Number(eta || 0),
+        done: Boolean(done),
+        err: String(errText || ''),
+      };
+      activeDownloads.set(key, nextState);
+      const nextPhase = _dlPhaseKey(nextState);
+      if (prevPhase !== nextPhase) {
+        // Phase changed (idle -> downloading -> done/error): re-render bubble so circular ring appears/updates cleanly
+        renderMessages(allMessages);
+        return;
+      }
+      // Smooth in-place DOM update during active download (avoids flickering video/image elements)
+      const row = document.querySelector(`.msg-row[data-msg-id="${CSS.escape(key)}"]`);
       if (!row) return;
-      const btn = row.querySelector('.file-dl-btn, .wa-media-foot-dl');
-      let barWrap = row.querySelector('.inline-dl-prog');
-      if (errText) {
-        if (barWrap) barWrap.remove();
-        if (btn) { btn.disabled = false; btn.textContent = 'Retry Download'; }
-        return;
+      const ring = row.querySelector('.dl-ring-live');
+      if (ring) {
+        ring.style.setProperty('--p', String(p));
+        const sp = ring.querySelector('span');
+        if (sp) sp.textContent = `${p}%`;
       }
-      if (done) {
-        if (barWrap) barWrap.remove();
-        if (btn) { btn.disabled = false; btn.textContent = 'Downloaded \u2713'; }
-        return;
+      const meta = row.querySelector('.dl-ring-meta');
+      if (meta) meta.textContent = _formatDlMeta(nextState);
+      const bar = row.querySelector('.dl-bar-live');
+      if (bar) bar.style.width = `${p}%`;
+      const fab = row.querySelector('.wa-media-dl-fab');
+      if (fab && nextPhase === 'active') fab.textContent = `${p}%`;
+    }
+
+    async function downloadMessageFile(msgId) {
+      const m = msgId ? findMsgById(msgId) : null;
+      if (!m) return notify('File Unavailable', 'File is no longer available.', 'err');
+      const cur = activeDownloads.get(String(msgId));
+      if (cur && !cur.done && !cur.err) return; // already downloading
+      const fname = m.file_name || m.text || 'download';
+      const fmime = inferFileMime(fname, m.file_mime || '');
+      if (m.e2ee_file && m.file_iv) {
+        return await downloadEncryptedCloudFile(msgId);
       }
-      const p = Math.min(99, Math.max(0, Math.round(pct || 0)));
-      const spd = mbps > 0 ? ` · ${mbps} MB/s` : '';
-      const etaTxt = eta > 0 ? ` · ${eta}s` : '';
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = `Downloading ${p}%${spd}${etaTxt}`;
+      if (m.download_url && isSafeLocalUrl(m.download_url)) {
+        return await downloadPlainCloudFile(msgId, m.download_url, fname);
       }
-      const bubble = row.querySelector('.msg-bubble');
-      if (bubble) {
-        if (!barWrap) {
-          barWrap = document.createElement('div');
-          barWrap.className = 'inline-dl-prog';
-          barWrap.style.cssText = 'margin-top:6px;width:100%;';
-          barWrap.innerHTML = '<div class="progress-wrap" style="height:5px;"><div class="progress-fill" style="width:0%;"></div></div>';
-          bubble.appendChild(barWrap);
-        }
-        const fill = barWrap.querySelector('.progress-fill');
-        if (fill) fill.style.width = `${p}%`;
+      const inlineUrl = isSafeB64(m.file_b64)
+        ? `data:${fmime};base64,${m.file_b64}`
+        : _inlineMediaUrl(m);
+      if (!inlineUrl) {
+        return notify('File Unavailable', 'File link is no longer available.', 'err');
       }
+      // Instant local/P2P file: show crisp progress circle feedback and trigger save
+      _updateMsgDownloadProgressUi(msgId, 35, 0, 0, false);
+      _triggerBrowserDownload(inlineUrl, fname, 0);
+      setTimeout(() => _updateMsgDownloadProgressUi(msgId, 100, 0, 0, true), 320);
     }
 
     async function _fetchCloudFileBuffer(downloadUrl, onProgress = null) {
@@ -4741,6 +4782,7 @@
         (m.played_by || []).length,
         bulkSelectedMsgs.has(m.id) ? 1 : 0,
         decryptedMediaCache.get(m.id)?.status || '',
+        _dlPhaseKey(activeDownloads.get(String(m.id))),
       ]);
     }
 
@@ -4832,12 +4874,18 @@
         const dlHref = isSafeB64(m.file_b64)
           ? `data:${esc(fmime)};base64,${m.file_b64}`
           : (safeDlUrl ? esc(safeDlUrl) : '');
-        const useChunkedPlainDl = Boolean(!isEncFile && !m.file_b64 && _extractCloudFileId(safeDlUrl) && totalBytes > 3500000);
-        const dlBtnHtml = isEncFile
-          ? `<button class="file-dl-btn" style="border:none;cursor:pointer;" onclick="downloadEncryptedCloudFile('${jsMid}')">Download</button>`
-          : (useChunkedPlainDl
-            ? `<button class="file-dl-btn" style="border:none;cursor:pointer;" onclick="downloadPlainCloudFile('${jsMid}')">Download</button>`
-            : (dlHref ? `<a class="file-dl-btn" href="${dlHref}" download="${esc(fname)}">Download</a>` : ''));
+        const hasDownload = Boolean(isEncFile || dlHref || mediaSrc);
+        const dlState = activeDownloads.get(String(m.id)) || null;
+        const dlActive = Boolean(dlState && !dlState.done && !dlState.err);
+        const dlBtnLabel = dlState?.done ? 'Downloaded &#10003;' : (dlState?.err ? 'Retry Download' : 'Download');
+        const dlBtnHtml = hasDownload
+          ? (dlActive
+            ? `<div style="margin-top:5px;">
+                 <div class="metric-sub dl-ring-meta" style="font-size:0.74rem;color:var(--wa-green);font-weight:700;">${esc(_formatDlMeta(dlState))}</div>
+                 <div class="progress-wrap" style="margin-top:4px;height:5px;"><div class="progress-fill dl-bar-live" style="width:${dlState.pct}%;"></div></div>
+               </div>`
+            : `<button class="file-dl-btn" style="border:none;cursor:pointer;" onclick="downloadMessageFile('${jsMid}')">${dlBtnLabel}</button>`)
+          : '';
         const imgMatch = fcnt === 1 && isImageFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(safeDlUrl)));
         const vidMatch = fcnt === 1 && isVideoFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(safeDlUrl)));
         const audMatch = fcnt === 1 && isAudioFile(fname, fmime) && (Boolean(mediaSrc) || (isEncFile && Boolean(safeDlUrl)));
@@ -4850,16 +4898,25 @@
           }
           const stampHtml = `<span class="wa-media-stamp">${esc(m.ts || '')}${lockTag}${check}</span>`;
           if (mediaSrc) {
+            const imgDlFab = hasDownload
+              ? `<button class="wa-media-dl-fab" title="Download ${esc(fname)}" onclick="event.stopPropagation(); downloadMessageFile('${jsMid}')">${dlActive ? `${dlState.pct}%` : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'}</button>`
+              : '';
+            const imgDlRow = dlActive
+              ? `<div class="wa-media-foot" style="gap:8px;align-items:center;">
+                   <div class="wa-ring-sm dl-ring-live" style="--p:${dlState.pct};width:34px;height:34px;font-size:0.65rem;"><span>${dlState.pct}%</span></div>
+                   <div style="flex:1;min-width:0;">
+                     <div class="dl-ring-meta" style="font-size:0.74rem;font-weight:700;color:var(--wa-green);">${esc(_formatDlMeta(dlState))}</div>
+                     <div class="progress-wrap" style="margin-top:3px;height:4px;"><div class="progress-fill dl-bar-live" style="width:${dlState.pct}%;"></div></div>
+                   </div>
+                 </div>`
+              : '';
             bodyHtml = `
               <div class="wa-media-wrap" onclick="openMediaLightbox('${jsMid}')">
                 <img class="wa-media-img" src="${esc(mediaSrc)}" alt="${esc(fname)}" loading="lazy" />
                 ${captionTxt ? '' : stampHtml}
-                ${isEncFile
-                  ? `<button class="wa-media-dl-fab" title="Download ${esc(fname)}" onclick="event.stopPropagation(); downloadEncryptedCloudFile('${jsMid}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>`
-                  : (useChunkedPlainDl
-                    ? `<button class="wa-media-dl-fab" title="Download ${esc(fname)}" onclick="event.stopPropagation(); downloadPlainCloudFile('${jsMid}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>`
-                    : (dlHref ? `<a class="wa-media-dl-fab" href="${dlHref}" download="${esc(fname)}" title="Download ${esc(fname)}" onclick="event.stopPropagation()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>` : ''))}
+                ${imgDlFab}
               </div>
+              ${imgDlRow}
               ${captionTxt ? `<div class="wa-media-caption">${esc(captionTxt)}</div>` : ''}`;
           } else {
             const loadingNow = !cacheEntry || cacheEntry.status === 'loading';
@@ -4877,19 +4934,24 @@
         } else if (vidMatch) {
           isMediaBubble = true;
           if (mediaSrc) {
+            const vidFootHtml = dlActive
+              ? `<div class="wa-media-foot" style="gap:10px;align-items:center;">
+                   <div class="wa-ring-sm dl-ring-live" style="--p:${dlState.pct};width:36px;height:36px;font-size:0.66rem;"><span>${dlState.pct}%</span></div>
+                   <div style="flex:1;min-width:0;">
+                     <div class="dl-ring-meta" style="font-size:0.74rem;font-weight:700;color:var(--wa-green);">${esc(_formatDlMeta(dlState))}</div>
+                     <div class="progress-wrap" style="margin-top:3px;height:4px;"><div class="progress-fill dl-bar-live" style="width:${dlState.pct}%;"></div></div>
+                   </div>
+                 </div>`
+              : `<div class="wa-media-foot">
+                   <span class="wa-media-foot-name">${esc(fname)} &middot; ${szLabel}</span>
+                   ${hasDownload ? `<button class="wa-media-foot-dl" onclick="downloadMessageFile('${jsMid}')">${dlBtnLabel}</button>` : ''}
+                 </div>`;
             bodyHtml = `
               <div class="wa-media-wrap video">
                 <video class="wa-media-video" controls playsinline preload="metadata" src="${esc(mediaSrc)}"></video>
               </div>
               ${captionTxt ? `<div class="wa-media-caption">${esc(captionTxt)}</div>` : ''}
-              <div class="wa-media-foot">
-                <span class="wa-media-foot-name">${esc(fname)} &middot; ${szLabel}</span>
-                ${isEncFile
-                  ? `<button class="wa-media-foot-dl" onclick="downloadEncryptedCloudFile('${jsMid}')">Download</button>`
-                  : (useChunkedPlainDl
-                    ? `<button class="wa-media-foot-dl" onclick="downloadPlainCloudFile('${jsMid}')">Download</button>`
-                    : (dlHref ? `<a class="wa-media-foot-dl" href="${dlHref}" download="${esc(fname)}">Download</a>` : ''))}
-              </div>`;
+              ${vidFootHtml}`;
           } else {
             const cacheEntry = decryptedMediaCache.get(m.id);
             const loadingNow = cacheEntry && cacheEntry.status === 'loading';
@@ -4908,18 +4970,29 @@
             <div class="wa-audio-file">
               <div style="font-weight:700;font-size:0.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(fname)}</div>
               <audio controls preload="metadata" class="voice-audio" src="${esc(mediaSrc)}"></audio>
-              <div class="metric-sub" style="font-size:0.72rem;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;">
-                <span>${szLabel}</span>
-                ${dlBtnHtml}
-              </div>
+              ${dlActive
+                ? `<div class="row" style="gap:8px;align-items:center;margin-top:6px;">
+                     <div class="wa-ring-sm dl-ring-live" style="--p:${dlState.pct};width:34px;height:34px;font-size:0.65rem;"><span>${dlState.pct}%</span></div>
+                     <div style="flex:1;min-width:0;">
+                       <div class="dl-ring-meta" style="font-size:0.74rem;font-weight:700;color:var(--wa-green);">${esc(_formatDlMeta(dlState))}</div>
+                       <div class="progress-wrap" style="margin-top:3px;height:4px;"><div class="progress-fill dl-bar-live" style="width:${dlState.pct}%;"></div></div>
+                     </div>
+                   </div>`
+                : `<div class="metric-sub" style="font-size:0.72rem;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;">
+                     <span>${szLabel}</span>
+                     ${dlBtnHtml}
+                   </div>`}
             </div>
             ${captionTxt ? `<div style="margin-top:6px;">${esc(captionTxt)}</div>` : ''}`;
         } else {
           const rawExt = fcnt > 1 ? 'DIR' : (fname.includes('.') ? fname.split('.').pop().toUpperCase().slice(0, 4) : 'FILE');
           const extCls = rawExt === 'PDF' ? 'ext-pdf' : (rawExt === 'ZIP' || rawExt === 'RAR' || rawExt === '7Z' ? 'ext-zip' : (rawExt === 'DOC' || rawExt === 'DOCX' ? 'ext-doc' : ''));
+          const fileIconHtml = dlActive
+            ? `<div class="wa-ring-sm dl-ring-live" style="--p:${dlState.pct};"><span>${dlState.pct}%</span></div>`
+            : `<div class="file-card-ico ${extCls}"><span class="file-ext-tag">${esc(rawExt)}</span></div>`;
           bodyHtml = `
             <div class="file-card-msg">
-              <div class="file-card-ico ${extCls}"><span class="file-ext-tag">${esc(rawExt)}</span></div>
+              ${fileIconHtml}
               <div style="flex:1;min-width:0;">
                 <div style="font-weight:700;font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(fname)}</div>
                 <div class="metric-sub" style="font-size:0.74rem;">${fcnt > 1 ? `${fcnt} files &middot; ` : ''}${szLabel} &middot; ${isEncFile ? 'E2EE AES-256 &#10003;' : 'SHA-256 &#10003;'}</div>
@@ -14015,7 +14088,7 @@
       box.addEventListener('pointerdown', (ev) => {
         if (ev.button === 2) return;
         if (ev.target.closest('button, a, video, audio, input')) return;
-        const row = ev.target.closest('.msg-row[data-mid]');
+        const row = ev.target.closest('.msg-row[data-msg-id]');
         if (!row) { clearSel(); return; }
         holdStartX = ev.clientX;
         holdStartY = ev.clientY;
@@ -14032,7 +14105,7 @@
       box.addEventListener('pointerup', cancelHold);
       box.addEventListener('pointercancel', cancelHold);
       box.addEventListener('contextmenu', (ev) => {
-        const row = ev.target.closest('.msg-row[data-mid]');
+        const row = ev.target.closest('.msg-row[data-msg-id]');
         if (!row) return;
         ev.preventDefault();
         cancelHold();
@@ -14056,7 +14129,7 @@
 
       box.addEventListener('touchstart', (ev) => {
         if (ev.touches.length !== 1) return;
-        const row = ev.target.closest('.msg-row[data-mid]');
+        const row = ev.target.closest('.msg-row[data-msg-id]');
         if (!row) return;
         swRow = row;
         swBubble = row.querySelector('.msg-bubble');
@@ -14095,7 +14168,7 @@
         bubble.style.transform = '';
         swRow = null; swBubble = null; swDx = 0; swLocked = false;
         if (dx >= 48) {
-          const mid = row.getAttribute('data-mid');
+          const mid = row.getAttribute('data-msg-id');
           if (mid) {
             try { navigator.vibrate?.(18); } catch (e) {}
             startReply(mid);
