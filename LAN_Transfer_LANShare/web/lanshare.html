@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#008069" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
@@ -6613,7 +6614,9 @@
         if (Array.isArray(dms)) {
           const prefs = _readCloudPeerPrefs();
           for (const m of dms) {
-            if (m?.id && !del.has(m.id)) {
+            if (m?.id && !del.has(m.id) && !String(m.id).startsWith('p2p_') && !String(m.id).startsWith('tmp_')) {
+              if (typeof m.preview_url === 'string' && m.preview_url.startsWith('blob:')) m.preview_url = '';
+              if (typeof m.download_url === 'string' && m.download_url.startsWith('blob:')) m.download_url = '';
               cloudDmStore.set(m.id, m);
               seenMsgIds.add(m.id);
               // Ensure every local DM partner always stays visible in chat list even while offline
@@ -6672,15 +6675,27 @@
         localStorage.setItem(_cloudStoreKey('leftg'), JSON.stringify(Array.from(leftGroupsSet).slice(-100)));
       } catch (e) {}
       const stripHeavy = (m) => {
-        if (m && m.voice_b64 && m.voice_b64.length > 120000) {
-          const { voice_b64, ...rest } = m;
-          return rest;
+        if (!m) return m;
+        let out = m;
+        if (out.voice_b64 && out.voice_b64.length > 120000) {
+          const { voice_b64, ...rest } = out;
+          out = rest;
         }
-        return m;
+        if ((typeof out.preview_url === 'string' && out.preview_url.startsWith('blob:')) ||
+            (typeof out.download_url === 'string' && out.download_url.startsWith('blob:'))) {
+          out = {
+            ...out,
+            preview_url: (typeof out.preview_url === 'string' && out.preview_url.startsWith('blob:')) ? '' : out.preview_url,
+            download_url: (typeof out.download_url === 'string' && out.download_url.startsWith('blob:')) ? '' : out.download_url,
+          };
+        }
+        return out;
       };
       const sortMsgs = (arr) => arr.sort((a, b) => (Number(a.created_at || 0) - Number(b.created_at || 0)) || String(a.ts || '').localeCompare(String(b.ts || '')));
       try {
-        const dmArr = sortMsgs(Array.from(cloudDmStore.values())).slice(-200).map(stripHeavy);
+        const dmArr = sortMsgs(
+          Array.from(cloudDmStore.values()).filter(m => m && m.id && !m._p2pTemp && !String(m.id).startsWith('p2p_') && !String(m.id).startsWith('tmp_'))
+        ).slice(-200).map(stripHeavy);
         localStorage.setItem(_cloudStoreKey('dms'), JSON.stringify(dmArr));
       } catch (e) {}
       try {
@@ -6800,6 +6815,22 @@
         }
       }
       return out;
+    }
+
+    function _pruneMatchingP2pTemp(canonicalMsg) {
+      if (!canonicalMsg || !canonicalMsg.id || String(canonicalMsg.id).startsWith('p2p_') || canonicalMsg._p2pTemp) return;
+      const cText = String(canonicalMsg.text || '').trim();
+      const cTs = Number(canonicalMsg.created_at || 0);
+      for (const [k, v] of cloudDmStore.entries()) {
+        if (!v) continue;
+        const isTemp = Boolean(v._p2pTemp || String(k).startsWith('p2p_'));
+        if (!isTemp) continue;
+        if (v.sender_id === canonicalMsg.sender_id && String(v.text || '').trim() === cText) {
+          if (!cTs || !v.created_at || Math.abs(Number(v.created_at) - cTs) < 60) {
+            cloudDmStore.delete(k);
+          }
+        }
+      }
     }
 
     function _mergeMsgEntry(prev, incoming) {
@@ -7423,6 +7454,7 @@
           const decDm = await Promise.all(rawDm.map(m => _decryptCloudMessage(m, null)));
           for (const m of decDm) {
             if (m && m.id && !delSet.has(m.id)) {
+              _pruneMatchingP2pTemp(m);
               cloudDmStore.set(m.id, _mergeMsgEntry(cloudDmStore.get(m.id), m));
             }
           }
@@ -8950,27 +8982,39 @@
             }
           } else if (pkt.t === 'dm' && pkt.tmpId && pkt.text) {
             const p2pId = `p2p_${pkt.tmpId}`;
-            const msg = {
-              id: p2pId,
-              kind: 'text',
-              conv_type: 'dm',
-              sender_id: peerId,
-              recipient_id: cloudClientId,
-              sender_name: pkt.sender_name || peerId,
-              direction: 'in',
-              peer: peerId,
-              text: pkt.text,
-              reply_to: pkt.reply_to || null,
-              ts: pkt.ts || _fmtLocalTimeNow(),
-              created_at: Number(pkt.created_at || (Date.now() / 1000)),
-              ok: true,
-              _p2pTemp: true,
-              _e2ee: true,
-              _decryptedOk: true,
-              delivered_to: [cloudClientId],
-              seen_by: [],
-            };
-            _upsertCloudLocalMessage(msg);
+            const pText = String(pkt.text || '').trim();
+            const pTs = Number(pkt.created_at || (Date.now() / 1000));
+            // Skip if canonical server message already arrived so receiver never sees duplicates
+            let alreadyHave = false;
+            for (const [k, v] of cloudDmStore.entries()) {
+              if (v && !String(k).startsWith('p2p_') && v.sender_id === peerId && String(v.text || '').trim() === pText && Math.abs(Number(v.created_at || 0) - pTs) < 25) {
+                alreadyHave = true;
+                break;
+              }
+            }
+            if (!alreadyHave) {
+              const msg = {
+                id: p2pId,
+                kind: 'text',
+                conv_type: 'dm',
+                sender_id: peerId,
+                recipient_id: cloudClientId,
+                sender_name: pkt.sender_name || peerId,
+                direction: 'in',
+                peer: peerId,
+                text: pkt.text,
+                reply_to: pkt.reply_to || null,
+                ts: pkt.ts || _fmtLocalTimeNow(),
+                created_at: pTs,
+                ok: true,
+                _p2pTemp: true,
+                _e2ee: true,
+                _decryptedOk: true,
+                delivered_to: [cloudClientId],
+                seen_by: [],
+              };
+              _upsertCloudLocalMessage(msg);
+            }
             try { dc.send(JSON.stringify({ t: 'ack', tmpId: pkt.tmpId })); } catch (e) {}
           } else if (pkt.t === 'ack' && pkt.tmpId) {
             const cur = cloudDmStore.get(pkt.tmpId);
@@ -10857,13 +10901,7 @@
           (merged.played_by || []).length !== (prev.played_by || []).length
         );
         if (isNew || receiptChanged || merged.text !== prev?.text) {
-          // Deduplicate any instant P2P preview bubble now that the canonical server message arrived
-          for (const [k, v] of cloudDmStore.entries()) {
-            if (v && v._p2pTemp && v.sender_id === merged.sender_id && v.text === merged.text && Math.abs(Number(v.created_at || 0) - Number(merged.created_at || 0)) < 30) {
-              cloudDmStore.delete(k);
-              break;
-            }
-          }
+          _pruneMatchingP2pTemp(merged);
           cloudDmStore.set(m.id, merged);
           changed = true;
           if (isNew) seenMsgIds.add(m.id);
