@@ -8061,19 +8061,21 @@
       pc.onconnectionstatechange = () => {
         const lbl = document.getElementById('call-status-lbl');
         if (pc.connectionState === 'connected') {
+          _stopCallRingBeacon();
           _refreshCallStage();
           _updateCallStatusLabel();
           setTimeout(() => { if (rtcPc === pc) _refreshCallStage(); }, 300);
         } else if (pc.connectionState === 'disconnected') {
           if (lbl) lbl.textContent = 'Reconnecting...';
         } else if (pc.connectionState === 'failed') {
-          if (lbl) lbl.textContent = 'Connection weak (retrying)...';
+          if (lbl) lbl.textContent = 'Connection weak (reconnecting)...';
+          try { if (typeof pc.restartIce === 'function') pc.restartIce(); } catch (e) {}
           setTimeout(() => {
             if (rtcPc === pc && pc.connectionState === 'failed') {
-              notify('Call Connection Failed', 'Peer-to-peer connection failed across networks.', 'err', 4500);
+              notify('Call Connection Failed', 'Peer-to-peer connection lost.', 'err', 4500);
               endCall(false);
             }
-          }, 10000);
+          }, 15000);
         } else if (pc.connectionState === 'closed') {
           if (rtcPc === pc) endCall(false);
         }
@@ -8379,7 +8381,7 @@
       if (!navigator.mediaDevices) {
         return notify('Call Unavailable', 'Camera/Screen API requires HTTPS or localhost.', 'err', 5000);
       }
-      if (rtcPc) {
+      if (rtcPc || rtcAccepting) {
         return notify('Call Active', 'End the current call first.', 'warn');
       }
       if (!selectedPeers.length && !isCloudMode) {
@@ -8464,7 +8466,10 @@
       // Trickle ICE sends candidates immediately; brief 120ms wait grabs local Wi-Fi host candidate without delaying ring
       await _waitIceComplete(rtcPc, 120);
       const trackMeta = _collectLocalTrackMeta();
+      rtcCallId = `call_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      _markCallIdHandled(rtcCallId);
       const offerPayload = {
+        call_id: rtcCallId,
         sdp: rtcPc.localDescription,
         cam: rtcCamOn,
         screen: rtcScreenOn,
@@ -8477,13 +8482,15 @@
       _stopCallRingBeacon();
       const ringStartedAt = Date.now();
       const ringTarget = rtcTargetId;
+      const ringCallId = rtcCallId;
       _callRingBeaconTimer = setInterval(() => {
-        if (!rtcPc || rtcPc.signalingState !== 'have-local-offer' || (Date.now() - ringStartedAt) > 45000) {
+        if (!rtcPc || rtcCallId !== ringCallId || rtcPc.signalingState !== 'have-local-offer' || (Date.now() - ringStartedAt) > 45000) {
           _stopCallRingBeacon();
           return;
         }
         const curMeta = _collectLocalTrackMeta();
         const freshOffer = {
+          call_id: ringCallId,
           sdp: rtcPc.localDescription,
           cam: rtcCamOn,
           screen: rtcScreenOn,
@@ -8513,9 +8520,12 @@
         await joinGroupMeetingDirectly(ring.meet_code, ring.cam !== false, true);
         return;
       }
-      if (!pendingOffer) return;
+      if (!pendingOffer || rtcPc || rtcAccepting) return;
+      rtcAccepting = true;
       const sig = pendingOffer;
       pendingOffer = null;
+      rtcCallId = String(sig.payload?.call_id || sig.id || '');
+      _markCallIdHandled(rtcCallId);
       _clearSavedPendingOffer();
       document.getElementById('incoming-call-bar')?.classList.remove('active');
       _setCallUiActive(true);
@@ -8523,78 +8533,85 @@
       const remoteHasScreen = Boolean(sig.payload?.screen);
       const remoteHasCam = sig.payload?.cam !== undefined ? Boolean(sig.payload.cam) : !remoteHasScreen;
 
-      rtcLocalStream = null;
-      rtcScreenStream = null;
-      rtcScreenOn = false;
-      rtcCamOn = false;
-      callFocusedTileId = '';
-      _applyCallTileFocusUI();
-      rtcMicOn = true;
+      try {
+        rtcLocalStream = null;
+        rtcScreenStream = null;
+        rtcScreenOn = false;
+        rtcCamOn = false;
+        callFocusedTileId = '';
+        _applyCallTileFocusUI();
+        rtcMicOn = true;
 
-      // Open call overlay IMMEDIATELY on tap so user sees instant feedback while camera/mic initialize
-      callStartedAt = Date.now();
-      document.getElementById('call-peer-title').textContent = sig.from_name || 'Peer';
-      document.getElementById('call-remote-hdr').textContent = sig.from_name || 'Caller / Remote';
-      document.getElementById('call-status-lbl').textContent = (remoteHasScreen && remoteHasCam)
-        ? 'Connecting Screen + Video...'
-        : (remoteHasScreen ? 'Viewing Screen Share...' : 'Connecting...');
-      document.getElementById('call-overlay')?.classList.add('active');
-      _setCallUiActive(true);
-      setPollInterval(220);
+        // Open call overlay IMMEDIATELY on tap so user sees instant feedback while camera/mic initialize
+        callStartedAt = Date.now();
+        document.getElementById('call-peer-title').textContent = sig.from_name || 'Peer';
+        document.getElementById('call-remote-hdr').textContent = sig.from_name || 'Caller / Remote';
+        document.getElementById('call-status-lbl').textContent = (remoteHasScreen && remoteHasCam)
+          ? 'Connecting Screen + Video...'
+          : (remoteHasScreen ? 'Viewing Screen Share...' : 'Connecting...');
+        document.getElementById('call-overlay')?.classList.add('active');
+        _setCallUiActive(true);
+        setPollInterval(220);
 
-      // Auto-enable local camera + mic in ONE combined call (gracefully falls back to view-only if no webcam)
-      if (remoteHasCam) {
-        try {
-          const combined = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-          const vts = combined.getVideoTracks();
-          const ats = combined.getAudioTracks();
-          if (vts.length) {
-            rtcLocalStream = new MediaStream(vts);
-            rtcCamOn = true;
-          }
-          if (ats.length) {
-            rtcMicStream = new MediaStream(ats);
-            rtcMicStream.getAudioTracks().forEach(t => { t.enabled = rtcMicOn; });
-          }
-        } catch (e) {
+        // Auto-enable local camera + mic in ONE combined call (gracefully falls back to view-only if no webcam)
+        if (remoteHasCam) {
           try {
-            rtcLocalStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-            rtcCamOn = true;
-          } catch (e2) {
-            rtcCamOn = false;
+            const combined = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+            const vts = combined.getVideoTracks();
+            const ats = combined.getAudioTracks();
+            if (vts.length) {
+              rtcLocalStream = new MediaStream(vts);
+              rtcCamOn = true;
+            }
+            if (ats.length) {
+              rtcMicStream = new MediaStream(ats);
+              rtcMicStream.getAudioTracks().forEach(t => { t.enabled = rtcMicOn; });
+            }
+          } catch (e) {
+            try {
+              rtcLocalStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+              rtcCamOn = true;
+            } catch (e2) {
+              rtcCamOn = false;
+            }
           }
         }
-      }
-      if (!rtcMicStream) await _ensureMicStream();
+        if (!rtcMicStream) await _ensureMicStream();
+        if (!rtcAccepting) return; // Call was ended while waiting for camera/mic
 
-      rtcPc = _createRtcPc(rtcTargetId);
-      rtcRemoteActiveRoles = { cam: remoteHasCam, screen: remoteHasScreen };
-      _applyRemoteTrackMeta(sig.payload);
-      await rtcPc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
-      if (rtcMicStream) {
-        rtcMicStream.getAudioTracks().forEach(t => { rtcMicSender = rtcPc.addTrack(t, rtcMicStream); });
+        if (rtcPc) { try { rtcPc.close(); } catch (e) {} rtcPc = null; }
+        rtcPc = _createRtcPc(rtcTargetId);
+        rtcRemoteActiveRoles = { cam: remoteHasCam, screen: remoteHasScreen };
+        _applyRemoteTrackMeta(sig.payload);
+        await rtcPc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+        if (rtcMicStream) {
+          rtcMicStream.getAudioTracks().forEach(t => { rtcMicSender = rtcPc.addTrack(t, rtcMicStream); });
+        }
+        if (rtcLocalStream && rtcLocalStream.getVideoTracks().length) {
+          rtcLocalStream.getVideoTracks().forEach(t => {
+            rtcCamSender = rtcPc.addTrack(t, rtcLocalStream);
+          });
+        }
+        _refreshCallStage();
+        await _flushPendingIce();
+        const ans = await rtcPc.createAnswer();
+        await rtcPc.setLocalDescription(ans);
+        await _waitIceComplete(rtcPc, 120);
+        const trackMeta = _collectLocalTrackMeta();
+        const ansPayload = {
+          call_id: rtcCallId,
+          sdp: rtcPc.localDescription,
+          cam: rtcCamOn,
+          screen: rtcScreenOn,
+          track_roles: trackMeta.tracks,
+          track_meta: trackMeta,
+        };
+        _sendP2pRtcFast(rtcTargetId, 'answer', ansPayload);
+        await sendRtcSignal(rtcTargetId, 'answer', ansPayload);
+        _refreshCallStage();
+      } finally {
+        rtcAccepting = false;
       }
-      if (rtcLocalStream && rtcLocalStream.getVideoTracks().length) {
-        rtcLocalStream.getVideoTracks().forEach(t => {
-          rtcCamSender = rtcPc.addTrack(t, rtcLocalStream);
-        });
-      }
-      _refreshCallStage();
-      await _flushPendingIce();
-      const ans = await rtcPc.createAnswer();
-      await rtcPc.setLocalDescription(ans);
-      await _waitIceComplete(rtcPc, 120);
-      const trackMeta = _collectLocalTrackMeta();
-      const ansPayload = {
-        sdp: rtcPc.localDescription,
-        cam: rtcCamOn,
-        screen: rtcScreenOn,
-        track_roles: trackMeta.tracks,
-        track_meta: trackMeta,
-      };
-      _sendP2pRtcFast(rtcTargetId, 'answer', ansPayload);
-      await sendRtcSignal(rtcTargetId, 'answer', ansPayload);
-      _refreshCallStage();
     }
 
     function declineIncomingCall() {
@@ -8603,7 +8620,8 @@
         pendingMeetRing = null;
       }
       if (pendingOffer) {
-        sendRtcSignal(pendingOffer.from_id, 'hangup', {}).catch(() => {});
+        _markCallIdHandled(pendingOffer.payload?.call_id || pendingOffer.id || '');
+        sendRtcSignal(pendingOffer.from_id, 'hangup', { call_id: pendingOffer.payload?.call_id || '' }).catch(() => {});
         logCallHistory('Declined call', pendingOffer.payload?.screen ? 'screen' : 'video');
         pendingOffer = null;
       }
@@ -8622,14 +8640,18 @@
     function endCall(notifyPeer = true) {
       if (notifyPeer && Date.now() < callUiGuardUntil) return;
       const wasActive = Boolean(rtcPc);
+      if (rtcCallId) _markCallIdHandled(rtcCallId);
       if (notifyPeer && rtcPc) {
-        sendRtcSignal(rtcTargetId, 'hangup', {}).catch(() => {});
+        _sendP2pRtcFast(rtcTargetId, 'hangup', { call_id: rtcCallId });
+        sendRtcSignal(rtcTargetId, 'hangup', { call_id: rtcCallId }).catch(() => {});
       }
       if (wasActive && callStartedAt) {
         const secs = Math.max(1, Math.round((Date.now() - callStartedAt) / 1000));
         logCallHistory(`Call ended (${secs}s)`, rtcScreenOn ? 'screen' : 'video');
       }
       callStartedAt = 0;
+      rtcAccepting = false;
+      rtcCallId = '';
       _stopCallRingBeacon();
       _clearSavedPendingOffer();
       pendingOffer = null;
@@ -9162,6 +9184,19 @@
     }
 
     let _callRingBeaconTimer = null;
+    let rtcAccepting = false;
+    let rtcCallId = '';
+    const _handledCallIds = new Set();
+    try {
+      const savedHandled = JSON.parse(sessionStorage.getItem('lanshare_handled_calls') || '[]');
+      if (Array.isArray(savedHandled)) savedHandled.forEach(id => { if (id) _handledCallIds.add(String(id)); });
+    } catch (e) {}
+    function _markCallIdHandled(cid) {
+      const clean = String(cid || '').trim();
+      if (!clean) return;
+      _handledCallIds.add(clean);
+      try { sessionStorage.setItem('lanshare_handled_calls', JSON.stringify(Array.from(_handledCallIds).slice(-40))); } catch (e) {}
+    }
     function _stopCallRingBeacon() {
       if (_callRingBeaconTimer) {
         clearInterval(_callRingBeaconTimer);
@@ -9323,7 +9358,9 @@
             _refreshCallStage();
             continue;
           }
-          if (rtcPc || pendingOffer) continue;
+          const offerCallId = String(sig.payload?.call_id || sig.id || '');
+          if (offerCallId && _handledCallIds.has(offerCallId)) continue;
+          if (rtcPc || rtcAccepting || pendingOffer || activeMeetCode) continue;
           _showIncomingCallBanner(sig, true);
         } else if (sig.type === 'mode') {
           _applyRemoteTrackMeta(sig.payload);
@@ -9345,8 +9382,9 @@
             pendingIceCandidates.push(sig.payload);
           }
         } else if (sig.type === 'hangup') {
+          if (sig.payload?.call_id) _markCallIdHandled(sig.payload.call_id);
           const matchesPeer = !sig.from_id || !rtcTargetId || rtcTargetId === '*' || sig.from_id === rtcTargetId || (pendingOffer && sig.from_id === pendingOffer.from_id);
-          if (matchesPeer && (rtcPc || pendingOffer)) {
+          if (matchesPeer && (rtcPc || rtcAccepting || pendingOffer)) {
             endCall(false);
             notify('Call Ended', `${sig.from_name || 'Peer'} ended the call.`, 'info', 2500);
           }
