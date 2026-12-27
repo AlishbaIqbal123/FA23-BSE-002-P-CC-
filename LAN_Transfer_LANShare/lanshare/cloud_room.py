@@ -146,6 +146,7 @@ class InMemoryCloudHub:
         self._pg_all_rooms_sync = 0.0
         self._pg_statuses_sync: dict[str, float] = {}
         self._pg_hb_sync: dict[str, float] = {}
+        self._wifi_resolve_cache: dict[str, tuple[float, str, str]] = {}  # pub_ip -> (mono_ts, code, display_name)
         self._rooms: dict[str, dict[str, Any]] = {}
         self._statuses: dict[str, dict[str, dict[str, Any]]] = {}
         self._meetings: dict[str, dict[str, Any]] = {}
@@ -519,6 +520,7 @@ class InMemoryCloudHub:
             if clean:
                 room["persistent"] = True
             room["updated_at"] = time.time()
+            self._wifi_resolve_cache.clear()
             self._save_state_locked()
             if self._pg_enabled():
                 assert self._pg is not None
@@ -2735,6 +2737,7 @@ class InMemoryCloudHub:
                 r["display_name"] = display_name.strip()[:48]
                 if r["display_name"]:
                     r["persistent"] = True
+                self._wifi_resolve_cache.clear()
             r["updated_at"] = time.time()
             if self._pg_enabled():
                 assert self._pg is not None
@@ -2957,21 +2960,37 @@ class InMemoryCloudHub:
             ]
             return sorted(rooms, key=lambda x: (not x["is_admin_network"], -x["updated_at"]))
 
-    def resolve_wifi_room(self, pub_ip: str) -> str:
-        """Resolve auto-Wi-Fi room for pub_ip; inherits an existing named WIFI-* room on the same ISP subnet."""
+    def resolve_wifi_room_with_name(self, pub_ip: str) -> tuple[str, str]:
+        """Ultra-fast (1-query, 15s cached) auto-Wi-Fi resolver; never runs N+1 room snapshots."""
         exact = wifi_room_for_ip(pub_ip)
         if not exact:
-            return ""
+            return "", ""
+        now_m = time.monotonic()
+        cached = self._wifi_resolve_cache.get(pub_ip)
+        if cached and (now_m - cached[0]) < 15.0:
+            return cached[1], cached[2]
         sub = ip_subnet_key(pub_ip)
         with self._lock:
-            if exact not in self._rooms:
-                self._sync_room_from_pg_locked(exact)
             r_exact = self._rooms.get(exact)
             if r_exact and r_exact.get("display_name"):
-                return exact
-            if sub:
-                self._sync_all_rooms_from_pg_locked()
+                res = (exact, str(r_exact.get("display_name") or ""))
+                self._wifi_resolve_cache[pub_ip] = (now_m, res[0], res[1])
+                return res
+            if self._pg_enabled() and hasattr(self._pg, "get_room_meta_fast"):
+                assert self._pg is not None
+                meta = self._pg.get_room_meta_fast(exact)
+                if meta and meta.get("display_name"):
+                    res = (exact, str(meta.get("display_name") or ""))
+                    self._wifi_resolve_cache[pub_ip] = (now_m, res[0], res[1])
+                    return res
+                if sub and hasattr(self._pg, "find_named_wifi_room_by_subnet"):
+                    found = self._pg.find_named_wifi_room_by_subnet(sub)
+                    if found:
+                        self._wifi_resolve_cache[pub_ip] = (now_m, found[0], found[1])
+                        return found
+            elif sub:
                 best_code = ""
+                best_name = ""
                 best_ts = -1.0
                 for code, r in self._rooms.items():
                     if not code.startswith("WIFI-") or not r.get("display_name"):
@@ -2987,9 +3006,16 @@ class InMemoryCloudHub:
                     if r_sub == sub and float(r.get("updated_at", 0.0)) > best_ts:
                         best_ts = float(r.get("updated_at", 0.0))
                         best_code = code
+                        best_name = str(r.get("display_name") or "")
                 if best_code:
-                    return best_code
-        return exact
+                    self._wifi_resolve_cache[pub_ip] = (now_m, best_code, best_name)
+                    return best_code, best_name
+        self._wifi_resolve_cache[pub_ip] = (now_m, exact, "")
+        return exact, ""
+
+    def resolve_wifi_room(self, pub_ip: str) -> str:
+        code, _ = self.resolve_wifi_room_with_name(pub_ip)
+        return code
 
     def get_room_display_name(self, room_code: str) -> str:
         code = (room_code or "").strip().upper()[:12]

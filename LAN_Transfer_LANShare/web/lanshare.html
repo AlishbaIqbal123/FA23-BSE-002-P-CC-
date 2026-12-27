@@ -6770,17 +6770,24 @@
     function _hydrateLocalCloudUiInstant() {
       if (isLocalHost) return;
       try {
+        const bootWifiRoom = String(window.__LS_WIFI_ROOM__ || '').trim().toUpperCase();
+        const bootWifiName = String(window.__LS_WIFI_NAME__ || '').trim();
+        const bootClientIp = String(window.__LS_CLIENT_IP__ || '').trim();
+        if (bootWifiRoom) cloudDetectedWifiRoom = bootWifiRoom;
+        if (bootWifiName) cloudDetectedWifiName = bootWifiName;
+        if (bootClientIp) cloudDetectedClientIp = bootClientIp;
+
         const urlRoom = new URLSearchParams(location.search).get('room') || '';
         const customRoom = localStorage.getItem('lanshare_custom_room') || '';
         const lastRoom = localStorage.getItem('lanshare_last_cloud_room') || '';
-        const savedRoom = urlRoom || customRoom || lastRoom || '';
+        const savedRoom = urlRoom || customRoom || bootWifiRoom || lastRoom || '';
         const savedCid = localStorage.getItem('lanshare_cloud_cid') || '';
-        if (!savedRoom || !savedCid) return;
+        if (!savedRoom) return;
         isCloudMode = true;
         cloudRoom = savedRoom.trim().toUpperCase();
-        // If we only restored from lastRoom (not an explicit ?room= or custom pin), re-detect live Wi-Fi on first refresh!
-        cloudRoomHydratedOnly = Boolean(!urlRoom && !customRoom);
-        cloudClientId = savedCid;
+        // Still join/register once on boot if no savedCid or if room differs from lastRoom
+        cloudRoomHydratedOnly = Boolean(!savedCid || (!urlRoom && !customRoom));
+        if (savedCid) cloudClientId = savedCid;
         hasLockPin = Boolean(localStorage.getItem('lanshare_cloud_pin'));
         loadCloudName();
         document.body.classList.add('cloud-mode');
@@ -6794,12 +6801,16 @@
           setListFilter('all');
         }
         document.getElementById('cloud-room-bar')?.classList.add('active');
-        cloudRoomDisplayName = localStorage.getItem('lanshare_room_label_' + cloudRoom) || '';
+        cloudRoomDisplayName = (bootWifiRoom && cloudRoom === bootWifiRoom && bootWifiName)
+          ? bootWifiName
+          : (localStorage.getItem('lanshare_room_label_' + cloudRoom) || '');
         _renderCloudRoomLabel();
-        _loadCloudLocalState();
-        knownPeers = _buildCloudKnownPeersList();
-        renderDeviceList();
-        renderStatusStrip();
+        if (savedCid) {
+          _loadCloudLocalState();
+          knownPeers = _buildCloudKnownPeersList();
+          renderDeviceList();
+          renderStatusStrip();
+        }
       } catch (e) {}
     }
 

@@ -263,6 +263,49 @@ class NeonPostgresStore:
         except Exception:  # noqa: BLE001
             return []
 
+    def find_named_wifi_room_by_subnet(self, subnet: str) -> tuple[str, str] | None:
+        """Single fast indexed-metadata SELECT (~5ms) to find the latest named WIFI-* room on this ISP subnet."""
+        if not self.enabled or not subnet:
+            return None
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT code, meta->>'display_name'
+                        FROM lanshare_rooms
+                        WHERE code LIKE 'WIFI-%%'
+                          AND COALESCE(meta->>'display_name', '') <> ''
+                          AND meta->>'subnet' = %s
+                        ORDER BY updated_at DESC
+                        LIMIT 1
+                        """,
+                        (subnet,),
+                    )
+                    row = cur.fetchone()
+                    if row and row[0]:
+                        return str(row[0]), str(row[1] or "")
+                    return None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def get_room_meta_fast(self, room_code: str) -> dict[str, Any] | None:
+        """Single 1-row SELECT for room metadata (avoids 5-table full snapshot on startup)."""
+        if not self.enabled or not room_code:
+            return None
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("SELECT meta FROM lanshare_rooms WHERE code = %s", (room_code,))
+                    row = cur.fetchone()
+                    if not row:
+                        return None
+                    return row[0] if isinstance(row[0], dict) else json.loads(row[0])
+        except Exception:  # noqa: BLE001
+            return None
+
     def delete_room(self, room_code: str) -> None:
         if not self.enabled:
             return

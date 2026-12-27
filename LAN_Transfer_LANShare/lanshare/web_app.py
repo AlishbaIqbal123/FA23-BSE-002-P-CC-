@@ -576,10 +576,26 @@ def create_lanshare_ui_app(
 
     def _render_ui_html(admin_portal: bool = False) -> Response:
         allow_api = admin_portal or bool(_current_admin())
+        boot_wifi_room = ""
+        boot_wifi_name = ""
+        boot_client_ip = ""
+        if in_cloud:
+            boot_client_ip = _client_ip()
+            pol = admin.get_policies()
+            org_room = str(pol.get("default_org_room") or "").strip().upper()
+            org_name = str(pol.get("default_org_name") or "").strip()
+            if org_room:
+                boot_wifi_room = org_room
+                boot_wifi_name = org_name or hub.get_room_display_name(org_room)
+            elif boot_client_ip:
+                boot_wifi_room, boot_wifi_name = hub.resolve_wifi_room_with_name(boot_client_ip)
         boot_js = (
             f"window.__LS_VERSION__={json.dumps(ui_version)};"
             f"window.__SA_PORTAL__={'true' if admin_portal else 'false'};"
             f"window.__SA_API__={json.dumps(ADMIN_API_PREFIX if allow_api else '')};"
+            f"window.__LS_WIFI_ROOM__={json.dumps(boot_wifi_room)};"
+            f"window.__LS_WIFI_NAME__={json.dumps(boot_wifi_name)};"
+            f"window.__LS_CLIENT_IP__={json.dumps(boot_client_ip)};"
         )
         html = _base_html_template.replace("/*__LANSHARE_ADMIN_BOOT__*/", boot_js, 1)
         resp = make_response(html)
