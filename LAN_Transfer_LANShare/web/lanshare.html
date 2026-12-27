@@ -4766,10 +4766,10 @@
               <div class="wa-media-foot">
                 <span class="wa-media-foot-name">${esc(fname)} &middot; ${szLabel}</span>
                 ${isEncFile
-                  ? `<button class="wa-media-foot-dl" onclick="downloadEncryptedCloudFile('${jsMid}')">Save</button>`
+                  ? `<button class="wa-media-foot-dl" onclick="downloadEncryptedCloudFile('${jsMid}')">Download</button>`
                   : (useChunkedPlainDl
-                    ? `<button class="wa-media-foot-dl" onclick="downloadPlainCloudFile('${jsMid}')">Save</button>`
-                    : (dlHref ? `<a class="wa-media-foot-dl" href="${dlHref}" download="${esc(fname)}">Save</a>` : ''))}
+                    ? `<button class="wa-media-foot-dl" onclick="downloadPlainCloudFile('${jsMid}')">Download</button>`
+                    : (dlHref ? `<a class="wa-media-foot-dl" href="${dlHref}" download="${esc(fname)}">Download</a>` : ''))}
               </div>`;
           } else {
             const cacheEntry = decryptedMediaCache.get(m.id);
@@ -8833,12 +8833,13 @@
     /* ---- Direct Same-Wi-Fi P2P RTCDataChannel Fast Lane (<5ms DM & 30-100+ MB/s 2GB+ File Streaming) ---- */
     const _p2pPeers = new Map(); // peerId -> { pc, dc, ready, lastAttempt }
     const _p2pIncomingFiles = new Map(); // peerId -> { fid, name, size, mime, caption, sender_name, ts, chunks, received, startedAt, lastUiTs }
+    const _p2pFileAckResolvers = new Map(); // fid -> resolve()
 
     function _p2pAttachChannel(peerId, dc) {
       const entry = _p2pPeers.get(peerId) || {};
       entry.dc = dc;
       try { dc.binaryType = 'arraybuffer'; } catch (e) {}
-      try { dc.bufferedAmountLowThreshold = 512 * 1024; } catch (e) {}
+      try { dc.bufferedAmountLowThreshold = 128 * 1024; } catch (e) {}
       _p2pPeers.set(peerId, entry);
       dc.onopen = () => { entry.ready = true; };
       dc.onclose = () => {
@@ -8923,6 +8924,8 @@
                 file_name: rx.name,
                 file_mime: rx.mime,
                 file_size: rx.size,
+                total_bytes: rx.size,
+                file_bytes: rx.size,
                 file_count: 1,
                 preview_url: objUrl,
                 download_url: objUrl,
@@ -8939,6 +8942,12 @@
               try { dc.send(JSON.stringify({ t: 'file_ack', fid: rx.fid })); } catch (e) {}
             }
             renderMessages(allMessages);
+          } else if (pkt.t === 'file_ack' && pkt.fid) {
+            const fn = _p2pFileAckResolvers.get(pkt.fid);
+            if (fn) {
+              _p2pFileAckResolvers.delete(pkt.fid);
+              fn();
+            }
           } else if (pkt.t === 'dm' && pkt.tmpId && pkt.text) {
             const p2pId = `p2p_${pkt.tmpId}`;
             const msg = {
@@ -9004,11 +9013,15 @@
       const fid = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
       const fileMime = inferFileMime(file.name, file.type);
       const cleanCap = String(caption || '').trim();
-      const CHUNK = 64 * 1024;
-      const MAX_BUF = 2 * 1024 * 1024;
+      const CHUNK = 16 * 1024; // 16 KB binary frames: 100% SCTP-safe across Android/iOS/Desktop Chrome/Safari/Firefox!
+      const MAX_BUF = 512 * 1024;
       const startedAt = performance.now();
       let sentBytes = 0;
       let lastUiTs = 0;
+      const ackPromise = new Promise((resolve) => {
+        _p2pFileAckResolvers.set(fid, resolve);
+        setTimeout(() => { _p2pFileAckResolvers.delete(fid); resolve(); }, 4000);
+      });
       try {
         if (!batchOpt?.onBytes) {
           lastTxState = { active: true, file: file.name, stage: 'Direct Wi-Fi', percent: 1, mbps: 0, eta_s: 0, targetType: target.type, targetId: target.id };
@@ -9034,7 +9047,7 @@
             await new Promise((res) => {
               const onLow = () => { dc.removeEventListener('bufferedamountlow', onLow); res(); };
               dc.addEventListener('bufferedamountlow', onLow, { once: true });
-              setTimeout(() => { dc.removeEventListener('bufferedamountlow', onLow); res(); }, 150);
+              setTimeout(() => { dc.removeEventListener('bufferedamountlow', onLow); res(); }, 120);
             });
             continue;
           }
@@ -9062,7 +9075,14 @@
             }
           }
         }
+        // Drain SCTP buffer before sending file_end so all frames arrive cleanly before next file starts
+        let drainWait = 0;
+        while (dc.readyState === 'open' && dc.bufferedAmount > 0 && drainWait < 40) {
+          await new Promise(r => setTimeout(r, 25));
+          drainWait += 1;
+        }
         dc.send(JSON.stringify({ t: 'file_end', fid }));
+        await ackPromise;
         const msgId = `p2pf_${fid}`;
         const objUrl = URL.createObjectURL(file);
         decryptedMediaCache.set(msgId, { url: objUrl, mime: fileMime, status: 'ready' });
@@ -9083,6 +9103,8 @@
           file_name: file.name,
           file_mime: fileMime,
           file_size: file.size,
+          total_bytes: file.size,
+          file_bytes: file.size,
           file_count: 1,
           preview_url: objUrl,
           download_url: objUrl,
@@ -13767,8 +13789,125 @@
       });
     }
 
+    function _initMsgGestures() {
+      const box = document.getElementById('chat-box');
+      if (!box || box._gesturesBound) return;
+      box._gesturesBound = true;
+
+      const clearSel = () => box.querySelectorAll('.msg-row.msg-selected').forEach(el => el.classList.remove('msg-selected'));
+      const selectRow = (row) => {
+        if (!row) return;
+        const already = row.classList.contains('msg-selected');
+        clearSel();
+        if (!already) {
+          row.classList.add('msg-selected');
+          try { navigator.vibrate?.(15); } catch (e) {}
+        }
+      };
+
+      // 1) Click-and-hold (long-press 380ms) on mouse or touch -> reveal Reply / Forward / Edit / Delete
+      let holdTimer = null;
+      let holdStartX = 0;
+      let holdStartY = 0;
+      const cancelHold = () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } };
+
+      box.addEventListener('pointerdown', (ev) => {
+        if (ev.button === 2) return;
+        if (ev.target.closest('button, a, video, audio, input')) return;
+        const row = ev.target.closest('.msg-row[data-mid]');
+        if (!row) { clearSel(); return; }
+        holdStartX = ev.clientX;
+        holdStartY = ev.clientY;
+        cancelHold();
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          selectRow(row);
+        }, 380);
+      });
+      box.addEventListener('pointermove', (ev) => {
+        if (!holdTimer) return;
+        if (Math.hypot(ev.clientX - holdStartX, ev.clientY - holdStartY) > 10) cancelHold();
+      });
+      box.addEventListener('pointerup', cancelHold);
+      box.addEventListener('pointercancel', cancelHold);
+      box.addEventListener('contextmenu', (ev) => {
+        const row = ev.target.closest('.msg-row[data-mid]');
+        if (!row) return;
+        ev.preventDefault();
+        cancelHold();
+        selectRow(row);
+      });
+      box.addEventListener('click', (ev) => {
+        if (ev.target.closest('.msg-actions')) {
+          setTimeout(clearSel, 80);
+        } else if (!ev.target.closest('.msg-row.msg-selected')) {
+          clearSel();
+        }
+      });
+
+      // 2) Touch slide-to-right (WhatsApp-style swipe right >= 48px) -> select message for Reply
+      let swRow = null;
+      let swBubble = null;
+      let swStartX = 0;
+      let swStartY = 0;
+      let swDx = 0;
+      let swLocked = false;
+
+      box.addEventListener('touchstart', (ev) => {
+        if (ev.touches.length !== 1) return;
+        const row = ev.target.closest('.msg-row[data-mid]');
+        if (!row) return;
+        swRow = row;
+        swBubble = row.querySelector('.msg-bubble');
+        swStartX = ev.touches[0].clientX;
+        swStartY = ev.touches[0].clientY;
+        swDx = 0;
+        swLocked = false;
+      }, { passive: true });
+
+      box.addEventListener('touchmove', (ev) => {
+        if (!swRow || !swBubble || ev.touches.length !== 1) return;
+        const dx = ev.touches[0].clientX - swStartX;
+        const dy = ev.touches[0].clientY - swStartY;
+        if (!swLocked) {
+          if (Math.abs(dy) > 22 && Math.abs(dy) > Math.abs(dx)) {
+            swRow = null; swBubble = null; return;
+          }
+          if (dx > 12) {
+            swLocked = true;
+            cancelHold();
+            swRow.classList.add('swiping');
+          }
+        }
+        if (swLocked && dx > 0) {
+          swDx = Math.min(68, dx);
+          swBubble.style.transform = `translateX(${swDx}px)`;
+        }
+      }, { passive: true });
+
+      const finishSwipe = () => {
+        if (!swRow || !swBubble) return;
+        const row = swRow;
+        const bubble = swBubble;
+        const dx = swDx;
+        row.classList.remove('swiping');
+        bubble.style.transform = '';
+        swRow = null; swBubble = null; swDx = 0; swLocked = false;
+        if (dx >= 48) {
+          const mid = row.getAttribute('data-mid');
+          if (mid) {
+            try { navigator.vibrate?.(18); } catch (e) {}
+            startReply(mid);
+          }
+        }
+      };
+      box.addEventListener('touchend', finishSwipe, { passive: true });
+      box.addEventListener('touchcancel', finishSwipe, { passive: true });
+    }
+
     (function init() {
       _initSidebarResizer();
+      _initMsgGestures();
       try {
         const u = new URL(location.href);
         if (u.searchParams.has('_v')) {

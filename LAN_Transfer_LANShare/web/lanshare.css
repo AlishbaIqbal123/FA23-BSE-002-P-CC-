@@ -814,9 +814,21 @@ body.cloud-mode .transfer-strip:not(:has(.tx-mini.show)) {
 .msg-actions {
   display: none;
   gap: 4px;
-  margin-top: 2px;
+  margin-top: 4px;
 }
-.msg-row:hover .msg-actions { display: flex; }
+.msg-row.msg-selected .msg-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+.msg-row.msg-selected .msg-bubble {
+  box-shadow: 0 0 0 2px var(--wa-green);
+}
+.msg-row .msg-bubble {
+  transition: transform 0.16s ease, box-shadow 0.14s ease;
+}
+.msg-row.swiping .msg-bubble {
+  transition: none;
+}
 .msg-act-btn {
   border: 1px solid var(--border);
   background: var(--surface);
@@ -1894,7 +1906,7 @@ body.in-call-ui .toast-stack {
   .msg-row .msg-actions {
     display: none;
   }
-  .msg-row.touch-active .msg-actions {
+  .msg-row.msg-selected .msg-actions {
     display: flex;
     flex-wrap: wrap;
   }
