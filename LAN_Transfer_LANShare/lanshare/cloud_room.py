@@ -1236,7 +1236,8 @@ class InMemoryCloudHub:
                     if (voice_b64 or kind == "voice") and not pol.get("allow_voice_notes", True):
                         raise PolicyError("Voice notes are disabled by Super Admin.", 403)
                     _, _, _, _, rate_lim = self._limits(admin_mgr)
-                    self._check_rate_limit_locked(sender_id, rate_lim)
+                    if kind != "file":
+                        self._check_rate_limit_locked(sender_id, rate_lim)
                 if room.get("frozen"):
                     raise PolicyError(f"Room {room['code']} is frozen (read-only) by Super Admin.", 403)
 

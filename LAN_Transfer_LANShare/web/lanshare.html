@@ -5814,11 +5814,18 @@
       return d.path || '';
     }
 
+    const MAX_BATCH_FILES = 100;
+
     async function handleBrowserFiles(fileList) {
-      const files = Array.from(fileList || []);
+      let files = Array.from(fileList || []);
       if (!files.length) return;
       const appendMode = document.getElementById('attach-preview')?.classList.contains('open') && pendingBrowserFiles.length > 0;
       if (appendMode) {
+        const roomLeft = Math.max(0, MAX_BATCH_FILES - pendingBrowserFiles.length);
+        if (files.length > roomLeft) {
+          notify('Batch Limit (100 Files)', `Added ${roomLeft} file(s). Maximum ${MAX_BATCH_FILES} files per batch.`, 'warn', 3500);
+          files = files.slice(0, roomLeft);
+        }
         files.forEach(f => {
           pendingBrowserFiles.push(f);
           attachPreviewUrls.push(URL.createObjectURL(f));
@@ -5826,6 +5833,10 @@
         attachActiveIdx = pendingBrowserFiles.length - 1;
         _renderAttachStage();
         return;
+      }
+      if (files.length > MAX_BATCH_FILES) {
+        notify('Batch Limit (100 Files)', `Selected first ${MAX_BATCH_FILES} of ${files.length} files.`, 'warn', 3500);
+        files = files.slice(0, MAX_BATCH_FILES);
       }
       _clearAttachPreviewUrls();
       pendingBrowserFiles = files;
@@ -5846,31 +5857,168 @@
     }
 
     async function sendPendingBrowserFiles(explicitFiles = null, caption = '') {
-      const files = explicitFiles ? explicitFiles.slice() : pendingBrowserFiles.slice();
+      let files = explicitFiles ? explicitFiles.slice() : pendingBrowserFiles.slice();
       if (!explicitFiles) pendingBrowserFiles = [];
       if (!files.length) return;
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        const fileCap = i === 0 ? caption : '';
-        if (isCloudMode) {
-          const target = _getActiveCloudTarget();
-          // Try Direct Same-Wi-Fi P2P Binary Streaming first for 1-to-1 DMs (30-100+ MB/s, supports 2GB+ files!)
-          if (target && target.type === 'dm') {
-            const sentP2p = await _trySendFileViaP2pFast(target, file, fileCap);
-            if (sentP2p === 'ok' || sentP2p === 'cancelled') continue;
-            if (file.size > 100 * 1024 * 1024) {
-              notify('Direct Wi-Fi Required', `${file.name} is over 100 MB. Keep this chat open on both devices on the same Wi-Fi for direct P2P transfer.`, 'warn', 5500);
-              continue;
+      if (files.length > MAX_BATCH_FILES) files = files.slice(0, MAX_BATCH_FILES);
+
+      if (!isCloudMode) {
+        // Distributed parallel workers (4 concurrent) for local LAN browser uploads
+        const PARALLEL = Math.min(4, files.length);
+        let nextIdx = 0;
+        const worker = async () => {
+          while (nextIdx < files.length) {
+            const idx = nextIdx++;
+            await uploadLocalBrowserFile(files[idx], idx === 0 ? caption : '').catch(() => {});
+          }
+        };
+        await Promise.all(Array.from({ length: PARALLEL }, worker));
+        await refresh();
+        return;
+      }
+
+      const target = _getActiveCloudTarget();
+      if (!target) return notify('Select Chat', 'Choose a person or group first.', 'warn');
+
+      // Single file uses the existing direct P2P / XHR flow directly
+      if (files.length === 1) {
+        const file = files[0];
+        if (target.type === 'dm') {
+          const sentP2p = await _trySendFileViaP2pFast(target, file, caption);
+          if (sentP2p === 'ok' || sentP2p === 'cancelled') { await refresh(); return; }
+          if (file.size > 100 * 1024 * 1024) {
+            notify('Direct Wi-Fi Required', `${file.name} is over 100 MB. Keep this chat open on both devices on the same Wi-Fi for direct P2P transfer.`, 'warn', 5500);
+            return;
+          }
+        }
+        if (file.size <= 3 * 1024 * 1024) await uploadCloudDirect(file, caption, { target });
+        else await uploadCloudChunked(file, caption, { target });
+        await refresh();
+        return;
+      }
+
+      // Multi-file batch (2..100 files): unified real-time progress + distributed parallel workers!
+      const ac = new AbortController();
+      _activeUploadAbort = ac;
+      const totalFiles = files.length;
+      const fileSizes = files.map(f => Math.max(1, Number(f.size || 0)));
+      const fileLoaded = new Array(totalFiles).fill(0);
+      const totalBatchBytes = fileSizes.reduce((a, b) => a + b, 0);
+      let completedFiles = 0;
+      let failedFiles = 0;
+      let activeStage = 'Sending...';
+      let lastBatchUiTs = 0;
+      const batchStartedAt = performance.now();
+
+      const pushBatchProgress = (curName = '', force = false) => {
+        const now = performance.now();
+        if (!force && (now - lastBatchUiTs) < 110) return;
+        lastBatchUiTs = now;
+        let sum = 0;
+        for (let k = 0; k < fileLoaded.length; k++) sum += fileLoaded[k];
+        const elapsed = Math.max(0.05, (now - batchStartedAt) / 1000);
+        const mbps = Number(((sum / (1024 * 1024)) / elapsed).toFixed(1));
+        const bps = sum / elapsed;
+        const eta = bps > 0 ? Math.max(0, Math.round(Math.max(0, totalBatchBytes - sum) / bps)) : 0;
+        const pct = Math.min(99, Math.max(1, Math.round((sum / Math.max(1, totalBatchBytes)) * 100)));
+        const label = `${completedFiles}/${totalFiles} files${curName ? ` · ${curName}` : ''}`;
+        lastTxState = {
+          active: true,
+          file: label,
+          stage: activeStage,
+          percent: pct,
+          mbps,
+          eta_s: eta,
+          targetType: target.type,
+          targetId: target.id,
+        };
+        renderMessages(allMessages);
+      };
+
+      pushBatchProgress(files[0]?.name || '', true);
+
+      try {
+        // 1) If 1-to-1 DM on Same Wi-Fi, check if Direct P2P DataChannel is ready (pipelines all 100 files at 30-100+ MB/s!)
+        const p2pDc = target.type === 'dm' ? await _waitForP2pReady(target.id, 1400) : null;
+        if (p2pDc && p2pDc.readyState === 'open') {
+          activeStage = 'Direct Wi-Fi';
+          for (let i = 0; i < totalFiles; i++) {
+            if (ac.signal.aborted) break;
+            const f = files[i];
+            const res = await _trySendFileViaP2pFast(target, f, i === 0 ? caption : '', {
+              ac,
+              silent: true,
+              onBytes: (b) => { fileLoaded[i] = Math.min(fileSizes[i], b); pushBatchProgress(f.name, false); },
+            });
+            if (res === 'cancelled') break;
+            if (res === 'ok') {
+              fileLoaded[i] = fileSizes[i];
+              completedFiles += 1;
+              pushBatchProgress(f.name, true);
+            } else {
+              // Fallback remaining file via cloud XHR
+              const ok = f.size <= 3 * 1024 * 1024
+                ? await uploadCloudDirect(f, i === 0 ? caption : '', { target, ac, silent: true, onBytes: (b) => { fileLoaded[i] = Math.min(fileSizes[i], b); pushBatchProgress(f.name, false); } })
+                : await uploadCloudChunked(f, i === 0 ? caption : '', { target, ac, silent: true, onBytes: (b) => { fileLoaded[i] = Math.min(fileSizes[i], b); pushBatchProgress(f.name, false); } });
+              fileLoaded[i] = fileSizes[i];
+              if (ok) completedFiles += 1; else failedFiles += 1;
+              pushBatchProgress(f.name, true);
             }
           }
-          if (file.size <= 3 * 1024 * 1024) {
-            await uploadCloudDirect(file, fileCap);
-          } else {
-            await uploadCloudChunked(file, fileCap);
-          }
         } else {
-          await uploadLocalBrowserFile(file, fileCap);
+          // 2) Distributed Parallel Worker Pool (4 concurrent uploads in parallel!)
+          const CONCURRENCY = Math.min(4, totalFiles);
+          let nextIdx = 0;
+          const worker = async () => {
+            while (nextIdx < totalFiles) {
+              if (ac.signal.aborted) return;
+              const idx = nextIdx++;
+              const f = files[idx];
+              const cap = idx === 0 ? caption : '';
+              try {
+                if (f.size > 100 * 1024 * 1024) {
+                  failedFiles += 1;
+                  continue;
+                }
+                const batchOpt = {
+                  target,
+                  ac,
+                  silent: true,
+                  onBytes: (b) => { fileLoaded[idx] = Math.min(fileSizes[idx], b); pushBatchProgress(f.name, false); },
+                };
+                const ok = f.size <= 3 * 1024 * 1024
+                  ? await uploadCloudDirect(f, cap, batchOpt)
+                  : await uploadCloudChunked(f, cap, batchOpt);
+                fileLoaded[idx] = fileSizes[idx];
+                if (ok) completedFiles += 1;
+                else failedFiles += 1;
+                pushBatchProgress(f.name, true);
+              } catch (e) {
+                if (ac.signal.aborted) return;
+                failedFiles += 1;
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: CONCURRENCY }, worker));
         }
+
+        if (!ac.signal.aborted) {
+          if (completedFiles > 0) {
+            const secs = Math.max(0.1, (performance.now() - batchStartedAt) / 1000).toFixed(1);
+            notify(
+              'Files Sent',
+              `Sent ${completedFiles}/${totalFiles} files in ${secs}s${failedFiles ? ` (${failedFiles} skipped)` : ''}.`,
+              failedFiles ? 'warn' : 'ok',
+              3800
+            );
+          } else if (failedFiles > 0) {
+            notify('Upload Failed', `Could not send ${failedFiles} file(s).`, 'err', 4000);
+          }
+        }
+      } finally {
+        if (_activeUploadAbort === ac) _activeUploadAbort = null;
+        lastTxState = { active: false };
+        renderMessages(allMessages);
       }
       await refresh();
     }
@@ -5943,26 +6091,29 @@
       notify('Cancelled', 'File sending cancelled.', 'info', 2200);
     }
 
-    async function uploadCloudDirect(file, caption = '') {
-      const target = _getActiveCloudTarget();
-      if (!target) return notify('Select Chat', 'Choose a person or group first.', 'warn');
-      const ac = new AbortController();
-      _activeUploadAbort = ac;
+    async function uploadCloudDirect(file, caption = '', batchOpt = null) {
+      const target = batchOpt?.target || _getActiveCloudTarget();
+      if (!target) { if (!batchOpt?.silent) notify('Select Chat', 'Choose a person or group first.', 'warn'); return false; }
+      const ownAc = !batchOpt?.ac;
+      const ac = batchOpt?.ac || new AbortController();
+      if (ownAc) _activeUploadAbort = ac;
       try {
-        lastTxState = { active: true, file: file.name, stage: 'Loading...', percent: 20, mbps: 0, eta_s: 0, targetType: target.type, targetId: target.id };
-        renderMessages(allMessages);
+        if (!batchOpt?.onBytes) {
+          lastTxState = { active: true, file: file.name, stage: 'Loading...', percent: 2, mbps: 0, eta_s: 0, targetType: target.type, targetId: target.id };
+          renderMessages(allMessages);
+        }
         const fd = new FormData();
         const keyInfo = await _getAesKeyForTarget(target);
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted) return false;
         const cleanCap = String(caption || '').trim();
         const fileMime = inferFileMime(file.name, file.type);
         let filePatch = { text: cleanCap || `Sent ${file.name}`, caption: cleanCap, file_name: file.name, file_mime: fileMime };
         let metaEnv = null;
         if (keyInfo && keyInfo.key) {
           const plainBuf = await file.arrayBuffer();
-          if (ac.signal.aborted) return;
+          if (ac.signal.aborted) return false;
           const encBytes = await E2EE.encryptBytes(keyInfo.key, plainBuf);
-          if (ac.signal.aborted) return;
+          if (ac.signal.aborted) return false;
           const encBlob = new Blob([encBytes.bytes], { type: 'application/octet-stream' });
           filePatch = {
             text: cleanCap || `Sent ${file.name}`,
@@ -5988,9 +6139,15 @@
 
         const startedAt = performance.now();
         let lastUiTs = 0;
-        lastTxState = { active: true, file: file.name, stage: 'Sending...', percent: 1, mbps: 0, eta_s: 0, targetType: target.type, targetId: target.id };
-        renderMessages(allMessages);
+        if (!batchOpt?.onBytes) {
+          lastTxState = { active: true, file: file.name, stage: 'Sending...', percent: 1, mbps: 0, eta_s: 0, targetType: target.type, targetId: target.id };
+          renderMessages(allMessages);
+        }
         const res = await _xhrPostWithProgress('/api/cloud/upload/direct', fd, {}, ac.signal, (loaded, total) => {
+          if (batchOpt?.onBytes) {
+            batchOpt.onBytes(Math.round((loaded / Math.max(1, total)) * file.size));
+            return;
+          }
           const now = performance.now();
           if (now - lastUiTs < 100 && loaded < total) return;
           lastUiTs = now;
@@ -6004,7 +6161,7 @@
           renderMessages(allMessages);
         });
         const d = res.data || {};
-        if (!res.ok) return notify('Upload Failed', d.detail || 'Error uploading file.', 'err');
+        if (!res.ok) { if (!batchOpt?.silent) notify('Upload Failed', d.detail || 'Error uploading file.', 'err'); return false; }
         if (d.message?.id) {
           LocalMediaDB.put(d.message.id, file, fileMime, file.name).catch(() => {});
           if (isImageFile(file.name, fileMime) || isVideoFile(file.name, fileMime) || isAudioFile(file.name, fileMime)) {
@@ -6013,14 +6170,18 @@
           if (metaEnv?.iv) e2eeDecryptedCache.set(`${d.message.id}:0:${metaEnv.iv}`, filePatch);
           _upsertCloudLocalMessage({ ...d.message, ...filePatch, _e2ee: Boolean(metaEnv), _decryptedOk: true });
         }
-        notify('Sent', `${file.name} delivered${keyInfo ? ' (End-to-End Encrypted)' : ''}.`, 'ok', 3000);
+        if (!batchOpt?.silent) notify('Sent', `${file.name} delivered${keyInfo ? ' (End-to-End Encrypted)' : ''}.`, 'ok', 3000);
+        return true;
       } catch (e) {
-        if (e && (e.name === 'AbortError' || ac.signal.aborted)) return;
-        notify('Upload Failed', String(e?.message || e || 'Network error'), 'err', 4000);
+        if (e && (e.name === 'AbortError' || ac.signal.aborted)) return false;
+        if (!batchOpt?.silent) notify('Upload Failed', String(e?.message || e || 'Network error'), 'err', 4000);
+        return false;
       } finally {
-        if (_activeUploadAbort === ac) _activeUploadAbort = null;
-        lastTxState = { active: false };
-        renderMessages(allMessages);
+        if (ownAc) {
+          if (_activeUploadAbort === ac) _activeUploadAbort = null;
+          lastTxState = { active: false };
+          renderMessages(allMessages);
+        }
       }
     }
 
@@ -6036,11 +6197,12 @@
       notify('Sent', `${file.name} uploaded to ${myLocalIp}.`, 'ok', 3000);
     }
 
-    async function uploadCloudChunked(file, caption = '') {
-      const target = _getActiveCloudTarget();
-      if (!target) return notify('Select Chat', 'Choose a person or group first.', 'warn');
-      const ac = new AbortController();
-      _activeUploadAbort = ac;
+    async function uploadCloudChunked(file, caption = '', batchOpt = null) {
+      const target = batchOpt?.target || _getActiveCloudTarget();
+      if (!target) { if (!batchOpt?.silent) notify('Select Chat', 'Choose a person or group first.', 'warn'); return false; }
+      const ownAc = !batchOpt?.ac;
+      const ac = batchOpt?.ac || new AbortController();
+      if (ownAc) _activeUploadAbort = ac;
       let uploadBlob = file;
       let e2eeFile = false;
       let metaEnv = null;
@@ -6048,14 +6210,16 @@
       const fileMime = inferFileMime(file.name, file.type);
       let chunkFilePatch = { text: cleanCap || `Sent ${file.name}`, caption: cleanCap, file_name: file.name, file_mime: fileMime };
       const keyInfo = await _getAesKeyForTarget(target);
-      if (ac.signal.aborted) return;
+      if (ac.signal.aborted) return false;
       if (keyInfo && keyInfo.key && file.size <= 40 * 1024 * 1024) {
-        lastTxState = { active: true, file: file.name, stage: 'Loading...', percent: 5, mbps: 0, eta_s: 0, targetType: target.type, targetId: target.id };
-        renderMessages(allMessages);
+        if (!batchOpt?.onBytes) {
+          lastTxState = { active: true, file: file.name, stage: 'Loading...', percent: 2, mbps: 0, eta_s: 0, targetType: target.type, targetId: target.id };
+          renderMessages(allMessages);
+        }
         const plainBuf = await file.arrayBuffer();
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted) return false;
         const encBytes = await E2EE.encryptBytes(keyInfo.key, plainBuf);
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted) return false;
         uploadBlob = new Blob([encBytes.bytes], { type: 'application/octet-stream' });
         e2eeFile = true;
         chunkFilePatch = {
@@ -6068,7 +6232,7 @@
         };
         metaEnv = await _encryptPayloadForTarget(target, chunkFilePatch);
       }
-      const CHUNK_SIZE = 1536 * 1024; // 1.5 MB binary chunks (well under Vercel 4.5 MB limit & snappy in Neon BYTEA)
+      const CHUNK_SIZE = 1536 * 1024;
       const totalChunks = Math.max(1, Math.ceil(uploadBlob.size / CHUNK_SIZE));
       let initRes;
       try {
@@ -6090,18 +6254,24 @@
           }),
         });
       } catch (e) {
-        if (_activeUploadAbort === ac) _activeUploadAbort = null;
-        lastTxState = { active: false };
-        renderMessages(allMessages);
-        if (e && (e.name === 'AbortError' || ac.signal.aborted)) return;
-        return notify('Upload Failed', 'Could not start file upload.', 'err');
+        if (ownAc) {
+          if (_activeUploadAbort === ac) _activeUploadAbort = null;
+          lastTxState = { active: false };
+          renderMessages(allMessages);
+        }
+        if (e && (e.name === 'AbortError' || ac.signal.aborted)) return false;
+        if (!batchOpt?.silent) notify('Upload Failed', 'Could not start file upload.', 'err');
+        return false;
       }
       const initData = await initRes.json();
       if (!initRes.ok) {
-        if (_activeUploadAbort === ac) _activeUploadAbort = null;
-        lastTxState = { active: false };
-        renderMessages(allMessages);
-        return notify('Upload Failed', initData.detail || 'Init failed.', 'err');
+        if (ownAc) {
+          if (_activeUploadAbort === ac) _activeUploadAbort = null;
+          lastTxState = { active: false };
+          renderMessages(allMessages);
+        }
+        if (!batchOpt?.silent) notify('Upload Failed', initData.detail || 'Init failed.', 'err');
+        return false;
       }
       const fid = initData.file_id;
       const chunkLoaded = new Array(totalChunks).fill(0);
@@ -6109,11 +6279,15 @@
       const uploadStartedAt = performance.now();
       let lastChunkUiTs = 0;
       const pushChunkProgress = (force = false) => {
+        let sum = 0;
+        for (let k = 0; k < chunkLoaded.length; k++) sum += chunkLoaded[k];
+        if (batchOpt?.onBytes) {
+          batchOpt.onBytes(Math.round((sum / totalBytes) * file.size));
+          return;
+        }
         const now = performance.now();
         if (!force && (now - lastChunkUiTs) < 110) return;
         lastChunkUiTs = now;
-        let sum = 0;
-        for (let k = 0; k < chunkLoaded.length; k++) sum += chunkLoaded[k];
         const elapsed = Math.max(0.05, (now - uploadStartedAt) / 1000);
         const mbps = Number(((sum / (1024 * 1024)) / elapsed).toFixed(1));
         const bps = sum / elapsed;
@@ -6147,7 +6321,7 @@
       }
       try {
         await Promise.all(Array.from({ length: Math.min(CONCURRENCY, totalChunks) }, worker));
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted) return false;
         const compRes = await fetch(`/api/cloud/upload/complete/${fid}`, {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
@@ -6155,7 +6329,6 @@
           body: JSON.stringify({ reply_to: e2eeFile ? null : replyToMsg, e2ee: metaEnv, caption: e2eeFile ? '' : cleanCap }),
         });
         const compData = await compRes.json().catch(() => ({}));
-        lastTxState = { active: false };
         if (!compRes.ok) throw new Error(compData.detail || `Upload finalize failed (HTTP ${compRes.status})`);
         if (compData.message?.id) {
           LocalMediaDB.put(compData.message.id, file, fileMime, file.name).catch(() => {});
@@ -6165,14 +6338,18 @@
           if (metaEnv?.iv) e2eeDecryptedCache.set(`${compData.message.id}:0:${metaEnv.iv}`, chunkFilePatch);
           _upsertCloudLocalMessage({ ...compData.message, ...chunkFilePatch, _e2ee: Boolean(metaEnv), _decryptedOk: true });
         }
-        notify('Sent', `${file.name} delivered${e2eeFile ? ' (End-to-End Encrypted)' : ''}.`, 'ok', 3000);
+        if (!batchOpt?.silent) notify('Sent', `${file.name} delivered${e2eeFile ? ' (End-to-End Encrypted)' : ''}.`, 'ok', 3000);
+        return true;
       } catch (e) {
-        if (e && (e.name === 'AbortError' || ac.signal.aborted)) return;
-        notify('Upload Failed', String(e?.message || e), 'err');
+        if (e && (e.name === 'AbortError' || ac.signal.aborted)) return false;
+        if (!batchOpt?.silent) notify('Upload Failed', String(e?.message || e), 'err');
+        return false;
       } finally {
-        if (_activeUploadAbort === ac) _activeUploadAbort = null;
-        lastTxState = { active: false };
-        renderMessages(allMessages);
+        if (ownAc) {
+          if (_activeUploadAbort === ac) _activeUploadAbort = null;
+          lastTxState = { active: false };
+          renderMessages(allMessages);
+        }
       }
     }
     async function quickPickAndStart(kind) {
@@ -8780,23 +8957,26 @@
       return null;
     }
 
-    async function _trySendFileViaP2pFast(target, file, caption = '') {
+    async function _trySendFileViaP2pFast(target, file, caption = '', batchOpt = null) {
       const peerId = target.id;
       const dc = await _waitForP2pReady(peerId, file.size > 10 * 1024 * 1024 ? 2500 : 1200);
       if (!dc || dc.readyState !== 'open') return 'fallback';
-      const ac = new AbortController();
-      _activeUploadAbort = ac;
+      const ownAc = !batchOpt?.ac;
+      const ac = batchOpt?.ac || new AbortController();
+      if (ownAc) _activeUploadAbort = ac;
       const fid = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
       const fileMime = inferFileMime(file.name, file.type);
       const cleanCap = String(caption || '').trim();
-      const CHUNK = 64 * 1024; // 64 KB binary frames (optimal WebRTC SCTP throughput, constant ~1 MB RAM even for 2GB!)
+      const CHUNK = 64 * 1024;
       const MAX_BUF = 2 * 1024 * 1024;
       const startedAt = performance.now();
       let sentBytes = 0;
       let lastUiTs = 0;
       try {
-        lastTxState = { active: true, file: file.name, stage: 'Direct Wi-Fi', percent: 1, mbps: 0, eta_s: 0, targetType: target.type, targetId: target.id };
-        renderMessages(allMessages);
+        if (!batchOpt?.onBytes) {
+          lastTxState = { active: true, file: file.name, stage: 'Direct Wi-Fi', percent: 1, mbps: 0, eta_s: 0, targetType: target.type, targetId: target.id };
+          renderMessages(allMessages);
+        }
         dc.send(JSON.stringify({
           t: 'file_start',
           fid,
@@ -8829,16 +9009,20 @@
           }
           dc.send(buf);
           sentBytes = end;
-          const now = performance.now();
-          if (now - lastUiTs >= 100 || sentBytes >= file.size) {
-            lastUiTs = now;
-            const elapsed = Math.max(0.05, (now - startedAt) / 1000);
-            const mbps = Number(((sentBytes / (1024 * 1024)) / elapsed).toFixed(1));
-            const bps = sentBytes / elapsed;
-            const eta = bps > 0 ? Math.max(0, Math.round(Math.max(0, file.size - sentBytes) / bps)) : 0;
-            const pct = Math.min(99, Math.max(1, Math.round((sentBytes / Math.max(1, file.size)) * 100)));
-            lastTxState = { active: true, file: file.name, stage: 'Direct Wi-Fi', percent: pct, mbps, eta_s: eta, targetType: target.type, targetId: target.id };
-            renderMessages(allMessages);
+          if (batchOpt?.onBytes) {
+            batchOpt.onBytes(sentBytes);
+          } else {
+            const now = performance.now();
+            if (now - lastUiTs >= 100 || sentBytes >= file.size) {
+              lastUiTs = now;
+              const elapsed = Math.max(0.05, (now - startedAt) / 1000);
+              const mbps = Number(((sentBytes / (1024 * 1024)) / elapsed).toFixed(1));
+              const bps = sentBytes / elapsed;
+              const eta = bps > 0 ? Math.max(0, Math.round(Math.max(0, file.size - sentBytes) / bps)) : 0;
+              const pct = Math.min(99, Math.max(1, Math.round((sentBytes / Math.max(1, file.size)) * 100)));
+              lastTxState = { active: true, file: file.name, stage: 'Direct Wi-Fi', percent: pct, mbps, eta_s: eta, targetType: target.type, targetId: target.id };
+              renderMessages(allMessages);
+            }
           }
         }
         dc.send(JSON.stringify({ t: 'file_end', fid }));
@@ -8873,17 +9057,21 @@
           delivered_to: [peerId],
           seen_by: [],
         });
-        const totalSec = Math.max(0.1, (performance.now() - startedAt) / 1000);
-        const avgMbps = ((file.size / (1024 * 1024)) / totalSec).toFixed(1);
-        notify('Sent via Direct Wi-Fi', `${file.name} delivered at ${avgMbps} MB/s (End-to-End Encrypted).`, 'ok', 3500);
+        if (!batchOpt?.silent) {
+          const totalSec = Math.max(0.1, (performance.now() - startedAt) / 1000);
+          const avgMbps = ((file.size / (1024 * 1024)) / totalSec).toFixed(1);
+          notify('Sent via Direct Wi-Fi', `${file.name} delivered at ${avgMbps} MB/s (End-to-End Encrypted).`, 'ok', 3500);
+        }
         return 'ok';
       } catch (e) {
         if (ac.signal.aborted) return 'cancelled';
         return 'fallback';
       } finally {
-        if (_activeUploadAbort === ac) _activeUploadAbort = null;
-        lastTxState = { active: false };
-        renderMessages(allMessages);
+        if (ownAc) {
+          if (_activeUploadAbort === ac) _activeUploadAbort = null;
+          lastTxState = { active: false };
+          renderMessages(allMessages);
+        }
       }
     }
 
