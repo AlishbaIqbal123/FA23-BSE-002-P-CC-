@@ -213,8 +213,8 @@ body {
 /* 2. Left-Middle Chat / Device List Panel */
 .wa-list-pane {
   width: 360px;
-  min-width: 300px;
-  max-width: 400px;
+  min-width: 220px;
+  max-width: 560px;
   background: var(--list-bg);
   border-right: 1px solid var(--border);
   display: flex;
@@ -222,12 +222,33 @@ body {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  transition: width 0.2s ease, min-width 0.2s ease;
+  flex-shrink: 0;
+  transition: width 0.18s ease, min-width 0.18s ease;
 }
 .wa-list-pane.collapsed {
   width: 0 !important;
   min-width: 0 !important;
+  max-width: 0 !important;
   border-right: none;
+}
+.sidebar-resizer {
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 10;
+  transition: background 0.15s;
+}
+.sidebar-resizer:hover,
+.sidebar-resizer.dragging {
+  background: var(--wa-green);
+}
+.wa-list-pane.collapsed + .sidebar-resizer {
+  display: none;
+}
+@media (max-width: 768px) {
+  .sidebar-resizer { display: none !important; }
 }
 
 .list-header {

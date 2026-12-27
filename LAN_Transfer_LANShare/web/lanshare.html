@@ -1176,6 +1176,9 @@
       </div>
 
       <div class="rail-group">
+        <button id="rail-sidebar-toggle" class="rail-btn rail-desktop-only" title="Collapse / Expand Sidebar" onclick="toggleSidebarCollapsed()">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </button>
         <button id="settings-rail-btn" class="rail-btn" title="Settings" onclick="openSettingsModal()">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span class="rail-lbl">Settings</span>
@@ -1308,6 +1311,8 @@
         <div class="metric-sub" style="padding:14px;">Scanning network...</div>
       </div>
     </section>
+
+    <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize sidebar (double-click to reset)"></div>
 
     <!-- 3. Right Main Workspace -->
     <main class="wa-main">
@@ -2932,7 +2937,7 @@
       if (!target) return;
       if (target.e2ee_file && target.file_iv && !_inlineMediaUrl(target)) {
         const url = await _ensureDecryptedMediaUrl(target, true);
-        if (!url) return notify('Decrypt Failed', 'Could not decrypt this media item.', 'err');
+        if (!url) return notify('Load Failed', 'Could not load this media item.', 'err');
       }
       lightboxItems = _activeChatMediaItems().filter(x => Boolean(_inlineMediaUrl(x)));
       lightboxIdx = lightboxItems.findIndex(x => x.id === msgId);
@@ -4710,7 +4715,7 @@
           : (safeDlUrl ? esc(safeDlUrl) : '');
         const useChunkedPlainDl = Boolean(!isEncFile && !m.file_b64 && _extractCloudFileId(safeDlUrl) && totalBytes > 3500000);
         const dlBtnHtml = isEncFile
-          ? `<button class="file-dl-btn" style="border:none;cursor:pointer;" onclick="downloadEncryptedCloudFile('${jsMid}')">Decrypt &amp; Download</button>`
+          ? `<button class="file-dl-btn" style="border:none;cursor:pointer;" onclick="downloadEncryptedCloudFile('${jsMid}')">Download</button>`
           : (useChunkedPlainDl
             ? `<button class="file-dl-btn" style="border:none;cursor:pointer;" onclick="downloadPlainCloudFile('${jsMid}')">Download</button>`
             : (dlHref ? `<a class="file-dl-btn" href="${dlHref}" download="${esc(fname)}">Download</a>` : ''));
@@ -4731,7 +4736,7 @@
                 <img class="wa-media-img" src="${esc(mediaSrc)}" alt="${esc(fname)}" loading="lazy" />
                 ${captionTxt ? '' : stampHtml}
                 ${isEncFile
-                  ? `<button class="wa-media-dl-fab" title="Decrypt &amp; Download ${esc(fname)}" onclick="event.stopPropagation(); downloadEncryptedCloudFile('${jsMid}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>`
+                  ? `<button class="wa-media-dl-fab" title="Download ${esc(fname)}" onclick="event.stopPropagation(); downloadEncryptedCloudFile('${jsMid}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>`
                   : (useChunkedPlainDl
                     ? `<button class="wa-media-dl-fab" title="Download ${esc(fname)}" onclick="event.stopPropagation(); downloadPlainCloudFile('${jsMid}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>`
                     : (dlHref ? `<a class="wa-media-dl-fab" href="${dlHref}" download="${esc(fname)}" title="Download ${esc(fname)}" onclick="event.stopPropagation()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>` : ''))}
@@ -5938,8 +5943,10 @@
       pushBatchProgress(files[0]?.name || '', true);
 
       try {
-        // 1) If 1-to-1 DM on Same Wi-Fi, check if Direct P2P DataChannel is ready (pipelines all 100 files at 30-100+ MB/s!)
-        const p2pDc = target.type === 'dm' ? await _waitForP2pReady(target.id, 1400) : null;
+        // 1) If 1-to-1 DM on Same Wi-Fi, connect Direct P2P DataChannel (pipelines all files at 30-100+ MB/s!)
+        activeStage = 'Connecting Direct Wi-Fi...';
+        pushBatchProgress(files[0]?.name || '', true);
+        const p2pDc = target.type === 'dm' ? await _waitForP2pReady(target.id, 3500) : null;
         if (p2pDc && p2pDc.readyState === 'open') {
           activeStage = 'Direct Wi-Fi';
           for (let i = 0; i < totalFiles; i++) {
@@ -7441,9 +7448,12 @@
 
           knownPeers = _buildCloudKnownPeersList();
 
-          // Track unread badges per conversation & toast new incoming messages
+          // Track unread badges per conversation & pre-warm Direct Wi-Fi P2P for online peers
           const curSelId = selectedPeers.length === 1 ? selectedPeers[0].ip : '';
           if (curSelId && !selectedPeers[0]?.isGroup) _ensureP2pChannel(curSelId);
+          for (const p of (cd.peers || [])) {
+            if (p && p.online && p.ip && !p.self) _ensureP2pChannel(p.ip);
+          }
           for (const m of combined) {
             if (!seenMsgIds.has(m.id)) {
               seenMsgIds.add(m.id);
@@ -8959,7 +8969,12 @@
 
     async function _trySendFileViaP2pFast(target, file, caption = '', batchOpt = null) {
       const peerId = target.id;
-      const dc = await _waitForP2pReady(peerId, file.size > 10 * 1024 * 1024 ? 2500 : 1200);
+      const waitMs = batchOpt ? 1200 : (file.size > 3 * 1024 * 1024 ? 3500 : 1800);
+      if (!batchOpt?.onBytes) {
+        lastTxState = { active: true, file: file.name, stage: 'Connecting Direct Wi-Fi...', percent: 1, mbps: 0, eta_s: 0, targetType: target.type, targetId: target.id };
+        renderMessages(allMessages);
+      }
+      const dc = await _waitForP2pReady(peerId, waitMs);
       if (!dc || dc.readyState !== 'open') return 'fallback';
       const ownAc = !batchOpt?.ac;
       const ac = batchOpt?.ac || new AbortController();
@@ -9078,15 +9093,16 @@
     async function _ensureP2pChannel(peerId, asInitiator = null) {
       if (!isCloudMode || !cloudRoom || !cloudClientId || !peerId || peerId === cloudClientId || typeof RTCPeerConnection === 'undefined') return;
       const prev = _p2pPeers.get(peerId);
-      if (prev && (prev.ready || (prev.pc && prev.pc.connectionState === 'connecting'))) return;
+      if (prev && prev.ready && prev.dc && prev.dc.readyState === 'open') return;
+      if (prev && prev.pc && prev.pc.connectionState === 'connecting' && !asInitiator) return;
       const now = Date.now();
-      if (prev && (now - (prev.lastAttempt || 0)) < 12000) return;
+      if (!asInitiator && prev && (now - (prev.lastAttempt || 0)) < 12000) return;
       const shouldInit = asInitiator !== null ? asInitiator : (String(cloudClientId) < String(peerId));
       if (!shouldInit) return;
       try {
         if (prev?.pc) { try { prev.pc.close(); } catch (e) {} }
-        const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-        const entry = { pc, dc: null, ready: false, lastAttempt: now };
+        const pc = new RTCPeerConnection({ iceCandidatePoolSize: 2, iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        const entry = { pc, dc: null, ready: false, lastAttempt: now, pendingIce: [] };
         _p2pPeers.set(peerId, entry);
         pc.onicecandidate = (ev) => {
           if (ev.candidate) {
@@ -9101,6 +9117,8 @@
         _p2pAttachChannel(peerId, dc);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
+        // Bundle local Wi-Fi host candidates right inside SDP so 1 round-trip connects immediately!
+        await _waitIceComplete(pc, 350);
         fetch('/api/rtc/signal', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
@@ -9190,9 +9208,10 @@
           try {
             const peerId = sig.from_id;
             const prev = _p2pPeers.get(peerId);
+            const queuedIce = Array.isArray(prev?.pendingIce) ? prev.pendingIce.slice() : [];
             if (prev?.pc) { try { prev.pc.close(); } catch (e) {} }
-            const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-            const entry = { pc, dc: null, ready: false, lastAttempt: Date.now() };
+            const pc = new RTCPeerConnection({ iceCandidatePoolSize: 2, iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+            const entry = { pc, dc: null, ready: false, lastAttempt: Date.now(), pendingIce: [] };
             _p2pPeers.set(peerId, entry);
             pc.ondatachannel = (ev) => _p2pAttachChannel(peerId, ev.channel);
             pc.onicecandidate = (ev) => {
@@ -9205,8 +9224,10 @@
               }
             };
             await pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+            for (const c of queuedIce) { try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch (e) {} }
             const ans = await pc.createAnswer();
             await pc.setLocalDescription(ans);
+            await _waitIceComplete(pc, 350);
             fetch('/api/rtc/signal', {
               method: 'POST',
               headers: {'Content-Type':'application/json'},
@@ -9220,14 +9241,25 @@
             const entry = _p2pPeers.get(sig.from_id);
             if (entry?.pc && entry.pc.signalingState === 'have-local-offer') {
               await entry.pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+              const q = Array.isArray(entry.pendingIce) ? entry.pendingIce.splice(0) : [];
+              for (const c of q) { try { await entry.pc.addIceCandidate(new RTCIceCandidate(c)); } catch (e) {} }
             }
           } catch (e) {}
           continue;
         }
         if (sig.type === 'p2p_ice' && sig.from_id && sig.payload?.candidate) {
           try {
-            const entry = _p2pPeers.get(sig.from_id);
-            if (entry?.pc) await entry.pc.addIceCandidate(new RTCIceCandidate(sig.payload.candidate));
+            let entry = _p2pPeers.get(sig.from_id);
+            if (!entry) {
+              entry = { pc: null, dc: null, ready: false, lastAttempt: 0, pendingIce: [] };
+              _p2pPeers.set(sig.from_id, entry);
+            }
+            if (entry.pc && entry.pc.remoteDescription) {
+              await entry.pc.addIceCandidate(new RTCIceCandidate(sig.payload.candidate));
+            } else {
+              entry.pendingIce = entry.pendingIce || [];
+              entry.pendingIce.push(sig.payload.candidate);
+            }
           } catch (e) {}
           continue;
         }
@@ -13040,7 +13072,7 @@
           const label = m.voice_b64 ? (m.text || 'Voice Message') : (m.file_name || m.text || 'File');
           const safeDl = isSafeLocalUrl(m.download_url) ? m.download_url : '';
           const actBtn = isEnc
-            ? `<button class="btn secondary sm" onclick="downloadEncryptedCloudFile('${jsAttr(m.id)}')">Decrypt</button>`
+            ? `<button class="btn secondary sm" onclick="downloadEncryptedCloudFile('${jsAttr(m.id)}')">Download</button>`
             : (safeDl && _extractCloudFileId(safeDl) && totalB > 3500000
               ? `<button class="btn secondary sm" onclick="downloadPlainCloudFile('${jsAttr(m.id)}')">Save</button>`
               : (safeDl ? `<a class="btn secondary sm" style="text-decoration:none;" href="${esc(safeDl)}" download="${esc(m.file_name || 'file')}">Save</a>` : ''));
@@ -13641,7 +13673,64 @@
       a.click();
     }
 
+    function toggleSidebarCollapsed(forceState = null) {
+      const pane = document.getElementById('wa-list-pane');
+      const btn = document.getElementById('rail-sidebar-toggle');
+      if (!pane) return;
+      const next = forceState !== null ? Boolean(forceState) : !pane.classList.contains('collapsed');
+      pane.classList.toggle('collapsed', next);
+      if (btn) btn.classList.toggle('active', !next);
+      try { localStorage.setItem('lanshare_sidebar_collapsed', next ? '1' : '0'); } catch (e) {}
+    }
+
+    function _initSidebarResizer() {
+      const pane = document.getElementById('wa-list-pane');
+      const handle = document.getElementById('sidebar-resizer');
+      if (!pane) return;
+      try {
+        const savedW = Number(localStorage.getItem('lanshare_sidebar_width') || '0');
+        if (savedW >= 220 && savedW <= 560) pane.style.width = `${savedW}px`;
+        if (localStorage.getItem('lanshare_sidebar_collapsed') === '1') toggleSidebarCollapsed(true);
+        else document.getElementById('rail-sidebar-toggle')?.classList.add('active');
+      } catch (e) {}
+      if (!handle) return;
+      let dragging = false;
+      let startX = 0;
+      let startW = 360;
+      handle.addEventListener('pointerdown', (ev) => {
+        if (pane.classList.contains('collapsed')) return;
+        dragging = true;
+        startX = ev.clientX;
+        startW = pane.getBoundingClientRect().width;
+        handle.classList.add('dragging');
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'col-resize';
+        try { handle.setPointerCapture(ev.pointerId); } catch (e) {}
+      });
+      handle.addEventListener('pointermove', (ev) => {
+        if (!dragging) return;
+        const nextW = Math.max(220, Math.min(560, Math.round(startW + (ev.clientX - startX))));
+        pane.style.width = `${nextW}px`;
+      });
+      const stopDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        handle.classList.remove('dragging');
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        const w = Math.round(pane.getBoundingClientRect().width);
+        try { localStorage.setItem('lanshare_sidebar_width', String(w)); } catch (e) {}
+      };
+      handle.addEventListener('pointerup', stopDrag);
+      handle.addEventListener('pointercancel', stopDrag);
+      handle.addEventListener('dblclick', () => {
+        pane.style.width = '360px';
+        try { localStorage.removeItem('lanshare_sidebar_width'); } catch (e) {}
+      });
+    }
+
     (function init() {
+      _initSidebarResizer();
       try {
         const u = new URL(location.href);
         if (u.searchParams.has('_v')) {
